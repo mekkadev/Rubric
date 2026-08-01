@@ -67,6 +67,52 @@ how it is developed and reviewed without a Mac:
 npm run dev
 ```
 
+## Releasing
+
+`.dmg` on a Mac, in one command:
+
+```sh
+npm run tauri build
+```
+
+It lands in `src-tauri/target/release/bundle/dmg/`. For a build that runs on
+both Apple Silicon and Intel:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npm run tauri build -- --target universal-apple-darwin
+```
+
+Or let CI do it. `.github/workflows/release.yml` builds the universal binary on
+a macOS runner and attaches the `.dmg` to a **draft** release:
+
+```sh
+npm version patch          # or minor, major — writes package.json and tags
+git push --follow-tags
+```
+
+The draft waits in the repository's Releases tab until you publish it. The
+same workflow can be run from the Actions tab without a tag, which builds and
+uploads the `.dmg` as a run artifact and publishes nothing — the cheap way to
+find out whether the build is healthy.
+
+### Signing
+
+The workflow signs and notarises only if these repository secrets are present:
+`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
+`APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`. Getting them means enrolling in
+the Apple Developer Program, which is not free.
+
+Without them the build still succeeds, and the result is an unsigned `.dmg`
+that Gatekeeper refuses on first open — "Rubric is damaged and can't be
+opened" is the message it chooses, and it is not true. To open it anyway:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Rubric.app
+```
+
+Right-click → Open works too, for one machine at a time.
+
 ## Layout
 
 ```

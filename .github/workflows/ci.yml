@@ -1,0 +1,47 @@
+name: ci
+
+# Deliberately Linux-only. The engine is a plain Rust library with no platform
+# dependency, so everything that can be tested is tested here, where runner
+# minutes are cheap. The macOS shell is compiled by the release workflow.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - run: cargo fmt --package rubric-core -- --check
+      - run: cargo clippy --package rubric-core --all-targets -- -D warnings
+      - run: cargo test --package rubric-core
+
+  interface:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build

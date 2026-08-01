@@ -127,6 +127,11 @@ const SUMMARY_SELECT: &str = "SELECT b.id, b.title, b.authors, b.format, b.langu
      p.chapter, p.\"offset\", p.percent, p.updated_at \
      FROM books b LEFT JOIN progress p ON p.book_id = b.id";
 
+/// A search result as it comes off the FTS query, before its excerpt is cut:
+/// search rowid, book id, book title, chapter index, chapter title, chapter
+/// text.
+type Hit = (i64, String, String, usize, Option<String>, String);
+
 /// An open library.
 pub struct Library {
     conn: rusqlite::Connection,
@@ -522,11 +527,7 @@ impl Library {
     /// The stored index holds no text, so `snippet()` over it returns nothing;
     /// the matched chapters are re-indexed into a scratch table that does hold
     /// text, with the same tokenizer, and snipped there.
-    fn excerpts(
-        &self,
-        phrase: &str,
-        hits: &[(i64, String, String, usize, Option<String>, String)],
-    ) -> Result<HashMap<i64, String>> {
+    fn excerpts(&self, phrase: &str, hits: &[Hit]) -> Result<HashMap<i64, String>> {
         self.conn.execute_batch(EXCERPT_TABLE)?;
         self.conn.execute("DELETE FROM search_excerpts", [])?;
         {

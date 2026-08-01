@@ -1244,8 +1244,7 @@ mod tests {
 
     #[test]
     fn windows_1251_text_round_trips() {
-        let source = format!(
-            r#"<?xml version="1.0" encoding="windows-1251"?>
+        let source = r#"<?xml version="1.0" encoding="windows-1251"?>
 <FictionBook xmlns:l="http://www.w3.org/1999/xlink">
   <description><title-info><book-title>Преступление и наказание</book-title>
     <lang>ru</lang></title-info></description>
@@ -1253,9 +1252,8 @@ mod tests {
     <p>В начале июля, в чрезвычайно жаркое время, под вечер.</p>
     <p>Он <emphasis>сказал</emphasis>: «да».</p>
   </section></body>
-</FictionBook>"#
-        );
-        let (bytes, _, unmappable) = encoding_rs::WINDOWS_1251.encode(&source);
+</FictionBook>"#;
+        let (bytes, _, unmappable) = encoding_rs::WINDOWS_1251.encode(source);
         assert!(!unmappable, "the fixture must survive the encoding");
         assert!(bytes.contains(&0xCF), "the fixture must be single-byte");
 
@@ -1549,12 +1547,10 @@ mod tests {
     #[test]
     fn the_cover_comes_from_the_coverpage() {
         let base64 = pixel_base64();
-        let description = format!(
-            "<title-info><book-title>С обложкой</book-title>\
-             <coverpage><image l:href=\"#front\"/></coverpage></title-info>"
-        );
+        let description = "<title-info><book-title>С обложкой</book-title>\
+             <coverpage><image l:href=\"#front\"/></coverpage></title-info>";
         let source = book(
-            &description,
+            description,
             &format!(
                 "<body><section><p>Текст под обложкой, достаточно длинный.</p></section></body>\
                  <binary id=\"front\" content-type=\"image/png\">{base64}</binary>\
