@@ -26,6 +26,14 @@ const CHARS_PER_MINUTE = 1_000;
 const SWIPE = 42;
 /** A pause this long ends one two-finger gesture. */
 const GESTURE_END = 140;
+/** A vertical delta at least this large is a mouse wheel, not a trackpad. */
+const NOTCH = 40;
+/** One notch, one page: a wheel cannot turn again until this has passed. */
+const NOTCH_REST = 90;
+/** Pointer travel beyond this was a drag across text, not a click. */
+const DRAG_SLOP = 6;
+/** The share of the page width on each side that turns when clicked. */
+const TURN_ZONE = 0.28;
 /** The outer margin must hold this many ems of its own type to be usable. */
 const MARGIN_EMS = 13;
 
@@ -162,11 +170,13 @@ export function Reader({ bookId }: { bookId: string }) {
         case "ArrowRight":
         case "PageDown":
         case "j":
+        case "l":
           turn(1);
           break;
         case "ArrowLeft":
         case "PageUp":
         case "k":
+        case "h":
           turn(-1);
           break;
         case " ":
@@ -190,7 +200,14 @@ export function Reader({ bookId }: { bookId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [turn, goToPage, go]);
 
-  // Two fingers across the trackpad: one gesture, one turn.
+  // Everything that is not the keyboard: two fingers across the trackpad, a
+  // mouse wheel, and the back and forward buttons on the side of a mouse.
+  //
+  // The trackpad and the wheel are the same event with different shapes. A
+  // trackpad sends a long stream of small deltas, mostly horizontal, and needs
+  // a distance threshold and a rest before it will turn again — otherwise one
+  // flick pages through half a chapter. A wheel sends a few large deltas,
+  // vertical, and a reader expects each notch to be a page.
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
@@ -198,9 +215,25 @@ export function Reader({ bookId }: { bookId: string }) {
     let armed = true;
     let idle = 0;
     const onWheel = (event: WheelEvent) => {
-      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+      const delta = horizontal ? event.deltaX : event.deltaY;
+      if (delta === 0) return;
       event.preventDefault();
-      travel += event.deltaX;
+
+      // A wheel notch is a page. `deltaMode` of 0 with a large jump is a real
+      // wheel; a trackpad's pixel deltas arrive small and continuous.
+      if (!horizontal && (event.deltaMode !== 0 || Math.abs(delta) >= NOTCH)) {
+        if (!armed) return;
+        armed = false;
+        window.clearTimeout(idle);
+        idle = window.setTimeout(() => {
+          armed = true;
+        }, NOTCH_REST);
+        turn(delta > 0 ? 1 : -1);
+        return;
+      }
+
+      travel += delta;
       window.clearTimeout(idle);
       idle = window.setTimeout(() => {
         travel = 0;
@@ -214,6 +247,22 @@ export function Reader({ bookId }: { bookId: string }) {
     return () => {
       root.removeEventListener("wheel", onWheel);
       window.clearTimeout(idle);
+    };
+  }, [turn]);
+
+  // The side buttons of a mouse. Browsers number them 3 and 4 and call them
+  // back and forward; in a book they are the same thing as the arrow keys.
+  useEffect(() => {
+    const stop = (event: MouseEvent) => {
+      if (event.button !== 3 && event.button !== 4) return;
+      event.preventDefault();
+      if (event.type === "auxclick") turn(event.button === 3 ? -1 : 1);
+    };
+    window.addEventListener("auxclick", stop);
+    window.addEventListener("mousedown", stop);
+    return () => {
+      window.removeEventListener("auxclick", stop);
+      window.removeEventListener("mousedown", stop);
     };
   }, [turn]);
 
@@ -234,21 +283,58 @@ export function Reader({ bookId }: { bookId: string }) {
     };
   }, []);
 
+  // One handler for the two things a click on the page can mean: the end of a
+  // selection, or a turn.
+  //
+  // Clicking the outer thirds of the page turns it, which is the first thing
+  // anyone tries and the one affordance this reader was missing. It must not
+  // fire when the click was really a drag across text, when something was
+  // selected, or when the click landed on a control.
   useEffect(() => {
+    let from: { x: number; y: number } | null = null;
+
+    const onPointerDown = (event: PointerEvent) => {
+      from = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+    };
+
     const onPointerUp = (event: PointerEvent) => {
       const target = event.target;
       if (target instanceof Element && target.closest(".reader__offer")) return;
+
       const selected = pager.current?.readSelection() ?? null;
-      if (!selected) {
-        setOffer(null);
+      if (selected) {
+        const box = rootRef.current?.getBoundingClientRect();
+        setOffer({
+          ...selected,
+          x: selected.x - (box?.left ?? 0),
+          y: selected.y - (box?.top ?? 0),
+        });
+        from = null;
+        return;
+      }
+      setOffer(null);
+
+      const start = from;
+      from = null;
+      if (!start || event.button !== 0) return;
+      if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > DRAG_SLOP) return;
+      if (target instanceof Element && target.closest("a, button, input, .reader__furniture")) {
         return;
       }
       const box = rootRef.current?.getBoundingClientRect();
-      setOffer({ ...selected, x: selected.x - (box?.left ?? 0), y: selected.y - (box?.top ?? 0) });
+      if (!box) return;
+      const across = (event.clientX - box.left) / box.width;
+      if (across > 1 - TURN_ZONE) turn(1);
+      else if (across < TURN_ZONE) turn(-1);
     };
+
+    document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("pointerup", onPointerUp);
-    return () => document.removeEventListener("pointerup", onPointerUp);
-  }, []);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [turn]);
 
   useEffect(() => {
     const margin = marginRef.current;

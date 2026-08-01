@@ -17,7 +17,7 @@ const FACES: readonly { key: Face; name: string }[] = [
 ];
 
 const FACE_KEYS: readonly Face[] = FACES.map((face) => face.key);
-const STOCKS: readonly Stock[] = ["paper", "dusk", "night"];
+const STOCKS: readonly Stock[] = ["auto", "paper", "dusk", "night"];
 
 const SIZE_MIN = 16;
 const SIZE_MAX = 24;

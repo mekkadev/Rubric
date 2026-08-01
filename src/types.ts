@@ -81,8 +81,12 @@ export interface SearchHit {
   excerpt: string;
 }
 
-/** Paper stocks, not "themes". */
-export type Stock = "paper" | "dusk" | "night";
+/** Paper stocks, not "themes". `auto` follows the system appearance, which is
+ * what a Mac application is expected to do and therefore the default. */
+export type Stock = "auto" | "paper" | "dusk" | "night";
+
+/** What `auto` resolves to. Only these reach the document element. */
+export type ResolvedStock = Exclude<Stock, "auto">;
 
 /** Reading faces the reader may choose. The interface stays Literata. */
 export type Face = "literata" | "garamond" | "vollkorn";
@@ -97,7 +101,7 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  stock: "paper",
+  stock: "auto",
   face: "literata",
   size: 19,
   measure: 66,

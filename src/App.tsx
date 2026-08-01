@@ -53,12 +53,30 @@ export function App() {
   // component below reads them through CSS variables rather than props.
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.stock = settings.stock;
     root.dataset.face = settings.face;
     root.style.setProperty("--size-body", `${settings.size}px`);
     root.style.setProperty("--leading-body", `${Math.round(settings.size * 1.63)}px`);
     root.style.setProperty("--baseline", `${(settings.size * 1.63) / 2}px`);
   }, [settings]);
+
+  // `auto` follows the system appearance, and keeps following it while the
+  // application is open — macOS switches at sunset, and a reader who has not
+  // chosen a stock should switch with it rather than be left holding white
+  // paper in a dark room.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (settings.stock !== "auto") {
+      root.dataset.stock = settings.stock;
+      return;
+    }
+    const dark = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      root.dataset.stock = dark.matches ? "night" : "paper";
+    };
+    apply();
+    dark.addEventListener("change", apply);
+    return () => dark.removeEventListener("change", apply);
+  }, [settings.stock]);
 
   // The measure is set in characters of prose, so it has to be resolved
   // against the face actually in use. The `ch` unit will not do it: `ch` is
