@@ -44,6 +44,36 @@
   --page-inset-bottom: calc(var(--baseline) * 3);
 }
 
+/* ---- Linen ----------------------------------------------------------- */
+:root[data-stock="linen"] {
+  --paper: #f6f1e4;
+  --surface: #ede7d6;
+  --ink: #211e17;
+  --ink-muted: #6b6151;
+  --rule: #d8cfb8;
+  --rubric: #c23a16;
+}
+
+/* ---- Newsprint ------------------------------------------------------- */
+:root[data-stock="newsprint"] {
+  --paper: #edede9;
+  --surface: #e3e3de;
+  --ink: #1d1e1e;
+  --ink-muted: #61646a;
+  --rule: #d2d2cd;
+  --rubric: #c0331a;
+}
+
+/* ---- Sepia ----------------------------------------------------------- */
+:root[data-stock="sepia"] {
+  --paper: #f2e7d0;
+  --surface: #e8dbbe;
+  --ink: #2b2113;
+  --ink-muted: #6b5940;
+  --rule: #d6c6a2;
+  --rubric: #b23a0e;
+}
+
 /* ---- Dusk ------------------------------------------------------------ */
 :root[data-stock="dusk"] {
   --paper: #e8e3d8;
@@ -62,6 +92,27 @@
   --ink-muted: #948b7d;
   --rule: #332f28;
   --rubric: #e8654a;
+}
+
+/* ---- Slate ----------------------------------------------------------- */
+:root[data-stock="slate"] {
+  --paper: #2c2f33;
+  --surface: #34383d;
+  --ink: #dcdddf;
+  --ink-muted: #9aa0a6;
+  --rule: #43474d;
+  --rubric: #f0705a;
+}
+
+/* ---- Ink ------------------------------------------------------------- */
+/* True black, for the highest contrast the display can give. */
+:root[data-stock="ink"] {
+  --paper: #000000;
+  --surface: #0d0d0d;
+  --ink: #ededed;
+  --ink-muted: #8d8d8d;
+  --rule: #272727;
+  --rubric: #ff6a4d;
 }
 
 /* Reader-selectable reading faces. All three carry Cyrillic; see

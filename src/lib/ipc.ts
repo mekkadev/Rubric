@@ -6,10 +6,14 @@
  * which one it is talking to. */
 
 import type {
+  Bookmark,
   BookManifest,
   BookSummary,
+  Catalogue,
   Highlight,
+  LogSummary,
   Progress,
+  RawDocument,
   SearchHit,
   Settings,
 } from "../types";
@@ -43,6 +47,27 @@ export interface Api {
 
   settings(): Promise<Settings>;
   setSettings(settings: Settings): Promise<void>;
+
+  /** The original file, for formats Rubric shows rather than reflows: a
+   * fixed-layout PDF, a CBZ. Null when the book has no stored document. */
+  document(id: string): Promise<RawDocument | null>;
+
+  bookmarks(bookId: string): Promise<Bookmark[]>;
+  addBookmark(bookId: string, chapter: number, offset: number, label: string): Promise<Bookmark>;
+  removeBookmark(bookmarkId: string): Promise<void>;
+
+  /** Minutes read per day, and what they add up to. */
+  readingLog(): Promise<LogSummary>;
+  /** Record that reading happened, called on a timer while a book is open. */
+  logReading(bookId: string, seconds: number): Promise<void>;
+
+  /** Fetch and parse an OPDS catalogue. */
+  catalogue(url: string): Promise<Catalogue>;
+  /** Search within a catalogue that advertises a search address. */
+  catalogueSearch(url: string, query: string): Promise<Catalogue>;
+
+  /** Hand a word to the system dictionary. macOS shows its own panel. */
+  lookUp(word: string): Promise<void>;
 }
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -86,6 +111,16 @@ async function tauriApi(): Promise<Api> {
     search: (query, bookId) => invoke("search", { query, bookId }),
     settings: () => invoke("settings"),
     setSettings: (settings) => invoke("set_settings", { settings }),
+    document: (id) => invoke("document", { id }),
+    bookmarks: (bookId) => invoke("bookmarks", { bookId }),
+    addBookmark: (bookId, chapter, offset, label) =>
+      invoke("add_bookmark", { bookId, chapter, offset, label }),
+    removeBookmark: (bookmarkId) => invoke("remove_bookmark", { bookmarkId }),
+    readingLog: () => invoke("reading_log"),
+    logReading: (bookId, seconds) => invoke("log_reading", { bookId, seconds }),
+    catalogue: (url) => invoke("catalogue", { url }),
+    catalogueSearch: (url, query) => invoke("catalogue_search", { url, query }),
+    lookUp: (word) => invoke("look_up", { word }),
   };
 }
 

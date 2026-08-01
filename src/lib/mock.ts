@@ -9,6 +9,7 @@
 import aliceRaw from "../../core/tests/fixtures/alice.txt?raw";
 import type { Api } from "./ipc";
 import type {
+  Bookmark,
   BookManifest,
   BookSummary,
   Highlight,
@@ -110,6 +111,7 @@ export function mockApi(): Api {
       created_at: 1_754_100_000,
     },
   ];
+  const bookmarks: Bookmark[] = [];
   let settings: Settings = { ...DEFAULT_SETTINGS };
 
   const notFound = (id: string) => Promise.reject(new Error(`no book ${id}`));
@@ -184,5 +186,66 @@ export function mockApi(): Api {
     setSettings: async (next) => {
       settings = next;
     },
+    document: async () => null,
+    bookmarks: async (bookId) => bookmarks.filter((b) => b.book_id === bookId),
+    addBookmark: async (bookId, chapter, offset, label) => {
+      const made: Bookmark = {
+        id: `b${bookmarks.length + 1}`,
+        book_id: bookId,
+        chapter,
+        offset,
+        label,
+        created_at: 1_754_100_000,
+      };
+      bookmarks.push(made);
+      return made;
+    },
+    removeBookmark: async (id) => {
+      const at = bookmarks.findIndex((b) => b.id === id);
+      if (at >= 0) bookmarks.splice(at, 1);
+    },
+    readingLog: async () => ({
+      days: Array.from({ length: 21 }, (_, i) => ({
+        day: 20_300 + i,
+        minutes: [0, 12, 41, 8, 0, 63, 25][i % 7] ?? 0,
+      })),
+      total_minutes: 1_284,
+      books_started: 6,
+      books_finished: 2,
+      streak: 4,
+    }),
+    logReading: async () => undefined,
+    catalogue: async (url) => ({
+      title: "Standard Ebooks",
+      url,
+      search: `${url}?query=`,
+      entries: [
+        {
+          kind: "book" as const,
+          title: "The Time Machine",
+          authors: ["H. G. Wells"],
+          summary: "A scientist travels to the year 802,701.",
+          href: "https://example.invalid/time-machine.epub",
+          format: "epub" as const,
+        },
+        {
+          kind: "catalogue" as const,
+          title: "By author",
+          authors: [],
+          summary: null,
+          href: "https://example.invalid/authors",
+          format: null,
+        },
+      ],
+      next: null,
+    }),
+    catalogueSearch: async (url, query) => ({
+      title: `Search for ${query}`,
+      url,
+      search: null,
+      entries: [],
+      next: null,
+    }),
+    lookUp: async () => undefined,
   };
 }

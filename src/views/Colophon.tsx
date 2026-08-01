@@ -39,6 +39,7 @@ const FORMAT_WORDS: Record<Format, string> = {
   txt: "a plain text file",
   html: "an HTML file",
   markdown: "a Markdown file",
+  cbz: "a comic archive",
   unknown: "a file of no known format",
 };
 
