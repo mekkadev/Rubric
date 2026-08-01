@@ -75,8 +75,9 @@ npm run dev
 npm run tauri build
 ```
 
-It lands in `src-tauri/target/release/bundle/dmg/`. For a build that runs on
-both Apple Silicon and Intel:
+It lands in `target/release/bundle/dmg/` — at the repository root, since this
+is a Cargo workspace, not under `src-tauri/`. For a build that runs on both
+Apple Silicon and Intel:
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -98,12 +99,17 @@ find out whether the build is healthy.
 
 ### Signing
 
-The workflow signs and notarises only if these repository secrets are present:
-`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`,
-`APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`. Getting them means enrolling in
-the Apple Developer Program, which is not free.
+The workflow does not sign. Wiring the `APPLE_*` variables to secrets that do
+not exist breaks the build rather than skipping the step: GitHub substitutes an
+absent secret with an empty string, the variable counts as set, and the bundler
+tries to import a certificate from nothing. The variables are therefore
+commented out in `release.yml`, with the list of what to restore.
 
-Without them the build still succeeds, and the result is an unsigned `.dmg`
+Signing needs `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
+`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` as
+repository secrets, which means enrolling in the Apple Developer Program.
+
+Until then the result is an unsigned `.dmg`
 that Gatekeeper refuses on first open — "Rubric is damaged and can't be
 opened" is the message it chooses, and it is not true. To open it anyway:
 
