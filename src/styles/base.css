@@ -1,6 +1,19 @@
 @import "./fonts.css";
 @import "./tokens.css";
 
+/* The four sizes DESIGN §4 tabulates that tokens.css does not yet name, held
+ * as ratios of the body so they keep their proportion when the reader changes
+ * it. Each stylesheet had otherwise been writing its own literal or its own
+ * ratio for the same role. The comment beside each is its value at 19px, which
+ * is the figure in the table. These belong in tokens.css. */
+:root {
+  --size-title: calc(var(--size-body) * 1.79); /* 34px */
+  --size-entry: calc(var(--size-body) * 0.895); /* 17px */
+  --size-marginalia: calc(var(--size-body) * 0.68); /* 13px */
+  --size-folio: calc(var(--size-body) * 0.63); /* 12px */
+  --size-furniture: calc(var(--size-body) * 0.58); /* 11px */
+}
+
 /* Reset, but only as far as a reading application needs. */
 *,
 *::before,
@@ -74,10 +87,14 @@ a {
   font-variant-numeric: tabular-nums;
 }
 
-/* Running heads, folios, and every other piece of page furniture. */
+/* Running heads, folios, and every other piece of page furniture.
+ *
+ * DESIGN §4 gives this 11px over 14; §5 says every vertical dimension is a
+ * multiple of the baseline, and 14 is not. The grid wins, as it does for the
+ * marginalia in reader.css. */
 .furniture {
-  font-size: 11px;
-  line-height: 14px;
+  font-size: var(--size-furniture);
+  line-height: var(--baseline);
   font-weight: 500;
   letter-spacing: 0.11em;
   text-transform: uppercase;

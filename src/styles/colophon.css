@@ -1,0 +1,323 @@
+/* Three surfaces that share one stylesheet because they share one idea: type
+ * on paper, hairlines for separation, and nothing that a printed book would
+ * not recognise. The colophon states the setting; the palette is a line of
+ * type at the head of the page; the quotations are extracts. */
+
+/* ---- Colophon --------------------------------------------------------- */
+
+.colophon {
+  --gutter: calc(var(--baseline) * 2);
+
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns:
+    minmax(var(--gutter), 1fr)
+    minmax(0, 32rem)
+    minmax(var(--gutter), 1fr);
+  align-content: start;
+  padding-block: var(--page-inset-top) var(--page-inset-bottom);
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.colophon > * {
+  grid-column: 2;
+}
+
+.colophon__head {
+  margin: 0;
+}
+
+.colophon__title {
+  margin: calc(var(--baseline) * 4) 0 0;
+  font-size: var(--size-title);
+  line-height: calc(var(--baseline) * 3);
+  font-weight: 300;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.colophon__author {
+  margin: 0;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  font-style: italic;
+  color: var(--ink-muted);
+}
+
+.colophon__prose {
+  margin: calc(var(--baseline) * 4) 0 0;
+  font-family: var(--family-reading);
+  font-size: var(--size-body);
+  line-height: calc(var(--baseline) * 2);
+}
+
+.colophon__aside {
+  margin: calc(var(--baseline) * 2) 0 0;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+  /* It states a count, a word total and a duration. DESIGN §4. */
+  font-variant-numeric: tabular-nums;
+}
+
+/* An adjustable value reads as a word in the sentence; the hairline under it
+ * is the only sign that it can be moved. */
+.colophon__value {
+  font: inherit;
+  color: var(--ink);
+  border-bottom: 1px solid var(--rule);
+}
+
+.colophon__value:hover {
+  border-bottom-color: var(--ink);
+}
+
+.colophon__device {
+  margin: calc(var(--baseline) * 4) 0 0;
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+}
+
+.colophon__exit {
+  margin: calc(var(--baseline) * 2) 0 0;
+}
+
+.colophon__back:hover {
+  color: var(--ink);
+}
+
+/* ---- Palette ----------------------------------------------------------- */
+
+/* A veil of the same paper, so the page beneath recedes without blurring and
+ * without becoming a card. */
+.palette {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  grid-template-columns:
+    minmax(calc(var(--baseline) * 2), 1fr)
+    minmax(0, 40rem)
+    minmax(calc(var(--baseline) * 2), 1fr);
+  align-content: start;
+  padding-block: var(--page-inset-top);
+  background: color-mix(in oklab, var(--paper) 88%, transparent);
+  font-family: var(--family);
+}
+
+.palette > * {
+  grid-column: 2;
+}
+
+.palette__field {
+  font: inherit;
+  font-size: calc(var(--size-body) * 1.1);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink);
+  background: none;
+  appearance: none;
+  border: none;
+  border-bottom: 1px solid var(--ink);
+  border-radius: 0;
+  padding: 0 0 calc(var(--baseline) * 0.5);
+  min-width: 0;
+}
+
+.palette__field::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+.palette__field:focus,
+.palette__field:focus-visible {
+  outline: none;
+}
+
+/* Opaque, unlike the veil around it. This is a sheet laid on the page, and a
+ * list of chapter titles with prose showing through it is unreadable at any
+ * veil strength worth having. No radius and no shadow: paper on paper, with a
+ * hairline where one ends. */
+.palette__rows {
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+  list-style: none;
+  margin: var(--baseline) 0 0;
+  padding: 0;
+  max-height: calc(var(--baseline) * 26);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.palette__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: calc(var(--baseline) * 2);
+  align-items: baseline;
+  padding: calc(var(--baseline) * 0.25) calc(var(--baseline) * 0.5);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+}
+
+.palette__row[data-active] {
+  background: var(--ink-faint);
+}
+
+.palette__words {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.palette__aside {
+  justify-self: end;
+  max-width: 24ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.palette__excerpt {
+  grid-column: 1 / -1;
+  padding-bottom: calc(var(--baseline) * 0.5);
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+/* Where the query fell in the book's own prose. The passage is the author's,
+ * not the reader's, so it is shown in ink and not in the accent — DESIGN §3
+ * keeps the vermilion for marks the reader made, and §10.2 asks after exactly
+ * this. Ink at reduced opacity is what §3 offers instead. */
+.palette__hit {
+  background: var(--ink-faint);
+  color: var(--ink);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* ---- Quotations -------------------------------------------------------- */
+
+.quotations {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  grid-template-columns:
+    minmax(calc(var(--baseline) * 2), 1fr)
+    minmax(0, var(--measure))
+    minmax(calc(var(--baseline) * 2), 1.618fr);
+  align-content: start;
+  padding-block: var(--page-inset-top) var(--page-inset-bottom);
+  background: var(--paper);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.quotations > * {
+  grid-column: 2;
+}
+
+.quotations__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  min-height: var(--baseline);
+}
+
+.quotations__empty {
+  margin: calc(var(--baseline) * 2) 0 0;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+  text-wrap: pretty;
+}
+
+.quotations__list {
+  list-style: none;
+  margin: calc(var(--baseline) * 2) 0 0;
+  padding: 0;
+}
+
+.quotation {
+  padding-block: calc(var(--baseline) * 2);
+  border-top: 1px solid var(--rule);
+}
+
+.quotation:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.quotation__text {
+  display: block;
+  width: 100%;
+  text-align: start;
+  font-family: var(--family-reading);
+  font-size: var(--size-body);
+  line-height: calc(var(--baseline) * 2);
+  hanging-punctuation: first last;
+  text-wrap: pretty;
+}
+
+/* The passage keeps the wash it wears in the text: it is the same mark. */
+.quotation__mark {
+  background: var(--rubric-wash);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.quotation__note {
+  margin: var(--baseline) 0 0;
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  color: var(--ink-muted);
+  text-wrap: pretty;
+}
+
+.quotation__folio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 0.75);
+  margin: var(--baseline) 0 0;
+  font-size: var(--size-folio);
+  line-height: var(--baseline);
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.quotation__where {
+  max-width: 34ch;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The leader between the chapter and the position, as in a table of contents. */
+.quotation__rule {
+  flex: 1 1 calc(var(--baseline) * 2);
+  border-top: 1px solid var(--rule);
+  transform: translateY(-0.28em);
+}
+
+.quotation__remove {
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--ink-muted);
+}
+
+.quotation__remove:hover {
+  color: var(--ink);
+}
+
+.quotations__exit {
+  margin: calc(var(--baseline) * 3) 0 0;
+}

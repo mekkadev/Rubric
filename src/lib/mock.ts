@@ -32,8 +32,15 @@ function paragraphsToHtml(text: string): string {
     .split(/\n\s*\n/)
     .map((p) => p.trim().replace(/\s*\n\s*/g, " "))
     .filter(Boolean)
-    .map((p) => `<p>${escapeHtml(p)}</p>`)
+    .map((p) => `<p>${emphasise(escapeHtml(p))}</p>`)
     .join("\n");
+}
+
+/** Plain-text emphasis, as core/src/formats/txt.rs resolves it. Without this
+ * the fixture shows Gutenberg's bare _underscores_ and misrepresents the
+ * engine. */
+function emphasise(s: string): string {
+  return s.replace(/_([^_\n]{1,120})_/g, "<em>$1</em>");
 }
 
 function escapeHtml(s: string): string {

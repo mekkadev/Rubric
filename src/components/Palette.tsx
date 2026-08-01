@@ -1,0 +1,364 @@
+/* The command surface: one line of type at the head of the page.
+ *
+ * Not a dialogue and not a panel — the page beneath stays where it is and
+ * simply recedes. What is typed is matched in the order a reader would look:
+ * the chapters of the book in hand, then the words inside it, then the rest of
+ * the library, then the few things the application itself can do. */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useShell } from "../App";
+import { api } from "../lib/ipc";
+import { jumpTo } from "../lib/jump";
+import type { BookManifest, BookSummary, Highlight, SearchHit, Stock } from "../types";
+import { Quotations, type QuotationChapter } from "./Quotations";
+import "../styles/colophon.css";
+
+const STOCKS: readonly Stock[] = ["paper", "dusk", "night"];
+
+/** Shortest query worth sending to the engine's index. */
+const SEARCH_FLOOR = 2;
+/** Long enough that a fast typist sends one query, not six. */
+const SEARCH_WAIT = 140;
+/** Beyond this the reader should type more, not scroll further. */
+const ROW_LIMIT = 40;
+
+/** The engine delimits a match inside an excerpt with these. */
+const HIT_OPEN = "\u0002";
+const HIT_CLOSE = "\u0003";
+
+interface Row {
+  key: string;
+  words: string;
+  aside: string;
+  excerpt: string | null;
+  run: () => void;
+}
+
+const clean = (text: string) => text.replace(/[\u0002\u0003]/g, "");
+
+/** The reader's own query, so the vermilion is theirs. */
+function marked(excerpt: string): ReactNode[] {
+  const parts: ReactNode[] = [];
+  let rest = excerpt;
+  let n = 0;
+  while (rest.length > 0) {
+    const start = rest.indexOf(HIT_OPEN);
+    if (start < 0) {
+      parts.push(clean(rest));
+      break;
+    }
+    if (start > 0) parts.push(clean(rest.slice(0, start)));
+    const after = rest.slice(start + HIT_OPEN.length);
+    const end = after.indexOf(HIT_CLOSE);
+    const hit = end < 0 ? after : after.slice(0, end);
+    parts.push(
+      <mark className="palette__hit" key={`hit-${n++}`}>
+        {clean(hit)}
+      </mark>,
+    );
+    if (end < 0) break;
+    rest = after.slice(end + HIT_CLOSE.length);
+  }
+  return parts;
+}
+
+function shareBefore(lengths: readonly number[], chapter: number, offset: number): number {
+  const total = lengths.reduce((sum, n) => sum + n, 0);
+  if (total <= 0) return 0;
+  let before = 0;
+  for (let i = 0; i < chapter && i < lengths.length; i++) before += lengths[i] ?? 0;
+  const span = lengths[chapter] ?? 0;
+  return Math.max(0, Math.min(1, (before + Math.min(offset, span)) / total));
+}
+
+export function Palette() {
+  const { view, go, settings, update } = useShell();
+  const [open, setOpen] = useState(false);
+  const [reading, setReading] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [at, setAt] = useState(0);
+  const [books, setBooks] = useState<BookSummary[]>([]);
+  const [manifest, setManifest] = useState<BookManifest | null>(null);
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const field = useRef<HTMLInputElement | null>(null);
+
+  const bookId = view.kind === "index" ? null : view.bookId;
+  const wanted = open || reading !== null;
+
+  // Cmd-K is taken in the capture phase: the reading page also answers to a
+  // bare "k" and must not turn a page on the way past.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setQuery("");
+      setAt(0);
+      setReading(null);
+      setOpen((was) => !was);
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    void api()
+      .then((engine) => engine.libraryList())
+      .then((list) => live && setBooks(list))
+      .catch(() => live && setBooks([]));
+    return () => {
+      live = false;
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!wanted || !bookId) {
+      setManifest(null);
+      return;
+    }
+    let live = true;
+    void api()
+      .then((engine) => engine.openBook(bookId))
+      .then((opened) => live && setManifest(opened))
+      .catch(() => live && setManifest(null));
+    return () => {
+      live = false;
+    };
+  }, [wanted, bookId]);
+
+  useEffect(() => {
+    const needle = query.trim();
+    if (!open || needle.length < SEARCH_FLOOR) {
+      setHits([]);
+      return;
+    }
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void api()
+        .then((engine) => engine.search(needle, bookId))
+        .then((found) => live && setHits(found))
+        .catch(() => live && setHits([]));
+    }, SEARCH_WAIT);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [open, query, bookId]);
+
+  const dismiss = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+    setAt(0);
+  }, []);
+
+  // The engine keeps the reader's place, so a jump is written there first and
+  // the page is asked for afterwards — which is what carries a book that is
+  // not open yet. A book already open is told directly, since asking for a
+  // view it is already showing changes nothing.
+  const goToPlace = useCallback(
+    (id: string, chapter: number, offset: number) => {
+      dismiss();
+      setReading(null);
+      jumpTo({ bookId: id, chapter, offset });
+      const lengths = manifest?.id === id ? manifest.chapter_lengths : [];
+      void api()
+        .then((engine) =>
+          engine.setProgress(id, {
+            chapter,
+            offset,
+            percent: shareBefore(lengths, chapter, offset),
+            updated_at: Math.round(Date.now() / 1000),
+          }),
+        )
+        .catch(() => undefined)
+        .then(() => go({ kind: "reader", bookId: id }));
+    },
+    [dismiss, go, manifest],
+  );
+
+  const rows = useMemo<Row[]>(() => {
+    const needle = query.trim().toLowerCase();
+    const has = (text: string) => needle.length === 0 || text.toLowerCase().includes(needle);
+
+    const chapters: Row[] =
+      bookId && manifest
+        ? manifest.chapter_titles.flatMap((title, index) => {
+            const words = title ?? `Chapter ${index + 1}`;
+            if (!has(words)) return [];
+            return [
+              {
+                key: `chapter-${index}`,
+                words,
+                aside: "chapter",
+                excerpt: null,
+                run: () => goToPlace(bookId, index, 0),
+              },
+            ];
+          })
+        : [];
+
+    const found: Row[] = hits.map((hit, index) => ({
+      key: `hit-${index}`,
+      words: hit.chapter_title ?? hit.book_title,
+      aside: hit.book_title,
+      excerpt: hit.excerpt,
+      run: () => goToPlace(hit.book_id, hit.chapter, 0),
+    }));
+
+    const library: Row[] = books
+      .filter(
+        (book) =>
+          book.id !== bookId && (has(book.title) || book.authors.some((name) => has(name))),
+      )
+      .map((book) => ({
+        key: `book-${book.id}`,
+        words: book.title,
+        aside: book.authors.join(", "),
+        excerpt: null,
+        run: () => {
+          dismiss();
+          go({ kind: "reader", bookId: book.id });
+        },
+      }));
+
+    const commands: Row[] = [];
+    const command = (words: string, aside: string, run: () => void) => {
+      if (has(words) || (aside.length > 0 && has(aside))) {
+        commands.push({ key: `command-${words}`, words, aside, excerpt: null, run });
+      }
+    };
+
+    command("the colophon", "", () => {
+      dismiss();
+      go({ kind: "colophon", bookId });
+    });
+    if (bookId) {
+      command("quotations", "", () => {
+        dismiss();
+        setReading(bookId);
+      });
+    }
+    if (view.kind !== "index") {
+      command("the index", "", () => {
+        dismiss();
+        go({ kind: "index" });
+      });
+    }
+    for (const stock of STOCKS) {
+      command(stock, stock === settings.stock ? "paper stock, in use" : "paper stock", () => {
+        update({ stock });
+        dismiss();
+      });
+    }
+
+    return [...chapters, ...found, ...library, ...commands].slice(0, ROW_LIMIT);
+  }, [query, bookId, manifest, hits, books, view.kind, settings.stock, dismiss, go, update, goToPlace]);
+
+  const active = rows.length === 0 ? -1 : Math.min(at, rows.length - 1);
+
+  useEffect(() => {
+    if (!open || active < 0) return;
+    document.getElementById(`palette-row-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [open, active]);
+
+  useEffect(() => {
+    if (open) field.current?.focus();
+  }, [open]);
+
+  const chapters = useMemo<QuotationChapter[]>(
+    () =>
+      manifest
+        ? manifest.chapter_titles.map((title, index) => ({
+            title,
+            length: manifest.chapter_lengths[index] ?? 0,
+          }))
+        : [],
+    [manifest],
+  );
+
+  if (reading) {
+    return (
+      <Quotations
+        bookId={reading}
+        chapters={chapters}
+        onOpen={(mark: Highlight) => goToPlace(mark.book_id, mark.chapter, mark.start)}
+        onClose={() => setReading(null)}
+      />
+    );
+  }
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="palette"
+      onPointerDown={(event) => {
+        if (event.target === event.currentTarget) dismiss();
+      }}
+    >
+      <input
+        ref={field}
+        className="palette__field"
+        type="text"
+        value={query}
+        spellCheck={false}
+        autoComplete="off"
+        placeholder="Find a chapter, a passage, a book"
+        aria-label="Find a chapter, a passage, a book"
+        role="combobox"
+        aria-expanded={rows.length > 0}
+        aria-controls="palette-rows"
+        aria-activedescendant={active >= 0 ? `palette-row-${active}` : undefined}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setAt(0);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            setAt(Math.min(rows.length - 1, active + 1));
+          } else if (event.key === "ArrowUp") {
+            event.preventDefault();
+            setAt(Math.max(0, active - 1));
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            rows[active]?.run();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            dismiss();
+          }
+        }}
+      />
+
+      {rows.length > 0 && (
+        <ol id="palette-rows" className="palette__rows" role="listbox" aria-label="Matches">
+          {rows.map((row, index) => (
+            <li
+              key={row.key}
+              id={`palette-row-${index}`}
+              className="palette__row"
+              role="option"
+              aria-selected={index === active}
+              data-active={index === active || undefined}
+              onMouseEnter={() => setAt(index)}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={row.run}
+            >
+              <span className="palette__words">{row.words}</span>
+              {/* An index names a kind once and lets the run stand under it.
+                * Repeating CHAPTER down eleven rows is noise. */}
+              {row.aside.length > 0 && row.aside !== rows[index - 1]?.aside && (
+                <span className="palette__aside furniture">{row.aside}</span>
+              )}
+              {row.excerpt !== null && (
+                <span className="palette__excerpt">{marked(row.excerpt)}</span>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,202 @@
+/* The library index.
+ *
+ * A publisher's catalogue: lines of type separated by hairlines, set in a
+ * column derived from the measure, with the outer margin left empty so a cover
+ * can appear there without moving anything. */
+
+.index {
+  --gutter: calc(var(--baseline) * 2);
+  --cover-width: calc(var(--baseline) * 11);
+
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns:
+    minmax(var(--gutter), 1fr)
+    minmax(0, 38rem)
+    minmax(var(--gutter), 1.618fr);
+  align-content: start;
+  padding-block: var(--page-inset-top) var(--page-inset-bottom);
+}
+
+.index > * {
+  grid-column: 2;
+}
+
+.index-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gutter);
+  min-height: var(--baseline);
+}
+
+/* ---- Import ---------------------------------------------------------- */
+
+.import {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--gutter);
+  align-items: baseline;
+  margin-top: calc(var(--baseline) * 2);
+}
+
+.import-field {
+  font: inherit;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink);
+  background: none;
+  appearance: none;
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 0 0 calc(var(--baseline) * 0.5);
+  min-width: 0;
+}
+
+.import-field::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+.import-field:focus,
+.import-field:focus-visible {
+  outline: none;
+  border-bottom-color: var(--ink);
+}
+
+.import-panel {
+  color: var(--ink-muted);
+}
+
+.import-panel:hover {
+  color: var(--ink);
+}
+
+.import-note,
+.index-notice {
+  margin: calc(var(--baseline) * 0.5) 0 0;
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  color: var(--ink-muted);
+}
+
+/* Always present, so a word about the drag or the panel moves nothing. */
+.import-note {
+  grid-column: 1 / -1;
+  min-height: calc(var(--baseline) * 1.5);
+}
+
+/* ---- Order ----------------------------------------------------------- */
+
+.index-sort {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--baseline) * 1.25);
+  margin-top: calc(var(--baseline) * 1.5);
+}
+
+.index-sort-word {
+  color: var(--ink-muted);
+}
+
+.index-sort-word[data-current] {
+  color: var(--ink);
+}
+
+/* ---- The list -------------------------------------------------------- */
+
+.index-list {
+  list-style: none;
+  margin: calc(var(--baseline) * 1.5) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) 5ch;
+  column-gap: var(--gutter);
+  align-items: baseline;
+  padding-block: calc(var(--baseline) * 0.5);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+}
+
+.entry:hover {
+  background: var(--surface);
+}
+
+.entry[data-selected] {
+  background: var(--ink-faint);
+}
+
+.entry[data-muted] {
+  color: var(--ink-muted);
+}
+
+.entry-title,
+.entry-author,
+.entry-words {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entry-title {
+  font-weight: 500;
+}
+
+.entry-author {
+  font-style: italic;
+  color: var(--ink-muted);
+}
+
+.entry-words {
+  color: var(--ink-muted);
+}
+
+.entry-folio {
+  justify-self: end;
+  font-size: var(--size-folio);
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The one object shadow in the product: a cover is a real board. */
+.entry-cover {
+  position: absolute;
+  top: calc(var(--baseline) * 0.25);
+  left: calc(100% + var(--gutter));
+  width: var(--cover-width);
+  height: auto;
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--ink) 18%, transparent),
+    0 calc(var(--baseline) * 0.4) calc(var(--baseline) * 1.4)
+      color-mix(in oklab, var(--ink) 24%, transparent);
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* No outer margin to hold it: the list is the whole page. */
+@media (max-width: 60rem) {
+  .entry-cover {
+    display: none;
+  }
+}
+
+.index-empty {
+  margin: calc(var(--baseline) * 2) 0 0;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+  text-wrap: pretty;
+}

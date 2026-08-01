@@ -1,0 +1,276 @@
+/* The reading page.
+ *
+ * Van de Graaf proportions: a narrow inner margin, a wide outer one that earns
+ * its width by holding the marginalia. Every vertical measure is a multiple of
+ * --baseline; every colour and every duration comes from tokens.css. */
+
+.reader {
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, var(--measure)) 1.618fr;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-areas:
+    ".  head   head"
+    ".  text   margin"
+    ".  notes  notes"
+    ".  folio  folio";
+  column-gap: calc(var(--baseline) * 2);
+  row-gap: 0;
+  padding: var(--page-inset-top) calc(var(--baseline) * 2) var(--page-inset-bottom);
+  font-family: var(--family-reading);
+  font-size: var(--size-body);
+  overflow: hidden;
+}
+
+/* Reading is a state, not a mode: the furniture withdraws and the pointer with
+ * it until a hand moves. The folio stays — a page always carries its number.
+ *
+ * The withdrawal is a cut, not a fade. DESIGN §7 allows three animations and
+ * a hand going still is not a physical action; §10.9 rejects the fourth. */
+.reader[data-reading="true"] {
+  cursor: none;
+}
+
+.reader[data-reading="true"] .running-head {
+  opacity: 0;
+}
+
+/* ---- Running head ----------------------------------------------------- */
+
+.running-head {
+  grid-area: head;
+  display: flex;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  padding-bottom: calc(var(--baseline) * 2);
+  font-family: var(--family);
+  user-select: none;
+}
+
+.running-head__book,
+.running-head__chapter {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- Text column ------------------------------------------------------- */
+
+.reader__frame {
+  grid-area: text;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.reader__flow {
+  column-fill: auto;
+  font-family: var(--family-reading);
+  hanging-punctuation: first last;
+  -webkit-hyphens: auto;
+  hyphens: auto;
+  text-wrap: pretty;
+  will-change: transform;
+}
+
+.reader__flow p {
+  margin: 0;
+  orphans: 2;
+  widows: 2;
+}
+
+/* Indent marks a new paragraph; blank lines between them do not. */
+.reader__flow p + p {
+  text-indent: calc(var(--baseline) * 1.5);
+}
+
+.reader__flow h1,
+.reader__flow h2,
+.reader__flow h3 {
+  margin: 0 0 calc(var(--baseline) * 2);
+  font-weight: 300;
+  font-size: var(--size-title);
+  line-height: calc(var(--baseline) * 3);
+  letter-spacing: -0.01em;
+  text-align: center;
+  text-wrap: balance;
+  break-after: avoid;
+}
+
+.reader__flow blockquote {
+  margin: calc(var(--baseline) * 2) 0;
+  padding-inline-start: calc(var(--baseline) * 2);
+}
+
+.reader__flow hr {
+  height: 0;
+  margin: calc(var(--baseline) * 2) auto;
+  width: calc(var(--baseline) * 4);
+  border: none;
+  border-top: 1px solid var(--rule);
+}
+
+.reader__flow img,
+.reader__flow svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* The sanitiser lets all five of these through, and a browser sets every one
+ * of them in its default monospace — which on macOS is not a serif and is not
+ * in this product. DESIGN §10.5. */
+.reader__flow pre,
+.reader__flow code,
+.reader__flow kbd,
+.reader__flow samp,
+.reader__flow var {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+/* The reader's own traces — the only vermilion on the page. */
+.reader__flow .mark {
+  background: var(--rubric-wash);
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.reader__flow .ref {
+  font-size: calc(var(--size-body) * 0.55);
+  line-height: 0;
+  vertical-align: super;
+  color: var(--rubric);
+  font-variant-numeric: tabular-nums;
+}
+
+.reader__notice {
+  grid-area: text;
+  margin: 0;
+  font-family: var(--family);
+  color: var(--ink-muted);
+}
+
+/* ---- Marginalia -------------------------------------------------------- */
+
+.reader__margin {
+  grid-area: margin;
+  position: relative;
+  min-width: 0;
+}
+
+.marginalia {
+  position: absolute;
+  inset: 0;
+  font-family: var(--family);
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+.marginalia__note {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  gap: calc(var(--baseline) * 0.5);
+}
+
+.marginalia__anchor {
+  flex: none;
+  color: var(--rubric);
+}
+
+.marginalia__text {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+  line-height: inherit;
+}
+
+.marginalia__field {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  line-height: var(--baseline);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  padding-block: 0;
+  padding-inline: calc(var(--baseline) * 0.5);
+  resize: none;
+}
+
+/* Too narrow for an outer margin: the notes drop to the foot of the page and
+ * are keyed to reference marks in the text. Not a sidebar, not a modal. */
+.reader__notes {
+  grid-area: notes;
+  height: calc(var(--baseline) * 4);
+  margin-top: calc(var(--baseline) * 2);
+  padding-top: var(--baseline);
+  border-top: 1px solid var(--rule);
+  overflow: hidden;
+  font-family: var(--family);
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+.apparatus {
+  margin: 0;
+}
+
+.apparatus__index {
+  margin-inline-end: calc(var(--baseline) * 0.5);
+  color: var(--rubric);
+}
+
+/* ---- Folio ------------------------------------------------------------- */
+
+.folio {
+  grid-area: folio;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 2);
+  padding-top: calc(var(--baseline) * 2);
+  font-family: var(--family);
+  font-size: var(--size-folio);
+  line-height: var(--baseline);
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.folio__number {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--baseline) * 0.75);
+  white-space: nowrap;
+}
+
+.folio__rule {
+  display: inline-block;
+  width: calc(var(--baseline) * 4);
+  border-top: 1px solid var(--rule);
+}
+
+/* ---- The one action a selection offers ---------------------------------- */
+
+.reader__offer {
+  position: absolute;
+  z-index: 2;
+  transform: translateY(calc(var(--baseline) * 0.5));
+  padding-inline: calc(var(--baseline) * 0.75);
+  line-height: calc(var(--baseline) * 2);
+  font-family: var(--family);
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  cursor: default;
+}
