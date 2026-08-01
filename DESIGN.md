@@ -105,8 +105,22 @@ against both paper and night stocks.
 **One family for the entire product, interface included.** A book contains no
 sans-serif, so neither does this.
 
-- **Newsreader** (SIL OFL, variable, `opsz` 6–72, `wght` 200–800, true italics)
-- Fallback chain: `Newsreader, "Iowan Old Style", Charter, Georgia, ui-serif, serif`
+- **Literata** (SIL OFL, variable, `opsz` 7–72, `wght` 200–900, true italics)
+- Fallback chain: `Literata, "Iowan Old Style", Charter, Georgia, ui-serif, serif`
+
+Newsreader was the first choice and was rejected on inspection: it carries no
+Cyrillic. A reader that cannot set a Russian book is not a reader. Every face
+here is checked for Latin, Latin Extended, Cyrillic and Cyrillic Extended before
+it is considered.
+
+The reader may change the **reading** face — Literata, EB Garamond or Vollkorn,
+all three with full Cyrillic — as Apple Books offers Iowan or Charter. The
+**interface** face never changes: page furniture is Literata always, so the
+chrome keeps one voice while the prose is the reader's to set.
+
+Fonts ship as subsetted `woff2` (latin, latin-ext, cyrillic, cyrillic-ext —
+24 faces, ~1.2 MB) and load from disk. The application never contacts a font
+CDN; it must work with the network off.
 
 Banned outright: Inter, Roboto, Arial, Helvetica, SF Pro, system-ui, and any
 geometric sans as an "interface font". Not because they are bad faces — because

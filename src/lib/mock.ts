@@ -1,0 +1,181 @@
+/* A fixture-backed stand-in for the engine, used when the interface runs in a
+ * plain browser instead of the desktop shell.
+ *
+ * This exists so the reading page can be developed, reviewed and screenshotted
+ * on any machine, including one that cannot build a macOS application. It is
+ * not a second implementation of anything: it serves canned prose and keeps
+ * state in memory for the length of a session. */
+
+import aliceRaw from "../../core/tests/fixtures/alice.txt?raw";
+import type { Api } from "./ipc";
+import type {
+  BookManifest,
+  BookSummary,
+  Highlight,
+  Progress,
+  SearchHit,
+  Settings,
+} from "../types";
+import { DEFAULT_SETTINGS } from "../types";
+
+const PUSHKIN = `Мой дядя самых честных правил,
+Когда не в шутку занемог,
+Он уважать себя заставил
+И лучше выдумать не мог.
+
+Так думал молодой повеса, летя в пыли на почтовых, всевышней волею Зевеса
+наследник всех своих родных. Друзья Людмилы и Руслана! С героем моего романа
+без предисловий, сей же час позвольте познакомить вас.`;
+
+function paragraphsToHtml(text: string): string {
+  return text
+    .split(/\n\s*\n/)
+    .map((p) => p.trim().replace(/\s*\n\s*/g, " "))
+    .filter(Boolean)
+    .map((p) => `<p>${escapeHtml(p)}</p>`)
+    .join("\n");
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** Split the Gutenberg text on its chapter headings. */
+function aliceChapters(): { title: string; html: string }[] {
+  const body = aliceRaw
+    .replace(/^[\s\S]*?\*\*\* START OF[^\n]*\n/, "")
+    .replace(/\*\*\* END OF[\s\S]*$/, "");
+  const parts = body.split(/\nCHAPTER\s+([IVXL]+)\.\s*\n\s*([^\n]+)\n/);
+  const chapters: { title: string; html: string }[] = [];
+  for (let i = 1; i + 2 < parts.length; i += 3) {
+    chapters.push({
+      title: `${parts[i + 1]}`.trim(),
+      html: paragraphsToHtml(parts[i + 2] ?? ""),
+    });
+  }
+  return chapters.length ? chapters : [{ title: "Alice", html: paragraphsToHtml(body) }];
+}
+
+export function mockApi(): Api {
+  const chapters = [
+    ...aliceChapters(),
+    { title: "Евгений Онегин", html: paragraphsToHtml(PUSHKIN) },
+  ];
+
+  const summary: BookSummary = {
+    id: "alice",
+    title: "Alice's Adventures in Wonderland",
+    authors: ["Lewis Carroll"],
+    format: "epub",
+    language: "en",
+    chapter_count: chapters.length,
+    char_count: chapters.reduce((n, c) => n + c.html.length, 0),
+    added_at: 1_754_000_000,
+    source: "gutenberg.org/ebooks/11",
+    has_cover: false,
+    progress: { chapter: 2, offset: 400, percent: 0.21, updated_at: 1_754_090_000 },
+  };
+
+  const second: BookSummary = {
+    ...summary,
+    id: "onegin",
+    title: "Евгений Онегин",
+    authors: ["Александр Пушкин"],
+    format: "fb2",
+    language: "ru",
+    chapter_count: 8,
+    char_count: 190_000,
+    added_at: 1_753_000_000,
+    source: "onegin.fb2",
+    progress: null,
+  };
+
+  const books = [summary, second];
+  const highlights: Highlight[] = [
+    {
+      id: "h1",
+      book_id: "alice",
+      chapter: 0,
+      start: 0,
+      end: 64,
+      text: "Alice was beginning to get very tired of sitting by her sister",
+      note: "The whole book is in this sentence.",
+      created_at: 1_754_100_000,
+    },
+  ];
+  let settings: Settings = { ...DEFAULT_SETTINGS };
+
+  const notFound = (id: string) => Promise.reject(new Error(`no book ${id}`));
+
+  return {
+    libraryList: async () => books,
+    importUrl: async (url) => ({ ...second, id: "imported", source: url }),
+    importPath: async (path) => ({ ...second, id: "imported", source: path }),
+    importViaPanel: async () => [],
+    removeBook: async () => undefined,
+    openBook: async (id) => {
+      if (!books.some((b) => b.id === id)) return notFound(id);
+      const manifest: BookManifest = {
+        id,
+        meta: {
+          title: books.find((b) => b.id === id)!.title,
+          authors: books.find((b) => b.id === id)!.authors,
+          language: books.find((b) => b.id === id)!.language,
+          publisher: null,
+          description: null,
+          published: "1865",
+          identifier: null,
+        },
+        format: "epub",
+        toc: chapters.map((c, i) => ({
+          title: c.title,
+          chapter: i,
+          anchor: null,
+          children: [],
+        })),
+        chapter_lengths: chapters.map((c) => c.html.length),
+        chapter_titles: chapters.map((c) => c.title),
+        progress: books.find((b) => b.id === id)?.progress ?? null,
+      };
+      return manifest;
+    },
+    chapterHtml: async (_id, index) => chapters[index]?.html ?? "",
+    coverUrl: async () => null,
+    setProgress: async (_id: string, _progress: Progress) => undefined,
+    highlights: async (bookId) => highlights.filter((h) => h.book_id === bookId),
+    addHighlight: async (h) => {
+      const made: Highlight = { ...h, id: `h${highlights.length + 1}`, created_at: Date.now() / 1000 };
+      highlights.push(made);
+      return made;
+    },
+    setNote: async () => undefined,
+    removeHighlight: async () => undefined,
+    search: async (query, bookId): Promise<SearchHit[]> => {
+      const needle = query.toLowerCase();
+      if (!needle) return [];
+      return chapters.flatMap((c, i) => {
+        const text = c.html.replace(/<[^>]+>/g, "");
+        const at = text.toLowerCase().indexOf(needle);
+        if (at < 0) return [];
+        return [
+          {
+            book_id: bookId ?? "alice",
+            book_title: summary.title,
+            chapter: i,
+            chapter_title: c.title,
+            excerpt:
+              text.slice(Math.max(0, at - 60), at) +
+              "" +
+              text.slice(at, at + needle.length) +
+              "" +
+              text.slice(at + needle.length, at + needle.length + 60),
+          },
+        ];
+      });
+    },
+    settings: async () => settings,
+    setSettings: async (next) => {
+      settings = next;
+    },
+  };
+}

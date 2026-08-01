@@ -1,0 +1,85 @@
+@import "./fonts.css";
+@import "./tokens.css";
+
+/* Reset, but only as far as a reading application needs. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--family);
+  font-size: var(--size-body);
+  line-height: calc(var(--baseline) * 2);
+  font-optical-sizing: auto;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+
+  /* Restock: the only thing that animates on a theme change. */
+  transition:
+    background-color var(--restock-duration) ease,
+    color var(--restock-duration) ease;
+}
+
+::selection {
+  background: var(--selection);
+  color: var(--ink);
+}
+
+/* The window is draggable by its top strip, since there is no title bar. */
+.titlebar-drag {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: var(--titlebar-height);
+  -webkit-app-region: drag;
+  z-index: 10;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: default;
+}
+
+/* Focus is shown with ink, never with the rubric — the accent belongs to the
+ * reader's marks alone. */
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+a {
+  color: inherit;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: from-font;
+}
+
+/* Numbers must never shift horizontally as they change. */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Running heads, folios, and every other piece of page furniture. */
+.furniture {
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 500;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
