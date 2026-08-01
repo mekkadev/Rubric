@@ -19,6 +19,7 @@ pub enum Format {
     Txt,
     Html,
     Markdown,
+    Cbz,
     Unknown,
 }
 
@@ -34,6 +35,7 @@ impl Format {
             Format::Txt => "Plain text",
             Format::Html => "HTML",
             Format::Markdown => "Markdown",
+            Format::Cbz => "Comic archive",
             Format::Unknown => "Unknown",
         }
     }
@@ -50,7 +52,23 @@ impl Format {
             Format::Txt => &["txt", "text"],
             Format::Html => &["html", "htm", "xhtml"],
             Format::Markdown => &["md", "markdown"],
+            Format::Cbz => &["cbz"],
             Format::Unknown => &[],
+        }
+    }
+
+    /// Whether the format is shown as it was laid out rather than reflowed. The
+    /// interface needs the original file for these, so the store keeps it.
+    pub fn is_fixed_layout(self) -> bool {
+        matches!(self, Format::Pdf | Format::Cbz)
+    }
+
+    /// Media type of the original file, for the formats we hand back whole.
+    pub fn document_mime(self) -> Option<&'static str> {
+        match self {
+            Format::Pdf => Some("application/pdf"),
+            Format::Cbz => Some("application/vnd.comicbook+zip"),
+            _ => None,
         }
     }
 }
@@ -130,8 +148,17 @@ impl ParsedBook {
 
     /// A parse that produced no readable text is a failed parse, whatever the
     /// parser thinks. Callers check this before storing.
+    ///
+    /// A comic is the exception: its pages are images and carry no prose at
+    /// all, so a page count is the only thing there is to judge it by.
     pub fn is_empty(&self) -> bool {
-        self.chapters.is_empty() || self.char_count() < 32
+        if self.chapters.is_empty() {
+            return true;
+        }
+        if self.format == Format::Cbz {
+            return false;
+        }
+        self.char_count() < 32
     }
 }
 
@@ -208,6 +235,42 @@ pub struct Highlight {
     pub created_at: i64,
 }
 
+/// A place kept, as distinct from a passage marked. A bookmark records where
+/// the reader wanted to come back to; a [`Highlight`] records what they thought
+/// worth keeping. They are stored apart because they are read apart.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub id: String,
+    pub book_id: String,
+    pub chapter: usize,
+    /// Character offset into the chapter's visible text.
+    pub offset: usize,
+    /// The first words of the page it was placed on, so the list reads.
+    pub label: String,
+    pub created_at: i64,
+}
+
+/// Minutes read on one day. `day` is a Unix day: seconds since the epoch
+/// divided by 86,400, in UTC.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct LogDay {
+    pub day: i64,
+    pub minutes: i64,
+}
+
+/// The reading log, totalled. Kept as a page of the colophon rather than a
+/// dashboard: it answers "how much have I read", not "how am I performing".
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LogSummary {
+    /// Days with any reading, oldest first. Days with none are absent.
+    pub days: Vec<LogDay>,
+    pub total_minutes: i64,
+    pub books_started: usize,
+    pub books_finished: usize,
+    /// Longest run of consecutive days with any reading.
+    pub streak: usize,
+}
+
 /// One hit from a search, with enough context to typeset a line.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchHit {
@@ -229,6 +292,59 @@ mod tests {
         assert_eq!(text_length("<p>abc</p>"), 3);
         assert_eq!(text_length("<p class=\"x\">ab</p><p>c</p>"), 3);
         assert_eq!(text_length("plain"), 5);
+    }
+
+    /// The store writes a format's serialised name into the library file and
+    /// the interface reads the same strings, so these are load-bearing.
+    #[test]
+    fn a_format_serialises_as_the_name_both_sides_use() {
+        for (format, name) in [
+            (Format::Epub, "\"epub\""),
+            (Format::Cbz, "\"cbz\""),
+            (Format::Unknown, "\"unknown\""),
+        ] {
+            let written = serde_json::to_string(&format).expect("serialises");
+            assert_eq!(written, name);
+            let read: Format = serde_json::from_str(name).expect("deserialises");
+            assert_eq!(read, format);
+        }
+    }
+
+    #[test]
+    fn the_shown_formats_are_the_ones_kept_whole() {
+        assert!(Format::Cbz.is_fixed_layout());
+        assert!(Format::Pdf.is_fixed_layout());
+        assert!(!Format::Epub.is_fixed_layout());
+        assert_eq!(
+            Format::Cbz.document_mime(),
+            Some("application/vnd.comicbook+zip")
+        );
+        assert_eq!(Format::Pdf.document_mime(), Some("application/pdf"));
+        assert_eq!(Format::Epub.document_mime(), None);
+        assert_eq!(Format::Cbz.extensions(), &["cbz"]);
+        assert_eq!(Format::Cbz.label(), "Comic archive");
+    }
+
+    #[test]
+    fn a_comic_is_not_empty_for_having_no_prose() {
+        let comic = ParsedBook {
+            meta: BookMeta::default(),
+            format: Format::Cbz,
+            chapters: vec![Chapter {
+                id: "p1".into(),
+                title: Some("Page 1".into()),
+                html: "<img src=\"res:0001-p1.png\">".into(),
+            }],
+            toc: vec![],
+            cover: None,
+            resources: vec![],
+        };
+        assert_eq!(comic.char_count(), 0);
+        assert!(!comic.is_empty());
+
+        let mut pageless = comic.clone();
+        pageless.chapters.clear();
+        assert!(pageless.is_empty());
     }
 
     #[test]

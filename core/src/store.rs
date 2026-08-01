@@ -5,8 +5,8 @@
 //! caches.
 
 use crate::model::{
-    BookManifest, BookMeta, BookSummary, Format, Highlight, ParsedBook, Progress, SearchHit,
-    TocEntry,
+    BookManifest, BookMeta, BookSummary, Bookmark, Format, Highlight, LogDay, LogSummary,
+    ParsedBook, Progress, SearchHit, TocEntry,
 };
 use crate::sanitize::{rewrite_refs, text_of};
 use crate::{Error, Result};
@@ -84,6 +84,32 @@ CREATE TABLE IF NOT EXISTS highlights (
 );
 CREATE INDEX IF NOT EXISTS highlights_by_book ON highlights (book_id, chapter, start);
 
+CREATE TABLE IF NOT EXISTS bookmarks (
+    id         TEXT PRIMARY KEY,
+    book_id    TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    chapter    INTEGER NOT NULL,
+    offset     INTEGER NOT NULL,
+    label      TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bookmarks_by_book ON bookmarks (book_id, chapter, "offset");
+
+-- The original file, kept only for the formats the interface shows rather than
+-- reflows. Storing an EPUB here would double the library for nothing: its
+-- chapters are already in `chapters`.
+CREATE TABLE IF NOT EXISTS documents (
+    book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    mime    TEXT NOT NULL,
+    data    BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reading_log (
+    day     INTEGER NOT NULL,      -- Unix day, UTC: seconds / 86400
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    seconds INTEGER NOT NULL,
+    PRIMARY KEY (day, book_id)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -111,7 +137,19 @@ CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_excerpts
     USING fts5(text, tokenize='unicode61 remove_diacritics 2');
 ";
 
-const SCHEMA_VERSION: i32 = 1;
+/// Bumped when [`SCHEMA`] gains something. Every statement in it is
+/// `IF NOT EXISTS`, so a library file written by an earlier version opens,
+/// gains the new tables, and keeps everything it already held.
+const SCHEMA_VERSION: i32 = 2;
+
+/// Progress at or past which a book counts as finished in the reading log.
+/// Books end in acknowledgements and indexes that nobody reads to the last
+/// character, so the last few percent are not withheld from the reader.
+const FINISHED_PERCENT: f64 = 0.97;
+
+/// Seconds in a day. Days in the log are Unix days in UTC — the reader's
+/// timezone is a display decision, not a storage one.
+const DAY_SECONDS: i64 = 86_400;
 
 /// More hits than this is not a result the reader can use; it is a word that
 /// wanted a different tool.
@@ -158,9 +196,14 @@ impl Library {
     /// Store a parsed book and return its identifier. Idempotent: storing
     /// content already present returns the existing id and changes nothing,
     /// preserving the reader's progress and marks.
-    pub fn insert(&mut self, book: &ParsedBook, source: &str) -> Result<String> {
+    ///
+    /// `bytes` are the file the book was parsed from. For the formats the
+    /// interface shows rather than reflows they are kept whole, and read back
+    /// by [`Library::document`]; for everything else they only identify the
+    /// book. Pass an empty slice if the source file is not to hand.
+    pub fn insert(&mut self, book: &ParsedBook, source: &str, bytes: &[u8]) -> Result<String> {
         let texts: Vec<String> = book.chapters.iter().map(|c| text_of(&c.html)).collect();
-        let id = content_id(&book.meta.title, &book.meta.authors, &texts);
+        let id = content_id(&book.meta.title, &book.meta.authors, &texts, bytes);
         if self.exists(&id)? {
             return Ok(id);
         }
@@ -222,9 +265,31 @@ impl Library {
             for resource in &book.resources {
                 resource_stmt.execute(params![id, resource.name, resource.mime, resource.data])?;
             }
+
+            if let Some(mime) = book.format.document_mime() {
+                if !bytes.is_empty() {
+                    tx.prepare_cached(
+                        "INSERT INTO documents (book_id, mime, data) VALUES (?1, ?2, ?3)",
+                    )?
+                    .execute(params![id, mime, bytes])?;
+                }
+            }
         }
         tx.commit()?;
         Ok(id)
+    }
+
+    /// The original file, for a book the interface shows rather than reflows.
+    /// `None` when none was kept, which is every format but PDF and CBZ, and
+    /// also any identifier the library does not hold.
+    pub fn document(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT mime, data FROM documents WHERE book_id = ?1")?
+            .query_row(params![id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })
+            .optional()?)
     }
 
     /// Every book, most recently added first, with progress attached.
@@ -467,6 +532,119 @@ impl Library {
         Ok(())
     }
 
+    pub fn add_bookmark(&mut self, bookmark: &Bookmark) -> Result<()> {
+        if !self.exists(&bookmark.book_id)? {
+            return Err(Error::NoSuchBook);
+        }
+        self.conn
+            .prepare_cached(
+                "INSERT INTO bookmarks (id, book_id, chapter, \"offset\", label, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT(id) DO UPDATE SET chapter = excluded.chapter, \
+                 \"offset\" = excluded.\"offset\", label = excluded.label",
+            )?
+            .execute(params![
+                bookmark.id,
+                bookmark.book_id,
+                bookmark.chapter as i64,
+                bookmark.offset as i64,
+                bookmark.label,
+                bookmark.created_at
+            ])?;
+        Ok(())
+    }
+
+    /// A book's bookmarks in reading order, which is the order the reader will
+    /// meet them again.
+    pub fn bookmarks(&self, book_id: &str) -> Result<Vec<Bookmark>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, book_id, chapter, \"offset\", label, created_at \
+             FROM bookmarks WHERE book_id = ?1 ORDER BY chapter, \"offset\"",
+        )?;
+        let rows = stmt.query_map(params![book_id], |row| {
+            Ok(Bookmark {
+                id: row.get(0)?,
+                book_id: row.get(1)?,
+                chapter: count(row.get(2)?),
+                offset: count(row.get(3)?),
+                label: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn remove_bookmark(&mut self, bookmark_id: &str) -> Result<()> {
+        self.conn
+            .prepare_cached("DELETE FROM bookmarks WHERE id = ?1")?
+            .execute(params![bookmark_id])?;
+        Ok(())
+    }
+
+    /// Add time to today's total for a book. Called on a timer while a book is
+    /// open, so it accumulates rather than replaces.
+    pub fn log_reading(&mut self, book_id: &str, seconds: i64) -> Result<()> {
+        self.log_reading_on(now_secs() / DAY_SECONDS, book_id, seconds)
+    }
+
+    /// The same, for an explicit day. Private because the only day a reader can
+    /// be reading on is today; the tests need the others.
+    fn log_reading_on(&mut self, day: i64, book_id: &str, seconds: i64) -> Result<()> {
+        if !self.exists(book_id)? {
+            return Err(Error::NoSuchBook);
+        }
+        if seconds <= 0 {
+            return Ok(());
+        }
+        self.conn
+            .prepare_cached(
+                "INSERT INTO reading_log (day, book_id, seconds) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(day, book_id) DO UPDATE \
+                 SET seconds = reading_log.seconds + excluded.seconds",
+            )?
+            .execute(params![day, book_id, seconds])?;
+        Ok(())
+    }
+
+    /// What the reading log adds up to. Days with no reading are absent rather
+    /// than zero, so the interface decides how to draw a gap.
+    pub fn reading_log(&self) -> Result<LogSummary> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT day, sum(seconds) FROM reading_log GROUP BY day ORDER BY day",
+        )?;
+        let days = stmt
+            .query_map([], |row| {
+                Ok(LogDay {
+                    day: row.get(0)?,
+                    minutes: minutes_of(row.get(1)?),
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        // Started and finished are read from progress, not from the log: a book
+        // is started because it was read into, not because a timer fired.
+        let started = self.count_of("SELECT count(*) FROM progress WHERE percent > 0.0")?;
+        let finished = self.count_of(&format!(
+            "SELECT count(*) FROM progress WHERE percent >= {FINISHED_PERCENT}"
+        ))?;
+
+        Ok(LogSummary {
+            total_minutes: days.iter().map(|d| d.minutes).sum(),
+            streak: longest_streak(&days),
+            books_started: started,
+            books_finished: finished,
+            days,
+        })
+    }
+
+    fn count_of(&self, sql: &str) -> Result<usize> {
+        Ok(count(
+            self.conn
+                .prepare_cached(sql)?
+                .query_row([], |row| row.get(0))?,
+        ))
+    }
+
     /// Full-text search. `book_id` of `None` searches the whole library.
     /// Excerpts delimit the match with `\u{2}` and `\u{3}`.
     ///
@@ -606,7 +784,13 @@ impl Library {
 /// content. Two files that yield the same title, authors and prose are the same
 /// book however they were packaged, so reimporting cannot orphan a reader's
 /// marks. Each field is length-prefixed so no rearrangement of them collides.
-fn content_id(title: &str, authors: &[String], texts: &[String]) -> String {
+///
+/// A comic has no prose to be identified by — every page is an image — so when
+/// there is no text at all the source file stands in for it. That is a weaker
+/// promise (the same comic repackaged is a second entry) but the only one
+/// available, and it applies to no book that could have been stored before it,
+/// since a parse with no text was rejected as unreadable.
+fn content_id(title: &str, authors: &[String], texts: &[String], source: &[u8]) -> String {
     let mut hasher = Sha256::new();
     let mut field = |bytes: &[u8]| {
         hasher.update((bytes.len() as u64).to_le_bytes());
@@ -616,6 +800,9 @@ fn content_id(title: &str, authors: &[String], texts: &[String]) -> String {
     field(&(authors.len() as u64).to_le_bytes());
     for author in authors {
         field(author.as_bytes());
+    }
+    if texts.iter().all(|text| text.trim().is_empty()) {
+        field(source);
     }
     field(&(texts.len() as u64).to_le_bytes());
     for text in texts {
@@ -693,6 +880,30 @@ fn summary_from_row(row: &Row) -> rusqlite::Result<BookSummary> {
 
 fn count(value: i64) -> usize {
     value.max(0) as usize
+}
+
+/// Seconds to whole minutes, rounded. A day's reading is totalled before it is
+/// converted, so a run of short sittings is not rounded away one at a time.
+fn minutes_of(seconds: i64) -> i64 {
+    (seconds.max(0) + 30) / 60
+}
+
+/// The longest run of consecutive days in an ascending list of them. A gap of
+/// one day ends the run: this is a record of reading, not an encouragement.
+fn longest_streak(days: &[LogDay]) -> usize {
+    let mut longest = 0usize;
+    let mut run = 0usize;
+    let mut previous: Option<i64> = None;
+    for entry in days {
+        run = match previous {
+            Some(before) if entry.day == before + 1 => run + 1,
+            Some(before) if entry.day == before => run,
+            _ => 1,
+        };
+        longest = longest.max(run);
+        previous = Some(entry.day);
+    }
+    longest
 }
 
 fn now_secs() -> i64 {
@@ -800,11 +1011,47 @@ mod tests {
         }
     }
 
+    fn bookmark(id: &str, book_id: &str) -> Bookmark {
+        Bookmark {
+            id: id.to_string(),
+            book_id: book_id.to_string(),
+            chapter: 1,
+            offset: 120,
+            label: "Curiouser and curiouser".to_string(),
+            created_at: 1_700_000_000,
+        }
+    }
+
+    /// One page of a comic. Not a real PNG — nothing in the engine decodes it —
+    /// but distinct per page, so the reading order can be checked.
+    fn page_bytes(page: usize) -> Vec<u8> {
+        let mut data = b"\x89PNG".to_vec();
+        data.extend_from_slice(format!(" page {page}").as_bytes());
+        data
+    }
+
+    /// A comic archive built member by member, so the test depends on no file
+    /// we did not write here. The pages go in back to front and unpadded, so
+    /// only a natural sort of the names recovers the reading order.
+    fn comic(pages: usize) -> Vec<u8> {
+        use std::io::Write;
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for page in (1..=pages).rev() {
+            writer
+                .start_file(format!("page{page}.png"), options)
+                .expect("member starts");
+            writer.write_all(&page_bytes(page)).expect("member writes");
+        }
+        writer.finish().expect("archive finishes").into_inner()
+    }
+
     #[test]
     fn a_book_comes_back_as_it_went_in() {
         let mut library = Library::open_in_memory().expect("library opens");
         let parsed = sample();
-        let id = library.insert(&parsed, "alice.epub").expect("insert");
+        let id = library.insert(&parsed, "alice.epub", b"").expect("insert");
         assert_eq!(id.len(), 16);
         assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
 
@@ -844,7 +1091,9 @@ mod tests {
     #[test]
     fn the_index_is_newest_first() {
         let mut library = Library::open_in_memory().expect("library opens");
-        let first = library.insert(&sample(), "alice.epub").expect("insert");
+        let first = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
         let second = library
             .insert(
                 &book(
@@ -852,6 +1101,7 @@ mod tests {
                     vec![chapter("c1", "One", "A long tale.")],
                 ),
                 "sylvie.epub",
+                b"",
             )
             .expect("insert");
         let listed: Vec<String> = library
@@ -866,7 +1116,9 @@ mod tests {
     #[test]
     fn reimporting_keeps_the_readers_marks() {
         let mut library = Library::open_in_memory().expect("library opens");
-        let id = library.insert(&sample(), "alice.epub").expect("insert");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
         library
             .set_progress(
                 &id,
@@ -881,7 +1133,7 @@ mod tests {
         library.add_highlight(&highlight("h1", &id)).expect("mark");
 
         let again = library
-            .insert(&sample(), "a-different-name.epub")
+            .insert(&sample(), "a-different-name.epub", b"")
             .expect("reinsert");
         assert_eq!(again, id);
         assert_eq!(library.list().expect("list").len(), 1);
@@ -900,14 +1152,16 @@ mod tests {
     #[test]
     fn the_id_follows_the_content_not_the_packaging() {
         let mut library = Library::open_in_memory().expect("library opens");
-        let plain = library.insert(&sample(), "alice.epub").expect("insert");
+        let plain = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
 
         let mut restyled = sample();
         for chapter in &mut restyled.chapters {
             chapter.html = chapter.html.replace("<p>", "<p id=\"x\"><em></em>");
         }
         assert_eq!(
-            library.insert(&restyled, "alice.fb2").expect("insert"),
+            library.insert(&restyled, "alice.fb2", b"").expect("insert"),
             plain,
             "markup differences are not a different book"
         );
@@ -915,7 +1169,9 @@ mod tests {
         let mut retitled = sample();
         retitled.meta.title = "Alice in Wonderland".to_string();
         assert_ne!(
-            library.insert(&retitled, "other.epub").expect("insert"),
+            library
+                .insert(&retitled, "other.epub", b"")
+                .expect("insert"),
             plain
         );
     }
@@ -923,7 +1179,9 @@ mod tests {
     #[test]
     fn progress_round_trips_and_replaces() {
         let mut library = Library::open_in_memory().expect("library opens");
-        let id = library.insert(&sample(), "alice.epub").expect("insert");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
         assert!(library.manifest(&id).expect("manifest").progress.is_none());
 
         for (chapter, offset, percent) in [(0usize, 12usize, 0.1f64), (1, 300, 0.87)] {
@@ -952,7 +1210,9 @@ mod tests {
     #[test]
     fn marks_are_added_annotated_and_removed() {
         let mut library = Library::open_in_memory().expect("library opens");
-        let id = library.insert(&sample(), "alice.epub").expect("insert");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
 
         library.add_highlight(&highlight("h1", &id)).expect("add");
         let mut second = highlight("h2", &id);
@@ -987,7 +1247,9 @@ mod tests {
     #[test]
     fn search_marks_the_match_in_the_excerpt() {
         let mut library = Library::open_in_memory().expect("library opens");
-        let id = library.insert(&sample(), "alice.epub").expect("insert");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
 
         let hits = library
             .search("sitting by her sister", None)
@@ -1011,7 +1273,9 @@ mod tests {
     #[test]
     fn search_is_scoped_folded_and_unbreakable() {
         let mut library = Library::open_in_memory().expect("library opens");
-        let alice = library.insert(&sample(), "alice.epub").expect("insert");
+        let alice = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
         let other = library
             .insert(
                 &book(
@@ -1019,6 +1283,7 @@ mod tests {
                     vec![chapter("c1", "Knot I", "Alice is not in this book at all.")],
                 ),
                 "tangled.epub",
+                b"",
             )
             .expect("insert");
 
@@ -1067,7 +1332,9 @@ mod tests {
     #[test]
     fn search_does_not_cross_a_chapter_boundary() {
         let mut library = Library::open_in_memory().expect("library opens");
-        library.insert(&sample(), "alice.epub").expect("insert");
+        library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
         assert!(library
             .search("nothing to do Curiouser", None)
             .expect("search")
@@ -1077,7 +1344,9 @@ mod tests {
     #[test]
     fn removing_a_book_takes_everything_with_it() {
         let mut library = Library::open_in_memory().expect("library opens");
-        let id = library.insert(&sample(), "alice.epub").expect("insert");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
         library
             .set_progress(
                 &id,
@@ -1090,9 +1359,12 @@ mod tests {
             )
             .expect("progress");
         library.add_highlight(&highlight("h1", &id)).expect("mark");
+        library.add_bookmark(&bookmark("m1", &id)).expect("place");
+        library.log_reading(&id, 300).expect("log");
 
         library.remove(&id).expect("remove");
         assert!(library.list().expect("list").is_empty());
+        assert!(library.bookmarks(&id).expect("bookmarks").is_empty());
         assert!(matches!(library.summary(&id), Err(Error::NoSuchBook)));
         assert!(library.highlights(&id).expect("marks").is_empty());
         assert!(library
@@ -1101,7 +1373,16 @@ mod tests {
             .is_empty());
         assert!(matches!(library.remove(&id), Err(Error::NoSuchBook)));
 
-        let counts: [i64; 4] = ["chapters", "resources", "progress", "search_map"].map(|table| {
+        let counts: [i64; 7] = [
+            "chapters",
+            "resources",
+            "progress",
+            "search_map",
+            "bookmarks",
+            "documents",
+            "reading_log",
+        ]
+        .map(|table| {
             library
                 .conn
                 .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
@@ -1109,9 +1390,11 @@ mod tests {
                 })
                 .unwrap_or(-1)
         });
-        assert_eq!(counts, [0, 0, 0, 0]);
+        assert_eq!(counts, [0; 7]);
 
-        let again = library.insert(&sample(), "alice.epub").expect("reinsert");
+        let again = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("reinsert");
         assert_eq!(again, id);
         assert_eq!(
             library.search("curiouser", None).expect("search").len(),
@@ -1139,7 +1422,7 @@ mod tests {
                 data: vec![9, 9, 9],
             },
         ];
-        let id = library.insert(&parsed, "alice.epub").expect("insert");
+        let id = library.insert(&parsed, "alice.epub", b"").expect("insert");
 
         let html = library.chapter_html(&id, 0).expect("chapter");
         assert!(
@@ -1185,6 +1468,7 @@ mod tests {
             .insert(
                 &book("Alice's Adventures in Wonderland", chapters),
                 "alice.txt",
+                b"",
             )
             .expect("insert");
 
@@ -1232,6 +1516,332 @@ mod tests {
     }
 
     #[test]
+    fn a_comic_stores_as_pages_and_keeps_its_file() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let bytes = comic(12);
+        assert_eq!(
+            crate::detect::detect(&bytes, "Krazy Kat 3.cbz"),
+            Format::Cbz,
+            "a zip of images is a comic"
+        );
+        let parsed =
+            crate::formats::parse(Format::Cbz, &bytes, "Krazy Kat 3.cbz").expect("comic parses");
+        let id = library
+            .insert(&parsed, "Krazy Kat 3.cbz", &bytes)
+            .expect("insert");
+
+        let summary = library.summary(&id).expect("summary");
+        assert_eq!(summary.format, Format::Cbz);
+        assert_eq!(summary.title, "Krazy Kat 3");
+        assert_eq!(summary.chapter_count, 12);
+        assert!(summary.has_cover);
+        assert_eq!(
+            library.cover(&id).expect("cover"),
+            Some(("image/png".to_string(), page_bytes(1)))
+        );
+
+        // Page 2 before page 10, and each page arrives as the one image the
+        // reading view has to draw.
+        for page in 1..=12 {
+            let html = library.chapter_html(&id, page - 1).expect("page");
+            let uri = format!("data:image/png;base64,{}", BASE64.encode(page_bytes(page)));
+            assert_eq!(html, format!("<img src=\"{uri}\">"), "page {page}");
+        }
+
+        let (mime, file) = library
+            .document(&id)
+            .expect("document")
+            .expect("a comic is kept whole");
+        assert_eq!(mime, "application/vnd.comicbook+zip");
+        assert_eq!(file, bytes);
+
+        library.remove(&id).expect("remove");
+        assert!(library.document(&id).expect("document").is_none());
+    }
+
+    #[test]
+    fn only_a_shown_format_keeps_its_file() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let epub = library
+            .insert(&sample(), "alice.epub", b"PK\x03\x04 an epub")
+            .expect("insert");
+        assert!(
+            library.document(&epub).expect("document").is_none(),
+            "keeping an epub whole would double the library for nothing"
+        );
+
+        let mut scanned = sample();
+        scanned.format = Format::Pdf;
+        scanned.meta.title = "Alice, Photographed".to_string();
+        let pdf = library
+            .insert(&scanned, "alice.pdf", b"%PDF-1.7 a scan")
+            .expect("insert");
+        assert_eq!(
+            library.document(&pdf).expect("document"),
+            Some(("application/pdf".to_string(), b"%PDF-1.7 a scan".to_vec()))
+        );
+        assert!(library
+            .document("no-such-book")
+            .expect("document")
+            .is_none());
+    }
+
+    /// Two comics can share a title — it comes off the filename — and neither
+    /// has a word of prose to tell them apart, so the file has to.
+    #[test]
+    fn two_comics_with_the_same_name_are_two_books() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let (first, second) = (comic(3), comic(4));
+        let one = crate::formats::parse(Format::Cbz, &first, "01.cbz").expect("parses");
+        let two = crate::formats::parse(Format::Cbz, &second, "01.cbz").expect("parses");
+        assert_eq!(one.meta.title, two.meta.title);
+
+        let one = library.insert(&one, "01.cbz", &first).expect("insert");
+        let two = library.insert(&two, "01.cbz", &second).expect("insert");
+        assert_ne!(one, two);
+        assert_eq!(library.list().expect("list").len(), 2);
+    }
+
+    #[test]
+    fn bookmarks_are_placed_read_in_order_and_removed() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+
+        library.add_bookmark(&bookmark("m1", &id)).expect("place");
+        let mut earlier = bookmark("m2", &id);
+        earlier.chapter = 0;
+        earlier.offset = 12;
+        earlier.label = "Alice was beginning".to_string();
+        library.add_bookmark(&earlier).expect("place");
+
+        let placed = library.bookmarks(&id).expect("bookmarks");
+        assert_eq!(placed.len(), 2);
+        assert_eq!(placed[0].id, "m2", "bookmarks read in reading order");
+        assert_eq!(placed[0].label, "Alice was beginning");
+        assert_eq!(placed[1].chapter, 1);
+        assert_eq!(placed[1].offset, 120);
+        assert_eq!(placed[1].created_at, 1_700_000_000);
+
+        // A bookmark is not a highlight: the two lists do not see each other.
+        library.add_highlight(&highlight("h1", &id)).expect("mark");
+        assert_eq!(library.bookmarks(&id).expect("bookmarks").len(), 2);
+        assert_eq!(library.highlights(&id).expect("marks").len(), 1);
+
+        library.remove_bookmark("m1").expect("remove");
+        let left = library.bookmarks(&id).expect("bookmarks");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].id, "m2");
+        library.remove_bookmark("m1").expect("removing nothing");
+        assert!(matches!(
+            library.add_bookmark(&bookmark("m3", "nope")),
+            Err(Error::NoSuchBook)
+        ));
+    }
+
+    #[test]
+    fn reading_time_accumulates_into_the_day_it_happened() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let alice = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+        let sylvie = library
+            .insert(
+                &book(
+                    "Sylvie and Bruno",
+                    vec![chapter("c1", "One", "A long tale.")],
+                ),
+                "sylvie.epub",
+                b"",
+            )
+            .expect("insert");
+
+        for (day, id, seconds) in [
+            (100, &alice, 600),
+            (100, &alice, 300),
+            (100, &sylvie, 60),
+            (101, &alice, 90),
+        ] {
+            library.log_reading_on(day, id, seconds).expect("log");
+        }
+        library
+            .log_reading_on(101, &alice, 0)
+            .expect("nothing read");
+        library.log_reading_on(101, &alice, -5).expect("nor that");
+
+        let log = library.reading_log().expect("log");
+        assert_eq!(log.days.len(), 2);
+        assert_eq!(log.days[0].day, 100);
+        assert_eq!(log.days[0].minutes, 16, "both books, both sittings");
+        assert_eq!(log.days[1].day, 101);
+        assert_eq!(log.days[1].minutes, 2, "ninety seconds rounds up");
+        assert_eq!(log.total_minutes, 18);
+        assert_eq!(
+            log.total_minutes,
+            log.days.iter().map(|d| d.minutes).sum::<i64>()
+        );
+
+        assert!(matches!(
+            library.log_reading("nope", 60),
+            Err(Error::NoSuchBook)
+        ));
+
+        // The public method writes today, whatever today is when this runs.
+        library.log_reading(&alice, 120).expect("log");
+        let today = now_secs() / DAY_SECONDS;
+        let log = library.reading_log().expect("log");
+        assert!(log.days.iter().any(|d| d.day == today && d.minutes == 2));
+    }
+
+    #[test]
+    fn a_streak_is_the_longest_run_of_days_without_a_gap() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+        assert_eq!(library.reading_log().expect("log").streak, 0);
+
+        for day in [10, 11, 12, 20, 30, 31] {
+            library.log_reading_on(day, &id, 300).expect("log");
+        }
+        let log = library.reading_log().expect("log");
+        assert_eq!(log.streak, 3, "the gap after day 12 ends the run");
+        assert_eq!(log.days.len(), 6);
+
+        // Filling the gap joins the two runs into one.
+        for day in [13, 14, 15, 16, 17, 18, 19] {
+            library.log_reading_on(day, &id, 300).expect("log");
+        }
+        assert_eq!(library.reading_log().expect("log").streak, 11);
+    }
+
+    #[test]
+    fn the_log_counts_books_begun_and_books_finished() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let alice = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+        let sylvie = library
+            .insert(
+                &book(
+                    "Sylvie and Bruno",
+                    vec![chapter("c1", "One", "A long tale.")],
+                ),
+                "sylvie.epub",
+                b"",
+            )
+            .expect("insert");
+
+        let log = library.reading_log().expect("log");
+        assert_eq!(log.books_started, 0);
+        assert_eq!(log.books_finished, 0);
+
+        // Opened but not read into: not yet started.
+        library
+            .set_progress(
+                &alice,
+                Progress {
+                    chapter: 0,
+                    offset: 0,
+                    percent: 0.0,
+                    updated_at: 1,
+                },
+            )
+            .expect("progress");
+        assert_eq!(library.reading_log().expect("log").books_started, 0);
+
+        for (id, percent) in [(&alice, 0.5), (&sylvie, 0.98)] {
+            library
+                .set_progress(
+                    id,
+                    Progress {
+                        chapter: 0,
+                        offset: 1,
+                        percent,
+                        updated_at: 2,
+                    },
+                )
+                .expect("progress");
+        }
+        let log = library.reading_log().expect("log");
+        assert_eq!(log.books_started, 2);
+        assert_eq!(log.books_finished, 1);
+
+        // The last percent of a book is acknowledgements; finishing is 0.97.
+        library
+            .set_progress(
+                &alice,
+                Progress {
+                    chapter: 1,
+                    offset: 9,
+                    percent: FINISHED_PERCENT,
+                    updated_at: 3,
+                },
+            )
+            .expect("progress");
+        assert_eq!(library.reading_log().expect("log").books_finished, 2);
+    }
+
+    /// The migration itself: a file written before these tables existed opens,
+    /// keeps everything it held, and gains the new ones.
+    #[test]
+    fn a_library_from_an_earlier_version_opens_and_gains_the_new_tables() {
+        let dir = std::env::temp_dir().join(format!("rubric-migrate-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        let path = dir.join("library.sqlite");
+        let _ = std::fs::remove_file(&path);
+
+        let id = {
+            let mut library = Library::open(&path).expect("library opens");
+            let id = library
+                .insert(&sample(), "alice.epub", b"")
+                .expect("insert");
+            library.add_highlight(&highlight("h1", &id)).expect("mark");
+            library.set_setting("stock", "night").expect("set");
+            // Put the file back the way a version-1 library would have left it.
+            library
+                .conn
+                .execute_batch(
+                    "DROP TABLE bookmarks; DROP TABLE documents; DROP TABLE reading_log;",
+                )
+                .expect("tables drop");
+            library
+                .conn
+                .pragma_update(None, "user_version", 1)
+                .expect("version");
+            id
+        };
+
+        let mut library = Library::open(&path).expect("library reopens");
+        assert_eq!(library.list().expect("list").len(), 1);
+        assert_eq!(library.highlights(&id).expect("marks").len(), 1);
+        assert_eq!(
+            library.setting("stock").expect("setting").as_deref(),
+            Some("night")
+        );
+        assert_eq!(
+            library.search("curiouser", None).expect("search").len(),
+            1,
+            "the index survived the migration"
+        );
+        let version: i32 = library
+            .conn
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("user_version");
+        assert_eq!(version, SCHEMA_VERSION);
+
+        library.add_bookmark(&bookmark("m1", &id)).expect("place");
+        assert_eq!(library.bookmarks(&id).expect("bookmarks").len(), 1);
+        library.log_reading(&id, 120).expect("log");
+        assert_eq!(library.reading_log().expect("log").total_minutes, 2);
+        assert!(library.document(&id).expect("document").is_none());
+
+        drop(library);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn an_unknown_identifier_is_an_error_not_a_panic() {
         let mut library = Library::open_in_memory().expect("library opens");
         assert!(matches!(library.summary("nope"), Err(Error::NoSuchBook)));
@@ -1259,7 +1869,9 @@ mod tests {
         ));
         library.remove_highlight("nope").expect("removing nothing");
 
-        let id = library.insert(&sample(), "alice.epub").expect("insert");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
         assert!(matches!(
             library.chapter_html(&id, 99),
             Err(Error::NoSuchBook)
@@ -1281,7 +1893,7 @@ mod tests {
             cover: None,
             resources: vec![],
         };
-        let id = library.insert(&parsed, "unnamed.txt").expect("insert");
+        let id = library.insert(&parsed, "unnamed.txt", b"").expect("insert");
         let summary = library.summary(&id).expect("summary");
         assert!(summary.title.is_empty());
         assert!(summary.authors.is_empty());
@@ -1298,7 +1910,10 @@ mod tests {
         assert!(hits[0].excerpt.contains(START));
 
         parsed.chapters[0].html.push_str("<p>more</p>");
-        assert_ne!(library.insert(&parsed, "unnamed.txt").expect("insert"), id);
+        assert_ne!(
+            library.insert(&parsed, "unnamed.txt", b"").expect("insert"),
+            id
+        );
     }
 
     #[test]
@@ -1314,7 +1929,7 @@ mod tests {
             })
             .collect();
         let id = library
-            .insert(&book("A Long Book", chapters), "long.epub")
+            .insert(&book("A Long Book", chapters), "long.epub", b"")
             .expect("insert");
         assert_eq!(library.summary(&id).expect("summary").chapter_count, 1_000);
         assert_eq!(
@@ -1347,7 +1962,9 @@ mod tests {
 
         let id = {
             let mut library = Library::open(&path).expect("library opens");
-            let id = library.insert(&sample(), "alice.epub").expect("insert");
+            let id = library
+                .insert(&sample(), "alice.epub", b"")
+                .expect("insert");
             library.set_setting("stock", "night").expect("set");
             id
         };

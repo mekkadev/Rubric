@@ -1,8 +1,17 @@
 /* The library: a typeset index, one line of type per book.
  *
- * The list never moves. A cover is revealed in the outer margin, a book still
- * arriving holds its own line in muted ink, and the order is chosen from a line
- * of words rather than a control. */
+ * At the head are the doors — the four places in the application that are not a
+ * book. They are words, they are always drawn, and they are the reason a reader
+ * who knows no keyboard shortcut can still reach the settings.
+ *
+ * The list itself behaves like an index rather than a list of files: it narrows
+ * as the reader types, it takes headings from the order it is in, and the
+ * right-hand columns carry the furniture — the format, the length, the place
+ * reached. Several entries can be chosen at once, and removing them asks first,
+ * naming what will go.
+ *
+ * A shell that routes the doors itself passes `onDoor`. Without one the index
+ * shows each room in place, so the doors work whatever the shell knows. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
@@ -10,6 +19,10 @@ import { api } from "../lib/ipc";
 import type { BookSummary } from "../types";
 import { Entry } from "../components/Entry";
 import { Import, messageFrom, useImport, type PendingImport } from "../components/Import";
+import { Quotations, type QuotationChapter } from "../components/Quotations";
+import { Catalogue } from "./Catalogue";
+import { Log } from "./Log";
+import { Settings } from "./Settings";
 import "../styles/index.css";
 
 type Order = "added" | "read" | "author" | "title";
@@ -21,7 +34,23 @@ const ORDERS: readonly { key: Order; words: string }[] = [
   { key: "title", words: "title" },
 ];
 
+/** The places that are not a book. */
+export type Door = "settings" | "log" | "catalogues" | "quotations";
+
+const DOORS: readonly { key: Door; words: string }[] = [
+  { key: "settings", words: "Settings" },
+  { key: "log", words: "Reading log" },
+  { key: "catalogues", words: "Catalogues" },
+  { key: "quotations", words: "Quotations" },
+];
+
+export interface IndexProps {
+  /** Where the doors lead, for a shell that owns navigation. */
+  onDoor?: (door: Door) => void;
+}
+
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+const month = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 
 function inOrder(books: BookSummary[], order: Order): BookSummary[] {
   const list = [...books];
@@ -44,23 +73,94 @@ function inOrder(books: BookSummary[], order: Order): BookSummary[] {
   }
 }
 
+/** Accents off and case flattened, so a search for "onegin" finds "Онегин"'s
+ * neighbours and "Bronte" finds "Brontë". */
+function fold(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
+}
+
+function matches(book: BookSummary, needle: string): boolean {
+  if (needle === "") return true;
+  return (
+    fold(book.title).includes(needle) ||
+    book.authors.some((author) => fold(author).includes(needle))
+  );
+}
+
+/** The heading a book falls under, or null when the order has no headings:
+ * recency of reading and alphabetical title are runs, not groups. */
+function heading(book: BookSummary, order: Order): string | null {
+  if (order === "author") return book.authors[0]?.trim() || "no author named";
+  if (order === "added") return month.format(new Date(book.added_at * 1000));
+  return null;
+}
+
+/** The removal question, naming what will go. */
+function question(titles: string[]): string {
+  const first = titles[0] ?? "";
+  const second = titles[1] ?? "";
+  const named =
+    titles.length === 1
+      ? `“${first}”`
+      : titles.length === 2
+        ? `“${first}” and “${second}”`
+        : `“${first}”, “${second}” and ${titles.length - 2} more`;
+  const them = titles.length === 1 ? "it" : "them";
+  return `Remove ${named} from the library? The marks and the place kept in ${them} go too.`;
+}
+
 type Row =
   | { key: string; kind: "pending"; pending: PendingImport }
+  | { key: string; kind: "group"; words: string }
   | { key: string; kind: "book"; book: BookSummary };
 
 const domId = (key: string) => `entry-${key}`;
 
-export function Index() {
+export function Index({ onDoor }: IndexProps) {
   const { go } = useShell();
   const [books, setBooks] = useState<BookSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [order, setOrder] = useState<Order>("added");
-  const [selected, setSelected] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
+  /** Book ids chosen for removal. A row key is a book's id, so these are keys. */
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState<string | null>(null);
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
+  const [room, setRoom] = useState<Door | null>(null);
   const asked = useRef<Set<string>>(new Set());
+  const field = useRef<HTMLInputElement | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const load = useCallback(() => {
+    api()
+      .then((engine) => engine.libraryList())
+      .then((list) => {
+        if (!mounted.current) return;
+        setBooks(list);
+        setLoaded(true);
+      })
+      .catch((reason: unknown) => {
+        if (!mounted.current) return;
+        setNotice(messageFrom(reason));
+        setLoaded(true);
+      });
+  }, []);
+
+  useEffect(() => load(), [load]);
 
   // The engine returns the existing entry when a book is imported twice, so an
   // arrival replaces rather than duplicates.
@@ -70,34 +170,55 @@ export function Index() {
 
   const desk = useImport(keep);
 
-  useEffect(() => {
-    let live = true;
-    api()
-      .then((engine) => engine.libraryList())
-      .then((list) => {
-        if (!live) return;
-        setBooks(list);
-        setLoaded(true);
-      })
-      .catch((reason: unknown) => {
-        if (!live) return;
-        setNotice(messageFrom(reason));
-        setLoaded(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
+  const needle = useMemo(() => fold(filter.trim()), [filter]);
 
-  const rows = useMemo<Row[]>(
-    () => [
-      ...desk.pending.map((pending) => ({ key: pending.key, kind: "pending" as const, pending })),
-      ...inOrder(books, order).map((book) => ({ key: book.id, kind: "book" as const, book })),
-    ],
-    [desk.pending, books, order],
+  const visible = useMemo(
+    () => inOrder(books.filter((book) => matches(book, needle)), order),
+    [books, needle, order],
   );
 
-  const revealed = hovered ?? selected;
+  const rows = useMemo<Row[]>(() => {
+    const list: Row[] = desk.pending.map((pending) => ({
+      key: pending.key,
+      kind: "pending" as const,
+      pending,
+    }));
+    // Headings earn their line only when there is more than one book to head.
+    const grouped = visible.length > 1;
+    let last: string | null = null;
+    for (const book of visible) {
+      const words = grouped ? heading(book, order) : null;
+      if (words !== null && words !== last) {
+        list.push({ key: `group-${words}`, kind: "group", words });
+        last = words;
+      }
+      list.push({ key: book.id, kind: "book", book });
+    }
+    return list;
+  }, [desk.pending, visible, order]);
+
+  /** Every row the keyboard stops on: the headings are read, not visited. */
+  const stops = useMemo(() => rows.filter((row) => row.kind !== "group"), [rows]);
+  const bookKeys = useMemo(
+    () => rows.flatMap((row) => (row.kind === "book" ? [row.key] : [])),
+    [rows],
+  );
+
+  // A book narrowed out of sight must not stay chosen: the reader cannot see
+  // it, and the removal question would name something not on the page.
+  useEffect(() => {
+    setChosen((held) => {
+      const kept = held.filter((id) => visible.some((book) => book.id === id));
+      return kept.length === held.length ? held : kept;
+    });
+  }, [visible]);
+
+  const chosenBooks = useMemo(
+    () => visible.filter((book) => chosen.includes(book.id)),
+    [visible, chosen],
+  );
+
+  const revealed = hovered ?? cursor;
 
   const wantCover = useCallback((book: BookSummary) => {
     if (!book.has_cover || asked.current.has(book.id)) return;
@@ -116,73 +237,206 @@ export function Index() {
   }, [revealed, rows, wantCover]);
 
   useEffect(() => {
-    if (!selected) return;
-    document.getElementById(domId(selected))?.scrollIntoView({ block: "nearest" });
-  }, [selected]);
+    if (!cursor) return;
+    document.getElementById(domId(cursor))?.scrollIntoView({ block: "nearest" });
+  }, [cursor]);
 
   const open = useCallback((id: string) => go({ kind: "reader", bookId: id }), [go]);
 
-  const remove = useCallback((id: string) => {
-    setConfirming(null);
-    api()
-      .then((engine) => engine.removeBook(id))
-      .then(() => setBooks((list) => list.filter((book) => book.id !== id)))
+  const extendTo = useCallback(
+    (key: string) => {
+      const from = bookKeys.indexOf(anchor ?? key);
+      const to = bookKeys.indexOf(key);
+      if (from < 0 || to < 0) return;
+      const [lo, hi] = from <= to ? [from, to] : [to, from];
+      setChosen(bookKeys.slice(lo, hi + 1));
+    },
+    [anchor, bookKeys],
+  );
+
+  const choose = useCallback(
+    (key: string, mods: { shift: boolean; meta: boolean }) => {
+      setAsking(false);
+      setCursor(key);
+      if (mods.meta) {
+        setAnchor(key);
+        setChosen((held) => (held.includes(key) ? held.filter((id) => id !== key) : [...held, key]));
+        return;
+      }
+      if (mods.shift) {
+        extendTo(key);
+        return;
+      }
+      setAnchor(key);
+      setChosen([]);
+      open(key);
+    },
+    [extendTo, open],
+  );
+
+  const removeChosen = useCallback(() => {
+    const doomed = chosenBooks.map((book) => book.id);
+    if (doomed.length === 0) return;
+    setAsking(false);
+    setChosen([]);
+    void api()
+      .then(async (engine) => {
+        for (const id of doomed) {
+          try {
+            await engine.removeBook(id);
+            setBooks((list) => list.filter((book) => book.id !== id));
+            setCursor((now) => (now === id ? null : now));
+          } catch (reason: unknown) {
+            setNotice(messageFrom(reason));
+          }
+        }
+      })
       .catch((reason: unknown) => setNotice(messageFrom(reason)));
-  }, []);
+  }, [chosenBooks]);
+
+  /** The book whose marks the quotations door leads to: the one last read, or
+   * failing that the one most recently added. */
+  const marked = useMemo(() => {
+    const read = books
+      .filter((book) => book.progress)
+      .sort((a, b) => (b.progress?.updated_at ?? 0) - (a.progress?.updated_at ?? 0));
+    return read[0] ?? [...books].sort((a, b) => b.added_at - a.added_at)[0] ?? null;
+  }, [books]);
+
+  const enter = useCallback(
+    (door: Door) => {
+      if (onDoor) {
+        onDoor(door);
+        return;
+      }
+      if (door === "quotations" && !marked) {
+        setNotice("No book has been opened yet, so nothing is marked.");
+        return;
+      }
+      setNotice("");
+      setRoom(door);
+    },
+    [onDoor, marked],
+  );
+
+  const leaveRoom = useCallback(() => {
+    setRoom(null);
+    // A catalogue can have added books while it was in front.
+    load();
+  }, [load]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A room is in front and owns the keyboard while it is.
+      if (room !== null) return;
       const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
-      if (event.metaKey || event.ctrlKey || event.altKey || rows.length === 0) return;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        if (event.key === "Escape" && target === field.current) {
+          setFilter("");
+          target.blur();
+        }
+        return;
+      }
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      // A focused word is already being pressed by the browser; the list must
+      // not act on the same keystroke as well.
+      if (target instanceof HTMLButtonElement && (event.key === "Enter" || event.key === " ")) {
+        return;
+      }
 
-      const at = rows.findIndex((row) => row.key === selected);
+      const at = stops.findIndex((row) => row.key === cursor);
+      const current = at < 0 ? undefined : stops[at];
 
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (stops.length === 0) return;
         event.preventDefault();
         const step = event.key === "ArrowDown" ? 1 : -1;
         const next =
           at < 0
             ? step > 0
               ? 0
-              : rows.length - 1
-            : Math.min(rows.length - 1, Math.max(0, at + step));
-        const row = rows[next];
+              : stops.length - 1
+            : Math.min(stops.length - 1, Math.max(0, at + step));
+        const row = stops[next];
         if (!row) return;
-        setSelected(row.key);
-        setConfirming(null);
+        setCursor(row.key);
+        setAsking(false);
+        if (event.shiftKey && row.kind === "book") extendTo(row.key);
+        else setAnchor(row.key);
         return;
       }
 
-      const current = at < 0 ? undefined : rows[at];
-      if (!current) return;
-
       if (event.key === "Enter") {
+        if (!current) return;
         event.preventDefault();
-        if (current.kind === "book") {
-          if (confirming === current.key) remove(current.book.id);
-          else open(current.book.id);
-        } else if (current.pending.failed) {
-          desk.dismiss(current.key);
-        }
+        if (current.kind === "book") open(current.book.id);
+        else if (current.pending.failed) desk.retry(current.key);
         return;
       }
 
       if (event.key === "Backspace" || event.key === "Delete") {
         event.preventDefault();
-        if (current.kind === "book") setConfirming(current.key);
-        else if (current.pending.failed) desk.dismiss(current.key);
+        if (current?.kind === "pending") {
+          desk.dismiss(current.key);
+          return;
+        }
+        if (chosen.length > 0) {
+          setAsking(true);
+          return;
+        }
+        if (current?.kind === "book") {
+          setChosen([current.book.id]);
+          setAsking(true);
+        }
         return;
       }
 
       if (event.key === "Escape") {
-        if (confirming) setConfirming(null);
-        else setSelected(null);
+        if (asking) setAsking(false);
+        else if (chosen.length > 0) setChosen([]);
+        else setCursor(null);
+        return;
+      }
+
+      if (event.key === " ") {
+        if (current?.kind !== "book") return;
+        event.preventDefault();
+        setAnchor(current.key);
+        setChosen((held) =>
+          held.includes(current.key) ? held.filter((id) => id !== current.key) : [...held, current.key],
+        );
+        return;
+      }
+
+      // Anything else printable goes where typing belongs: into the line that
+      // narrows the list.
+      if (event.key.length === 1 && event.key !== " " && field.current) {
+        event.preventDefault();
+        field.current.focus();
+        setFilter((now) => now + event.key);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [rows, selected, confirming, open, remove, desk]);
+  }, [room, stops, cursor, chosen, asking, open, extendTo, desk]);
+
+  if (room === "settings") return <Settings onClose={leaveRoom} />;
+  if (room === "catalogues") return <Catalogue onLeave={leaveRoom} />;
+  if (room === "log") return <Log onClose={leaveRoom} />;
+  if (room === "quotations" && marked) {
+    return (
+      <Marks
+        book={marked}
+        onClose={leaveRoom}
+        onOpen={() => {
+          setRoom(null);
+          open(marked.id);
+        }}
+      />
+    );
+  }
+
+  const narrowing = needle !== "" && books.length > 0;
 
   return (
     <main className="index">
@@ -190,17 +444,49 @@ export function Index() {
         <span className="furniture">the library</span>
         {books.length > 0 && (
           <span className="furniture tnum">
-            {books.length === 1 ? "1 book" : `${books.length} books`}
+            {narrowing
+              ? `${visible.length} of ${books.length} books`
+              : books.length === 1
+                ? "1 book"
+                : `${books.length} books`}
           </span>
         )}
       </div>
+
+      <nav className="index-doors" aria-label="The rest of Rubric">
+        {DOORS.map((door) => (
+          <button
+            key={door.key}
+            type="button"
+            className="index-door"
+            onClick={() => enter(door.key)}
+          >
+            {door.words}
+          </button>
+        ))}
+      </nav>
 
       <Import desk={desk} />
 
       {notice && <p className="index-notice">{notice}</p>}
 
       {books.length > 1 && (
+        <input
+          ref={field}
+          className="index-filter"
+          type="text"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          placeholder="Narrow the list by title or author"
+          aria-label="Narrow the list by title or author"
+          spellCheck={false}
+          autoComplete="off"
+        />
+      )}
+
+      {books.length > 1 && (
         <div className="index-sort">
+          <span className="furniture index-sort-label">in order of</span>
           {ORDERS.map((choice) => (
             <button
               key={choice.key}
@@ -216,8 +502,12 @@ export function Index() {
         </div>
       )}
 
-      {loaded && rows.length === 0 && (
+      {loaded && books.length === 0 && rows.length === 0 && (
         <p className="index-empty">Nothing here yet. Drop an EPUB anywhere on this page.</p>
+      )}
+
+      {loaded && books.length > 0 && visible.length === 0 && (
+        <p className="index-empty">No book here answers to “{filter.trim()}”.</p>
       )}
 
       {rows.length > 0 && (
@@ -225,25 +515,29 @@ export function Index() {
           className="index-list"
           role="listbox"
           aria-label="The library"
+          aria-multiselectable
           tabIndex={0}
-          aria-activedescendant={selected ? domId(selected) : undefined}
+          aria-activedescendant={cursor ? domId(cursor) : undefined}
         >
           {rows.map((row) =>
-            row.kind === "book" ? (
+            row.kind === "group" ? (
+              <li key={row.key} className="index-group furniture" role="presentation">
+                {row.words}
+              </li>
+            ) : row.kind === "book" ? (
               <Entry
                 key={row.key}
                 domId={domId(row.key)}
                 title={row.book.title}
                 authors={row.book.authors}
+                format={row.book.format}
+                chars={row.book.char_count}
                 percent={row.book.progress?.percent ?? null}
-                state={confirming === row.key ? { kind: "confirming" } : { kind: "ready" }}
-                selected={selected === row.key}
+                state={{ kind: "ready" }}
+                chosen={chosen.includes(row.key)}
+                current={cursor === row.key}
                 cover={revealed === row.key ? covers[row.book.id] ?? null : null}
-                onOpen={() => {
-                  setSelected(row.key);
-                  if (confirming === row.key) remove(row.book.id);
-                  else open(row.book.id);
-                }}
+                onChoose={(mods) => choose(row.key, mods)}
                 onHover={(over) => setHovered(over ? row.key : null)}
               />
             ) : (
@@ -253,22 +547,108 @@ export function Index() {
                 title={row.pending.title}
                 authors={[]}
                 percent={null}
-                state={{
-                  kind: row.pending.failed ? "failed" : "working",
-                  words: row.pending.words,
-                }}
-                selected={selected === row.key}
+                state={
+                  row.pending.failed
+                    ? { kind: "failed", words: row.pending.words, address: row.pending.source }
+                    : { kind: "working", words: row.pending.words }
+                }
+                chosen={false}
+                current={cursor === row.key}
                 cover={null}
-                onOpen={() => {
-                  setSelected(row.key);
-                  if (row.pending.failed) desk.dismiss(row.key);
-                }}
+                onChoose={() => setCursor(row.key)}
                 onHover={(over) => setHovered(over ? row.key : null)}
+                onRetry={() => desk.retry(row.key)}
+                onDismiss={() => desk.dismiss(row.key)}
               />
             ),
           )}
         </ol>
       )}
+
+      {books.length > 0 && (
+        <div className="index-foot">
+          {asking ? (
+            <>
+              <span className="index-question">
+                {question(chosenBooks.map((book) => book.title))}
+              </span>
+              <button type="button" className="furniture index-word" onClick={removeChosen}>
+                remove
+              </button>
+              <button
+                type="button"
+                className="furniture index-word"
+                onClick={() => setAsking(false)}
+              >
+                keep
+              </button>
+            </>
+          ) : chosen.length > 0 ? (
+            <>
+              <span className="furniture tnum">
+                {chosen.length === 1 ? "1 book chosen" : `${chosen.length} books chosen`}
+              </span>
+              <button
+                type="button"
+                className="furniture index-word"
+                onClick={() => setAsking(true)}
+              >
+                remove
+              </button>
+              <button
+                type="button"
+                className="furniture index-word"
+                onClick={() => setChosen([])}
+              >
+                choose none
+              </button>
+            </>
+          ) : (
+            <span className="index-hint">
+              Click a book to read it. Hold command to choose several, or shift for a run, and they
+              can be removed together.
+            </span>
+          )}
+        </div>
+      )}
     </main>
+  );
+}
+
+/* ---- The rooms the index hosts when no shell claims them ---------------- */
+
+/** The marks in a book, reached from the index rather than from the book. */
+function Marks({
+  book,
+  onOpen,
+  onClose,
+}: {
+  book: BookSummary;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  const [chapters, setChapters] = useState<QuotationChapter[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    void api()
+      .then((engine) => engine.openBook(book.id))
+      .then((manifest) => {
+        if (!live) return;
+        setChapters(
+          manifest.chapter_titles.map((title, at) => ({
+            title,
+            length: manifest.chapter_lengths[at] ?? 0,
+          })),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [book.id]);
+
+  return (
+    <Quotations bookId={book.id} chapters={chapters} onOpen={onOpen} onClose={onClose} />
   );
 }

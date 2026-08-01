@@ -22,6 +22,7 @@
 use crate::model::{Format, ParsedBook};
 use crate::Result;
 
+pub mod cbz;
 pub mod epub;
 pub mod fb2;
 pub mod html;
@@ -33,6 +34,7 @@ pub mod txt;
 /// Dispatch to the parser for an already-detected format.
 pub fn parse(format: Format, bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     match format {
+        Format::Cbz => cbz::parse(bytes, source_name),
         Format::Epub => epub::parse(bytes, source_name),
         Format::Fb2 => fb2::parse(bytes, source_name),
         Format::Mobi | Format::Azw3 => mobi::parse(bytes, source_name),

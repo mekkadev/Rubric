@@ -1,7 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The reading window: the core APIs the interface is built on, and the file panel it opens to add a book.",
+  "description": "The reading window: the core APIs the interface is built on, the file panel it opens to add a book, and the two window commands a hidden title bar needs — dragging the window by its own header, and naming it after the book being read.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-open"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-title",
+    "dialog:allow-open"
+  ]
 }

@@ -90,7 +90,7 @@ async function tauriApi(): Promise<Api> {
             name: "Books",
             extensions: [
               "epub", "fb2", "fb2z", "fbz", "mobi", "azw3", "azw",
-              "prc", "pdf", "txt", "html", "htm", "md",
+              "prc", "pdf", "txt", "html", "htm", "md", "cbz",
             ],
           },
         ],

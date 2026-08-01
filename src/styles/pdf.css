@@ -1,0 +1,238 @@
+/* A PDF, printed again.
+ *
+ * The page is a real object with a real edge, so it gets a hairline and the
+ * paper colour behind it — no shadow, no radius, no card. Everything vertical
+ * is a multiple of --baseline; every colour is a token. */
+
+.pdf {
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: var(--paper);
+}
+
+/* The surface takes focus only so that the keys reach it; it is not a control
+ * and must not draw a ring around the whole page. */
+.pdf:focus,
+.pdf:focus-visible {
+  outline: none;
+}
+
+.pdf__frame {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: calc(var(--baseline) * 2);
+  /* The trackpad's own pinch, so the browser does not zoom the whole window
+   * out from under the reader. */
+  touch-action: pan-x pan-y;
+}
+
+/* One page in the paged flow, the whole stack in the scrolled one. Centred in
+ * the frame, and the box is sized before the drawing arrives so nothing jumps
+ * when it does. */
+.pdf__stack {
+  position: relative;
+  margin: auto;
+}
+
+.pdf[data-flow="page"] .pdf__stack {
+  /* The pages either side are drawn and waiting; they must not lengthen the
+   * frame while they wait. */
+  overflow: clip;
+}
+
+.pdf__sheet {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+}
+
+.pdf__sheet[data-shown="false"] {
+  visibility: hidden;
+}
+
+.pdf__canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A dark stock cannot show a white scan as it is. The luminance is turned over
+ * and the hues put back, which leaves a photograph roughly the colour it was
+ * printed; pdf.js draws on a ground chosen so that this filter lands it on the
+ * paper. See readStock() in src/lib/pdf.ts. */
+.pdf__canvas[data-invert="true"] {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* ---- The text layer ---------------------------------------------------- */
+
+/* pdf.js positions each run of type itself, in the geometry the file gives.
+ * The glyphs carry no colour: they sit over the drawing so that a selection, a
+ * mark and a dictionary lookup have something to hold. The rules below are the
+ * minimum pdf.js needs — its own stylesheet is a viewer's, with colours and
+ * radii this product does not use. */
+
+.pdf__text {
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  /* pdf.js overwrites --min-font-size with whatever floor the browser is
+   * actually enforcing, and divides it back out of the transform so the type
+   * still lands where the file puts it. */
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 1;
+}
+
+.pdf__text :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+
+.pdf__text > :not(.markedContent),
+.pdf__text .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pdf__text .markedContent {
+  display: contents;
+}
+
+.pdf__text ::selection {
+  background: var(--selection);
+  color: transparent;
+}
+
+/* A page of a damaged file. The sheet keeps its size — the file says how big
+ * it is even when it cannot say what is on it. */
+.pdf__torn {
+  position: absolute;
+  inset: calc(var(--baseline) * 2) 0 auto;
+  margin: 0;
+  text-align: center;
+  font-family: var(--family);
+  font-size: var(--size-folio);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+/* ---- What the page says when it cannot be shown ------------------------- */
+
+.pdf__notice,
+.pdf__locked {
+  margin: 0 auto;
+  max-width: var(--measure);
+  padding-top: calc(var(--baseline) * 4);
+  font-family: var(--family);
+  color: var(--ink-muted);
+}
+
+.pdf__locked {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 0.75);
+}
+
+.pdf__ask {
+  display: inline-flex;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 0.5);
+  color: var(--ink);
+}
+
+.pdf__password {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 0 calc(var(--baseline) * 0.5);
+  line-height: calc(var(--baseline) * 2);
+  width: calc(var(--baseline) * 12);
+}
+
+/* ---- The bar the page is turned from ------------------------------------ */
+
+.pdf__bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  height: calc(var(--baseline) * 3);
+  padding: 0 calc(var(--baseline) * 2);
+  border-top: 1px solid var(--rule);
+  font-family: var(--family);
+  font-size: var(--size-folio);
+  line-height: calc(var(--baseline) * 3);
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.pdf__group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 1.5);
+}
+
+.pdf__place {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.pdf__action {
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.pdf__action:disabled {
+  color: var(--ink-muted);
+}
+
+.pdf__action:not(:disabled):hover {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.pdf__number {
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--ink);
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 0;
+  width: calc(var(--baseline) * 2.5);
+  text-align: center;
+}
+
+.pdf__zoom {
+  min-width: calc(var(--baseline) * 3);
+  text-align: center;
+}

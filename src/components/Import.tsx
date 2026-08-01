@@ -3,27 +3,38 @@
  *
  * Everything goes through api(). A book that is still arriving is held here as
  * a pending row so the index can set it in the list straight away; when the
- * engine refuses one, the refusal is kept word for word. */
+ * engine refuses one, the refusal is kept word for word, beside the address it
+ * was refused on, and the row can be run again without retyping anything. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type Api } from "../lib/ipc";
+import { api } from "../lib/ipc";
 import type { BookSummary } from "../types";
+
+/** Which of the two importers a pending row belongs to, so it can be run
+ * again after a failure. */
+export type ImportVia = "url" | "path";
 
 export interface PendingImport {
   key: string;
   /** The address or filename — what the reader handed over. */
   title: string;
+  /** What was handed over, unabridged: the row names it when the engine
+   * refuses it, and a retry repeats exactly this. */
+  source: string;
+  via: ImportVia;
   words: string;
   failed: boolean;
 }
 
 export interface ImportDesk {
   pending: PendingImport[];
-  /** A line about the drag, the panel, or the last thing that went wrong. */
+  /** A line about the drag, the panel, or where a file may be dropped. */
   note: string;
   fromUrl: (address: string) => void;
   fromPath: (path: string) => void;
   viaPanel: () => void;
+  /** Run a refused import again, in the row it already holds. */
+  retry: (key: string) => void;
   dismiss: (key: string) => void;
 }
 
@@ -61,55 +72,77 @@ function carriesFiles(transfer: DataTransfer | null): boolean {
   return !!transfer && Array.from(transfer.types).includes("Files");
 }
 
+const IDLE = "or drop a file anywhere on this page";
+
 export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
   const [pending, setPending] = useState<PendingImport[]>([]);
   const [dragging, setDragging] = useState(false);
   const [panelWords, setPanelWords] = useState("");
   const counter = useRef(0);
   const arrived = useRef(onImported);
+  // Retry has to read the row it is repeating without taking the pending list
+  // as a dependency, or every arrival would rebuild every handler beneath it.
+  const held = useRef<PendingImport[]>([]);
 
   useEffect(() => {
     arrived.current = onImported;
   }, [onImported]);
 
-  const begin = useCallback(
-    (title: string, words: string, work: (engine: Api) => Promise<BookSummary[]>) => {
-      counter.current += 1;
-      const key = `pending-${counter.current}`;
-      setPending((list) => [{ key, title, words, failed: false }, ...list]);
-      api()
-        .then(work)
-        .then((books) => {
-          setPending((list) => list.filter((row) => row.key !== key));
-          for (const book of books) arrived.current(book);
-        })
-        .catch((reason: unknown) => {
-          setPending((list) =>
-            list.map((row) =>
-              row.key === key ? { ...row, failed: true, words: messageFrom(reason) } : row,
-            ),
-          );
-        });
-    },
-    [],
-  );
+  useEffect(() => {
+    held.current = pending;
+  }, [pending]);
+
+  const start = useCallback((key: string, via: ImportVia, source: string, title: string) => {
+    const row: PendingImport = {
+      key,
+      title,
+      source,
+      via,
+      words: via === "url" ? fetchingWords(source) : "reading the file",
+      failed: false,
+    };
+    setPending((list) =>
+      list.some((there) => there.key === key)
+        ? list.map((there) => (there.key === key ? row : there))
+        : [row, ...list],
+    );
+    api()
+      .then((engine) => (via === "url" ? engine.importUrl(source) : engine.importPath(source)))
+      .then((book) => {
+        setPending((list) => list.filter((held) => held.key !== key));
+        arrived.current(book);
+      })
+      .catch((reason: unknown) => {
+        setPending((list) =>
+          list.map((there) =>
+            there.key === key ? { ...there, failed: true, words: messageFrom(reason) } : there,
+          ),
+        );
+      });
+  }, []);
 
   const fromUrl = useCallback(
     (address: string) => {
-      begin(address, fetchingWords(address), (engine) =>
-        engine.importUrl(address).then((book) => [book]),
-      );
+      counter.current += 1;
+      start(`pending-${counter.current}`, "url", address, address);
     },
-    [begin],
+    [start],
   );
 
   const fromPath = useCallback(
     (path: string) => {
-      begin(basename(path), "reading the file", (engine) =>
-        engine.importPath(path).then((book) => [book]),
-      );
+      counter.current += 1;
+      start(`pending-${counter.current}`, "path", path, basename(path));
     },
-    [begin],
+    [start],
+  );
+
+  const retry = useCallback(
+    (key: string) => {
+      const row = held.current.find((candidate) => candidate.key === key);
+      if (row) start(row.key, row.via, row.source, row.title);
+    },
+    [start],
   );
 
   const viaPanel = useCallback(() => {
@@ -187,13 +220,14 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
   return useMemo(
     () => ({
       pending,
-      note: dragging ? "release to add" : panelWords,
+      note: dragging ? "release to add" : panelWords || IDLE,
       fromUrl,
       fromPath,
       viaPanel,
+      retry,
       dismiss,
     }),
-    [pending, dragging, panelWords, fromUrl, fromPath, viaPanel, dismiss],
+    [pending, dragging, panelWords, fromUrl, fromPath, viaPanel, retry, dismiss],
   );
 }
 

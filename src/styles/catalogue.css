@@ -1,0 +1,206 @@
+/* Catalogues.
+ *
+ * The library index, set again for a list that is not yet the reader's: the
+ * same column derived from the measure, the same hairlines, the same empty
+ * outer margin — which here holds the note a feed sends with each row instead
+ * of a cover. */
+
+.catalogue {
+  --gutter: calc(var(--baseline) * 2);
+
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns:
+    minmax(var(--gutter), 1fr)
+    minmax(0, 38rem)
+    minmax(var(--gutter), 1.618fr);
+  align-content: start;
+  padding-block: var(--page-inset-top) var(--page-inset-bottom);
+}
+
+.catalogue > * {
+  grid-column: 2;
+}
+
+.catalogue-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gutter);
+  min-height: var(--baseline);
+}
+
+/* Words, and they name the place they lead to. */
+.catalogue-back {
+  color: var(--ink-muted);
+  text-align: right;
+}
+
+.catalogue-back:hover {
+  color: var(--ink);
+}
+
+.catalogue-name {
+  margin: var(--baseline) 0 0;
+  font-size: var(--size-title);
+  font-weight: 300;
+  letter-spacing: -0.01em;
+  line-height: calc(var(--baseline) * 3);
+  text-wrap: balance;
+}
+
+/* ---- The line of type at the head ------------------------------------- */
+
+.catalogue-search {
+  display: grid;
+  margin-top: var(--baseline);
+}
+
+.catalogue-field {
+  font: inherit;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink);
+  background: none;
+  appearance: none;
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 0 0 calc(var(--baseline) * 0.5);
+  min-width: 0;
+}
+
+.catalogue-field::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+.catalogue-field:focus,
+.catalogue-field:focus-visible {
+  outline: none;
+  border-bottom-color: var(--ink);
+}
+
+/* Always present, so a word about what is being fetched moves nothing. */
+.catalogue-note {
+  margin: calc(var(--baseline) * 0.5) 0 0;
+  min-height: calc(var(--baseline) * 1.5);
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  color: var(--ink-muted);
+}
+
+/* ---- The list ---------------------------------------------------------- */
+
+.catalogue-list {
+  list-style: none;
+  margin: var(--baseline) 0 0;
+  padding: 0;
+  border-top: 1px solid var(--rule);
+}
+
+.catalogue-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) 6ch;
+  column-gap: var(--gutter);
+  align-items: baseline;
+  padding-block: calc(var(--baseline) * 0.5);
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+}
+
+.catalogue-row:not([data-inert]):hover {
+  background: var(--surface);
+}
+
+.catalogue-row[data-selected] {
+  background: var(--ink-faint);
+}
+
+/* The row that explains an address rather than leading anywhere. */
+.catalogue-row[data-inert] {
+  color: var(--ink-muted);
+}
+
+.catalogue-title,
+.catalogue-aside,
+.catalogue-mark {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catalogue-title {
+  font-weight: 500;
+}
+
+.catalogue-aside {
+  font-style: italic;
+  color: var(--ink-muted);
+}
+
+/* Not a person's name: an address, or a line about one. */
+.catalogue-aside[data-plain] {
+  font-style: normal;
+}
+
+.catalogue-mark {
+  justify-self: end;
+  color: var(--ink-muted);
+}
+
+/* What is happening to a book the reader asked for, in words, under its title
+ * where there is room for a sentence. */
+.catalogue-state {
+  grid-column: 1 / -1;
+  padding-bottom: calc(var(--baseline) * 0.5);
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  color: var(--ink-muted);
+}
+
+/* The feed's own note about a row, in the outer margin, where it displaces
+ * nothing. */
+.catalogue-summary {
+  position: absolute;
+  top: calc(var(--baseline) * 0.5);
+  left: calc(100% + var(--gutter));
+  width: calc(var(--baseline) * 13);
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  font-style: normal;
+  color: var(--ink-muted);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* No outer margin to hold it: the list is the whole page. */
+@media (max-width: 60rem) {
+  .catalogue-summary {
+    display: none;
+  }
+}
+
+.catalogue-more {
+  justify-self: start;
+  margin-top: calc(var(--baseline) * 1.5);
+  color: var(--ink-muted);
+}
+
+.catalogue-more:hover {
+  color: var(--ink);
+}
+
+.catalogue-empty {
+  margin: var(--baseline) 0 0;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+  text-wrap: pretty;
+}

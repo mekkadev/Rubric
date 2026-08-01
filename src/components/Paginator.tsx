@@ -1,4 +1,4 @@
-/* Pagination by CSS multi-column.
+/* Pagination by CSS multi-column, moved one page at a time.
  *
  * The chapter is laid out in columns exactly as wide as the text area; the
  * frame clips all but one of them and the flow slides sideways to turn. Nothing
@@ -7,7 +7,32 @@
  * Every position is addressed as a character offset into the chapter's visible
  * text — the concatenation of its text nodes, in document order. Page numbers
  * are a property of the current layout and do not survive a change of window,
- * face or size; offsets do. */
+ * face or size; offsets do.
+ *
+ * WHAT MOVES, AND WHY IT IS SMALL
+ *
+ * A long chapter is a column strip tens of thousands of pixels wide. Animating
+ * that strip means asking the compositor to hold — and on a turn, to re-raster
+ * — a layer the width of the whole chapter, which is what made turning feel
+ * slow. So the strip does not move. It sits inside a deck exactly three pages
+ * wide, painted and clipped to that size:
+ *
+ *     strip offset  F = −(page − 1) · step      set without a transition
+ *     deck offset   D = −step                   the only animated value
+ *
+ * A forward turn puts the strip at its new offset and the deck at 0 in the same
+ * frame — together a no-op on screen — then animates the deck to −step. A
+ * backward turn does the same from −2·step. The deck therefore never has to
+ * hold more than the page being left, the page being entered, and the one after
+ * it, whatever the length of the chapter.
+ *
+ * NO LAYOUT READS DURING A TURN
+ *
+ * Geometry is measured once per reflow, in the ResizeObserver or after a
+ * settings change, and cached. Placement arithmetic uses the cache. Page
+ * boundaries are found by binary search over character offsets and memoised, so
+ * a turn costs one search on first visit and nothing thereafter, and no frame
+ * callback or transition handler reads the layout at all. */
 
 import {
   forwardRef,
@@ -22,6 +47,8 @@ import type { Highlight } from "../types";
 
 const TURN_EASING = springEasing(TURN);
 const FALLBACK_BASELINE = 15.5;
+/** Pages held by the moving element: the one being read, and one either side. */
+const WINDOW = 3;
 
 export interface MarkBox {
   id: string;
@@ -46,14 +73,19 @@ export interface Selected {
   y: number;
 }
 
-export interface PaginatorHandle {
+/** What a reading surface offers the page around it. Paginator and Scroller
+ * both implement it, so the reader view can hold either without knowing
+ * which. */
+export interface SurfaceHandle {
   pageForOffset(offset: number): number;
   offsetForPage(page: number): number;
   textLength(): number;
   readSelection(): Selected | null;
 }
 
-interface Props {
+export type PaginatorHandle = SurfaceHandle;
+
+export interface SurfaceProps {
   html: string;
   lang: string | null;
   marks: Highlight[];
@@ -63,85 +95,155 @@ interface Props {
   /** Changes whenever the typography changes, forcing a re-measure. */
   revision: string;
   onLayout: (layout: Layout) => void;
+  /** The surface moved of its own accord and the page it shows has changed.
+   * Pagination never moves on its own and never calls this; scrolling does,
+   * every time the reader's own hand carries it to another screenful. */
+  onPage?: (page: number) => void;
 }
 
-interface TextMap {
+export interface TextMap {
   nodes: Text[];
   starts: number[];
   text: string;
 }
 
-const EMPTY: TextMap = { nodes: [], starts: [], text: "" };
+interface Geometry {
+  /** One page of travel: a column plus the gap after it. */
+  step: number;
+  baseline: number;
+  pages: number;
+  turnMs: number;
+}
 
-export const Paginator = forwardRef<PaginatorHandle, Props>(function Paginator(
+export const EMPTY_MAP: TextMap = { nodes: [], starts: [], text: "" };
+
+export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Paginator(
   { html, lang, marks, page, numbered, revision, onLayout },
   ref,
 ) {
   const frameRef = useRef<HTMLDivElement | null>(null);
+  const deckRef = useRef<HTMLDivElement | null>(null);
   const flowRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<TextMap>(EMPTY);
-  const geomRef = useRef({ width: 0, gap: 0, pages: 1, baseline: FALLBACK_BASELINE });
-  const pageRef = useRef(page);
+  const mapRef = useRef<TextMap>(EMPTY_MAP);
+  const geomRef = useRef<Geometry>({
+    step: 1,
+    baseline: FALLBACK_BASELINE,
+    pages: 1,
+    turnMs: 340,
+  });
+  /** First character of each page, filled in as pages are visited. */
+  const boundsRef = useRef<(number | undefined)[]>([]);
+  const placedRef = useRef(page);
   // False from a re-measure until the next frame, so a reflow never animates.
   const settledRef = useRef(false);
+  const timersRef = useRef({ frame: 0, release: 0 });
   const layoutRef = useRef(onLayout);
   layoutRef.current = onLayout;
 
-  const pageOf = useCallback((offset: number): number => {
-    const flow = flowRef.current;
-    const rect = flow ? rectFor(mapRef.current, offset) : null;
-    if (!flow || !rect) return 0;
-    const { width, gap, pages } = geomRef.current;
-    const step = width + gap;
-    if (step <= 0) return 0;
-    const x = rect.left - flow.getBoundingClientRect().left;
-    return Math.max(0, Math.min(Math.floor((x + 1) / step), pages - 1));
+  /** Which column a character sits in, measured against the strip itself. The
+   * strip and the character move together — under the deck's transform and the
+   * strip's own — so the difference between them is the position in the
+   * chapter whatever either of them is doing at the time. One read of the
+   * strip's box serves a whole search. */
+  const pageAt = useCallback((offset: number, origin: number): number => {
+    const map = mapRef.current;
+    const total = map.text.length;
+    if (total === 0) return 0;
+    const rect = rectFor(map, Math.max(0, Math.min(offset, total - 1)));
+    const { step, pages } = geomRef.current;
+    if (!rect || step <= 0) return 0;
+    return Math.max(0, Math.min(Math.floor((rect.left - origin + 1) / step), pages - 1));
   }, []);
 
-  const place = useCallback((target: number, animate: boolean) => {
+  const pageOf = useCallback(
+    (offset: number): number => {
+      const flow = flowRef.current;
+      if (!flow) return 0;
+      return pageAt(offset, flow.getBoundingClientRect().left);
+    },
+    [pageAt],
+  );
+
+  /* Both offsets are set in one frame; only the deck's is allowed to animate. */
+  const place = useCallback((target: number, from: number | null) => {
+    const deck = deckRef.current;
     const flow = flowRef.current;
-    if (!flow) return;
-    const { width, gap } = geomRef.current;
-    flow.style.transition = animate
-      ? `transform var(--turn-duration) ${TURN_EASING}`
-      : "none";
-    flow.style.transform = `translateX(${-target * (width + gap)}px)`;
+    if (!deck || !flow) return;
+    const timers = timersRef.current;
+    cancelAnimationFrame(timers.frame);
+    window.clearTimeout(timers.release);
+
+    const { step, turnMs } = geomRef.current;
+    const previous = from ?? target;
+    const animate = from !== null && Math.abs(target - previous) === 1;
+
+    flow.style.transform = `translateX(${strip(target, step)}px)`;
+    deck.style.transition = "none";
+    const start = animate ? (target > previous ? 0 : -2 * step) : -step;
+    deck.style.transform = `translate3d(${start}px, 0, 0)`;
+    if (!animate) {
+      deck.style.willChange = "auto";
+      return;
+    }
+
+    // Promoted only for the length of the turn. A layer held permanently costs
+    // memory on every chapter the reader is not turning.
+    deck.style.willChange = "transform";
+    trace?.begin();
+    timers.frame = requestAnimationFrame(() => {
+      deck.style.transition = `transform var(--turn-duration) ${TURN_EASING}`;
+      deck.style.transform = `translate3d(${-step}px, 0, 0)`;
+      timers.release = window.setTimeout(() => {
+        deck.style.willChange = "auto";
+      }, turnMs + 60);
+    });
   }, []);
 
   const measure = useCallback(() => {
     const frame = frameRef.current;
+    const deck = deckRef.current;
     const flow = flowRef.current;
-    if (!frame || !flow) return;
+    if (!frame || !deck || !flow) return;
 
     const baseline = readBaseline(frame);
     const leading = baseline * 2;
-    const box = frame.getBoundingClientRect();
-    const width = Math.max(1, Math.floor(box.width));
+    const frameBox = frame.getBoundingClientRect();
+    const width = Math.max(1, Math.floor(frameBox.width));
     const gap = Math.round(leading);
     // Snap the column to whole lines so text sits on the baseline grid and no
     // line is cut in half by the bottom of the frame.
-    const height = Math.max(leading, Math.floor(box.height / leading) * leading);
+    const height = Math.max(leading, Math.floor(frameBox.height / leading) * leading);
+    const step = width + gap;
 
     flow.style.width = `${width}px`;
     flow.style.height = `${height}px`;
     flow.style.columnWidth = `${width}px`;
     flow.style.columnGap = `${gap}px`;
+    deck.style.width = `${width * WINDOW + gap * (WINDOW - 1)}px`;
+    deck.style.height = `${height}px`;
 
-    geomRef.current = { width, gap, baseline, pages: 1 };
-    const step = width + gap;
-    let pages = Math.max(1, Math.round((flow.scrollWidth + gap) / step));
-    geomRef.current.pages = pages;
-    // scrollWidth is unreliable across engines for overflow columns; the last
-    // character's own position is not.
-    const total = mapRef.current.text.length;
-    if (total > 0) {
-      geomRef.current.pages = Number.MAX_SAFE_INTEGER;
-      pages = Math.max(pages, pageOf(total - 1) + 1);
-      geomRef.current.pages = pages;
-    }
+    geomRef.current = {
+      step,
+      baseline,
+      pages: 1,
+      turnMs: readMs(frame, "--turn-duration", 340),
+    };
 
     settledRef.current = false;
-    place(pageRef.current, false);
+    place(placedRef.current, null);
+
+    const stripBox = flow.getBoundingClientRect();
+    const total = mapRef.current.text.length;
+    let pages = Math.max(1, Math.round((flow.scrollWidth + gap) / step));
+    // scrollWidth is unreliable across engines for overflow columns; the last
+    // character's own position is not.
+    if (total > 0) {
+      geomRef.current.pages = Number.MAX_SAFE_INTEGER;
+      pages = Math.max(pages, pageAt(total - 1, stripBox.left) + 1);
+    }
+    geomRef.current.pages = pages;
+    boundsRef.current = [];
+
     requestAnimationFrame(() => {
       settledRef.current = true;
     });
@@ -149,35 +251,59 @@ export const Paginator = forwardRef<PaginatorHandle, Props>(function Paginator(
     layoutRef.current({
       pages,
       length: total,
-      marks: markBoxes(flow, width, gap, baseline),
+      marks: markBoxes(flow, stripBox, geomRef.current),
     });
-  }, [pageOf, place]);
+  }, [pageAt, place]);
+
+  const offsetOfPage = useCallback(
+    (target: number): number => {
+      const flow = flowRef.current;
+      const total = mapRef.current.text.length;
+      const { pages } = geomRef.current;
+      const wanted = Math.max(0, Math.min(target, pages - 1));
+      if (!flow || total === 0 || wanted === 0) return 0;
+
+      const bounds = boundsRef.current;
+      const known = bounds[wanted];
+      if (known !== undefined) return known;
+
+      // Pages are visited in order, so the page before this one has almost
+      // always been resolved already and the search starts next to its answer.
+      let lo = 0;
+      for (let p = wanted - 1; p > 0; p--) {
+        const seen = bounds[p];
+        if (seen !== undefined) {
+          lo = seen;
+          break;
+        }
+      }
+      const origin = flow.getBoundingClientRect().left;
+      let hi = total - 1;
+      let best = total - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (pageAt(mid, origin) >= wanted) {
+          best = mid;
+          hi = mid - 1;
+        } else {
+          lo = mid + 1;
+        }
+      }
+      bounds[wanted] = best;
+      return best;
+    },
+    [pageAt],
+  );
 
   useImperativeHandle(
     ref,
-    (): PaginatorHandle => ({
+    (): SurfaceHandle => ({
       pageForOffset: (offset) => pageOf(offset),
-      offsetForPage: (target) => {
-        const total = mapRef.current.text.length;
-        if (total === 0 || target <= 0) return 0;
-        let lo = 0;
-        let hi = total - 1;
-        let best = total - 1;
-        while (lo <= hi) {
-          const mid = (lo + hi) >> 1;
-          if (pageOf(mid) >= target) {
-            best = mid;
-            hi = mid - 1;
-          } else {
-            lo = mid + 1;
-          }
-        }
-        return best;
-      },
+      offsetForPage: (target) => offsetOfPage(target),
       textLength: () => mapRef.current.text.length,
-      readSelection: () => readSelection(flowRef.current, mapRef.current),
+      readSelection: () => readSelectionIn(flowRef.current, mapRef.current),
     }),
-    [pageOf],
+    [pageOf, offsetOfPage],
   );
 
   useLayoutEffect(() => {
@@ -213,24 +339,47 @@ export const Paginator = forwardRef<PaginatorHandle, Props>(function Paginator(
   }, [measure]);
 
   useLayoutEffect(() => {
-    pageRef.current = page;
-    place(page, settledRef.current);
+    const from = settledRef.current ? placedRef.current : null;
+    placedRef.current = page;
+    place(page, from);
   }, [page, place]);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      cancelAnimationFrame(timers.frame);
+      window.clearTimeout(timers.release);
+    };
+  }, []);
 
   return (
     <div className="reader__frame" ref={frameRef}>
-      <div className="reader__flow" ref={flowRef} lang={lang ?? undefined} />
+      <div className="reader__deck" ref={deckRef}>
+        <div className="reader__flow" ref={flowRef} lang={lang ?? undefined} />
+      </div>
     </div>
   );
 });
 
-function readBaseline(el: Element): number {
+/** Where the strip sits so that `page` fills the deck's second slot. */
+function strip(page: number, step: number): number {
+  return -(page - 1) * step;
+}
+
+export function readBaseline(el: Element): number {
   const raw = getComputedStyle(el).getPropertyValue("--baseline");
   const value = parseFloat(raw);
   return Number.isFinite(value) && value > 0 ? value : FALLBACK_BASELINE;
 }
 
-function buildMap(root: HTMLElement): TextMap {
+function readMs(el: Element, name: string, fallback: number): number {
+  const raw = getComputedStyle(el).getPropertyValue(name).trim();
+  const value = parseFloat(raw);
+  if (!Number.isFinite(value)) return fallback;
+  return raw.endsWith("ms") ? value : value * 1000;
+}
+
+export function buildMap(root: HTMLElement): TextMap {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (node) =>
       node.parentElement?.dataset.ref === undefined && node.nodeValue
@@ -268,7 +417,7 @@ function locate(map: TextMap, offset: number): { node: Text; at: number } | null
 }
 
 /** Box of the character at `offset`, skipping forward past collapsed space. */
-function rectFor(map: TextMap, offset: number): DOMRect | null {
+export function rectFor(map: TextMap, offset: number): DOMRect | null {
   const range = document.createRange();
   for (let probe = offset, tries = 0; tries < 6; tries++, probe++) {
     const spot = locate(map, probe);
@@ -298,7 +447,7 @@ function offsetOf(map: TextMap, node: Node, within: number): number | null {
   return index < 0 ? null : (map.starts[index] ?? 0);
 }
 
-function readSelection(flow: HTMLElement | null, map: TextMap): Selected | null {
+export function readSelectionIn(flow: HTMLElement | null, map: TextMap): Selected | null {
   if (!flow) return null;
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -320,7 +469,7 @@ function readSelection(flow: HTMLElement | null, map: TextMap): Selected | null 
 }
 
 /** Wrap each highlight's spans in `<mark>`, in the order the reader made them. */
-function applyMarks(root: HTMLElement, marks: Highlight[], numbered: boolean): void {
+export function applyMarks(root: HTMLElement, marks: Highlight[], numbered: boolean): void {
   marks.forEach((mark, index) => {
     const map = buildMap(root);
     const segments: HTMLElement[] = [];
@@ -352,9 +501,8 @@ function applyMarks(root: HTMLElement, marks: Highlight[], numbered: boolean): v
   });
 }
 
-function markBoxes(flow: HTMLElement, width: number, gap: number, baseline: number): MarkBox[] {
-  const origin = flow.getBoundingClientRect();
-  const step = width + gap;
+function markBoxes(flow: HTMLElement, origin: DOMRect, geom: Geometry): MarkBox[] {
+  const { step, baseline } = geom;
   const seen = new Set<string>();
   const boxes: MarkBox[] = [];
   flow.querySelectorAll<HTMLElement>("mark[data-mark]").forEach((element) => {
@@ -369,4 +517,91 @@ function markBoxes(flow: HTMLElement, width: number, gap: number, baseline: numb
     });
   });
   return boxes;
+}
+
+/* ---- Frame timing, in development only ---------------------------------- */
+
+/** What the last turn cost, in milliseconds between presented frames. */
+export interface TurnFrames {
+  /** Interval between consecutive animation frames, in order. */
+  durations: number[];
+  /** Any frame the engine itself reported as long, over the same window. */
+  longFrames: number[];
+  /** The display's own interval, as observed: 8.3 on ProMotion, 16.7 on 60 Hz. */
+  median: number;
+  /** Longest interval, and how many ran half again past the display's. */
+  worst: number;
+  dropped: number;
+}
+
+declare global {
+  interface Window {
+    /** Development build only. Frame intervals across the last page turn. */
+    __rubricFrames?: () => TurnFrames;
+  }
+}
+
+/** A turn is 340ms; watch a little past it to catch the settle. */
+const WATCH = 520;
+
+const trace = createTrace();
+
+function createTrace(): { begin: () => void } | null {
+  if (!import.meta.env.DEV || typeof window === "undefined") return null;
+
+  const long: { start: number; duration: number }[] = [];
+  try {
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        long.push({ start: entry.startTime, duration: entry.duration });
+      }
+      if (long.length > 120) long.splice(0, long.length - 120);
+    });
+    observer.observe({ type: "long-animation-frame", buffered: true });
+  } catch {
+    // An engine without long-animation-frame still reports frame intervals.
+  }
+
+  let last: TurnFrames = { durations: [], longFrames: [], median: 0, worst: 0, dropped: 0 };
+  let running = false;
+  window.__rubricFrames = () => last;
+
+  return {
+    begin() {
+      if (running) return;
+      running = true;
+      const durations: number[] = [];
+      // The first callback only fixes the starting point: a frame timestamp
+      // can predate the call that asked for it.
+      let from = 0;
+      let previous = 0;
+      const step = (now: number) => {
+        if (previous === 0) {
+          from = now;
+          previous = now;
+          requestAnimationFrame(step);
+          return;
+        }
+        durations.push(Math.round((now - previous) * 100) / 100);
+        previous = now;
+        if (now - from < WATCH) {
+          requestAnimationFrame(step);
+          return;
+        }
+        running = false;
+        const sorted = [...durations].sort((a, b) => a - b);
+        const median = sorted[sorted.length >> 1] ?? 0;
+        last = {
+          durations,
+          longFrames: long
+            .filter((entry) => entry.start >= from && entry.start <= now)
+            .map((entry) => Math.round(entry.duration * 100) / 100),
+          median,
+          worst: durations.reduce((most, d) => Math.max(most, d), 0),
+          dropped: median > 0 ? durations.filter((d) => d > median * 1.5).length : 0,
+        };
+      };
+      requestAnimationFrame(step);
+    },
+  };
 }

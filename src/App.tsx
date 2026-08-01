@@ -1,21 +1,61 @@
 /* The spine: which view is on screen, and the settings every view reads.
  *
- * There is no router. A reading application has three places — the index, a
- * book, and the colophon — and a hand-written union is clearer than a
- * dependency. */
+ * There is no router. A reading application has a small, fixed set of places —
+ * the index, a book, the colophon, the settings, the catalogues and the
+ * reading log — and a hand-written union is clearer than a dependency.
+ *
+ * Two other things live here because nothing else is above every view. The
+ * first is the reader's typography, which is written onto the document element
+ * so that a component reads it through a CSS variable rather than a prop. The
+ * second is the command bus: the macOS menu and the strip of words at the foot
+ * of the reading page both ask for things — the contents, the marks, a voice —
+ * that only the view in front can carry out. */
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { api } from "./lib/ipc";
-import { DEFAULT_SETTINGS, type Settings } from "./types";
+import { DEFAULT_SETTINGS, STOCKS, type Settings, type Stock } from "./types";
 import { Index } from "./views/Index";
 import { Reader } from "./views/Reader";
 import { Colophon } from "./views/Colophon";
+import { Settings as SettingsPage } from "./views/Settings";
+import { Catalogue } from "./views/Catalogue";
+import { Log } from "./views/Log";
 import { Palette } from "./components/Palette";
 
 export type View =
   | { kind: "index" }
   | { kind: "reader"; bookId: string }
-  | { kind: "colophon"; bookId: string | null };
+  | { kind: "colophon"; bookId: string | null }
+  | { kind: "settings"; bookId: string | null }
+  | { kind: "catalogue" }
+  | { kind: "log"; bookId: string | null };
+
+/** Something only the view in front can do. The menu bar and the reading
+ * page's furniture both ask for these by name; whoever can answer, answers. */
+export type Command = "contents" | "marks" | "find" | "speech";
+
+type Listener = (command: Command) => void;
+
+const listeners = new Set<Listener>();
+
+export function runCommand(command: Command): void {
+  for (const listener of [...listeners]) listener(command);
+}
+
+export function onCommand(listener: Listener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 interface Shell {
   view: View;
@@ -33,6 +73,54 @@ export function useShell(): Shell {
   return shell;
 }
 
+/** The range the settings screen offers, so the menu's Larger and Smaller
+ * cannot take the body somewhere the screen cannot show. */
+const SIZE_MIN = 15;
+const SIZE_MAX = 28;
+
+const STOCK_KEYS: readonly string[] = STOCKS.map((stock) => stock.key);
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+/* The settings that change how prose is set, and which no stylesheet in the
+ * product can know in advance. They are applied to the document element and
+ * consumed here, once, rather than by each surface: the paginator, the scroller
+ * and the quotations all set the same prose and must set it the same way.
+ *
+ * A book either indents its paragraphs or spaces them. It never does both, so
+ * asking for space takes the indent away. */
+const PROSE_RULES = `
+:root[data-paragraphs="spaced"] .reader__flow p + p {
+  text-indent: 0;
+  margin-top: var(--paragraph-space);
+}
+:root[data-justified="true"] .reader__flow {
+  text-align: justify;
+}
+:root[data-hyphenate="false"] .reader__flow {
+  -webkit-hyphens: manual;
+  hyphens: manual;
+}
+
+/* A fixed-layout book — a scanned PDF, a comic — is a stack of pictures of
+ * paper. There is no measure to hold it to and no outer margin to hold notes
+ * in, so the reading page drops its canon and gives the whole width to the
+ * surface, keeping only the strip of words at the foot. */
+.reader.reader--fixed {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 var(--page-inset-bottom);
+}
+.reader.reader--fixed > .pdf,
+.reader.reader--fixed > .comic {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.reader.reader--fixed > .reader__foot {
+  padding-inline: calc(var(--baseline) * 2);
+}
+`;
+
 export function App() {
   const [view, setView] = useState<View>({ kind: "index" });
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -49,14 +137,25 @@ export function App() {
     };
   }, []);
 
-  // The document element carries the paper stock and reading face; every
-  // component below reads them through CSS variables rather than props.
+  // The document element carries the paper stock, the reading face and every
+  // measurement the reader can change; each component below reads them through
+  // CSS variables rather than props.
+  //
+  // The baseline is half the leading, and the leading is now the reader's to
+  // set. Everything vertical in the product is a multiple of that baseline, so
+  // changing the leading re-rules the whole page and not only the text column
+  // — which is what a change of leading does to a book.
   useEffect(() => {
     const root = document.documentElement;
+    const leading = settings.size * settings.leading;
     root.dataset.face = settings.face;
     root.style.setProperty("--size-body", `${settings.size}px`);
-    root.style.setProperty("--leading-body", `${Math.round(settings.size * 1.63)}px`);
-    root.style.setProperty("--baseline", `${(settings.size * 1.63) / 2}px`);
+    root.style.setProperty("--leading-body", `${leading}px`);
+    root.style.setProperty("--baseline", `${leading / 2}px`);
+    root.style.setProperty("--paragraph-space", `${(settings.paragraphSpace * leading) / 2}px`);
+    root.dataset.paragraphs = settings.paragraphSpace > 0 ? "spaced" : "indented";
+    root.dataset.justified = settings.justified ? "true" : "false";
+    root.dataset.hyphenate = settings.hyphenate ? "true" : "false";
   }, [settings]);
 
   // `auto` follows the system appearance, and keeps following it while the
@@ -119,6 +218,100 @@ export function App() {
 
   const go = useCallback((next: View) => setView(next), []);
 
+  /* The menu bar mirrors what is already visible inside the window: every one
+   * of its items has a word or a screen of its own here, and this is only the
+   * other way to reach it. Held in a ref so that registering the listener does
+   * not depend on the current view — a Tauri listener is asynchronous to
+   * attach and detach, and re-attaching it on every navigation loses events. */
+  const menu = useRef<(id: string) => void>(() => undefined);
+  menu.current = (id: string) => {
+    const bookId = view.kind === "index" || view.kind === "catalogue" ? null : view.bookId;
+    switch (id) {
+      case "about":
+        go({ kind: "colophon", bookId });
+        return;
+      case "settings":
+        go({ kind: "settings", bookId });
+        return;
+      case "add-book":
+        void api()
+          .then((engine) => engine.importViaPanel())
+          .then((added) => added.length > 0 && go({ kind: "index" }))
+          .catch(() => undefined);
+        return;
+      case "add-from-address":
+        // The field that takes an address is at the head of the index.
+        go({ kind: "index" });
+        return;
+      case "open-catalogue":
+        go({ kind: "catalogue" });
+        return;
+      case "library":
+        go({ kind: "index" });
+        return;
+      case "reading-log":
+        go({ kind: "log", bookId });
+        return;
+      case "contents":
+        runCommand("contents");
+        return;
+      case "marks":
+        runCommand("marks");
+        return;
+      case "find":
+      case "palette":
+        runCommand("find");
+        return;
+      case "speech":
+        runCommand("speech");
+        return;
+      case "text-larger":
+        update({ size: clamp(settings.size + 1, SIZE_MIN, SIZE_MAX) });
+        return;
+      case "text-smaller":
+        update({ size: clamp(settings.size - 1, SIZE_MIN, SIZE_MAX) });
+        return;
+      case "flow":
+        update({ flow: settings.flow === "page" ? "scroll" : "page" });
+        return;
+      default:
+        break;
+    }
+    if (id.startsWith("stock:")) {
+      const wanted = id.slice("stock:".length);
+      if (STOCK_KEYS.includes(wanted)) update({ stock: wanted as Stock });
+    }
+  };
+
+  /* The shell's own events. In a plain browser — which is how this interface is
+   * developed on any machine — there is no shell and no event module, so the
+   * whole of this is skipped and every command remains reachable by the words
+   * on screen. */
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let live = true;
+    const stops: (() => void)[] = [];
+    void import("@tauri-apps/api/event")
+      .then(async ({ listen }) => {
+        const off = await Promise.all([
+          listen<string>("rubric://menu", (event) => menu.current(event.payload)),
+          listen<string>("rubric://opened", (event) => {
+            if (event.payload) go({ kind: "reader", bookId: event.payload });
+          }),
+        ]);
+        if (!live) {
+          for (const stop of off) stop();
+          return;
+        }
+        stops.push(...off);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+      for (const stop of stops) stop();
+    };
+  }, [go]);
+
   const shell = useMemo<Shell>(
     () => ({ view, go, settings, update }),
     [view, go, settings, update],
@@ -126,12 +319,15 @@ export function App() {
 
   return (
     <ShellContext.Provider value={shell}>
+      <style>{PROSE_RULES}</style>
       <div className="titlebar-drag" />
       {view.kind === "index" && <Index />}
       {view.kind === "reader" && <Reader bookId={view.bookId} />}
       {view.kind === "colophon" && <Colophon bookId={view.bookId} />}
-      {/* Over whichever page is showing, and the only way to the colophon and
-        * the quotations. Draws nothing until it is asked for. */}
+      {view.kind === "settings" && <SettingsPage bookId={view.bookId} />}
+      {view.kind === "catalogue" && <Catalogue />}
+      {view.kind === "log" && <Log bookId={view.bookId} />}
+      {/* Over whichever page is showing. Draws nothing until it is asked for. */}
       <Palette />
     </ShellContext.Provider>
   );

@@ -1,0 +1,295 @@
+/* The settings sheet, and the rows it is built from.
+ *
+ * A type founder's specimen: the proof at the head, the specimens of paper and
+ * of face below it, and beneath those a column of rows — the name of a setting
+ * at the left, its value at the right, a hairline between. No sliders, no
+ * menus, no cards, nothing rounded, nothing that lifts off the page. */
+
+.settings {
+  --gutter: calc(var(--baseline) * 2);
+
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns:
+    minmax(var(--gutter), 1fr)
+    minmax(0, 44rem)
+    minmax(var(--gutter), 1fr);
+  align-content: start;
+  padding-bottom: var(--page-inset-bottom);
+  text-wrap: pretty;
+}
+
+.settings > * {
+  grid-column: 2;
+}
+
+/* The proof and the way out stay at the head of the page while the rest of the
+ * sheet scrolls under them: the reader is changing the setting of this very
+ * paragraph, and has to be able to see it while doing so. */
+.settings__sheet {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  border-bottom: 1px solid var(--rule);
+  padding-block: var(--page-inset-top) var(--baseline);
+}
+
+/* A band of paper below the rule. Without it a row half-way under the sheet is
+ * guillotined mid-glyph and its descenders hang below the rule like debris. A
+ * row is two baselines tall, so one baseline of cover means what shows under
+ * the rule is either a whole line or nothing. */
+.settings__sheet::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--baseline);
+  background: var(--paper);
+}
+
+.settings__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  min-height: var(--baseline);
+}
+
+.settings__title {
+  margin: 0;
+}
+
+.settings__exit:hover {
+  color: var(--ink);
+}
+
+/* Set with whatever is currently chosen. Bounded so that a large size on a
+ * short window cannot push the whole sheet off the screen. */
+.settings__proof {
+  margin-top: calc(var(--baseline) * 2);
+  max-width: var(--measure);
+  max-height: calc(var(--baseline) * 16);
+  overflow: hidden;
+  font-family: var(--family-reading);
+  font-size: var(--size-body);
+  hanging-punctuation: first last;
+}
+
+.settings__paragraph {
+  margin: 0;
+}
+
+.settings__paragraph + .settings__paragraph {
+  margin-top: var(--paragraph-space, 0);
+  text-indent: var(--paragraph-indent, 0);
+}
+
+/* A reader's mark, and the only place the vermilion appears on this screen —
+ * in the specimens it stands for the mark the reader would make on that stock. */
+.settings__mark {
+  background: var(--rubric-wash);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* ---- Groups ------------------------------------------------------------ */
+
+.settings__group {
+  margin-top: calc(var(--baseline) * 3);
+}
+
+.settings__group-head {
+  margin: 0 0 var(--baseline);
+}
+
+.settings__foot {
+  margin: calc(var(--baseline) * 3) 0 0;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+/* ---- Specimens --------------------------------------------------------- */
+
+/* Four across, or two on a narrow window — never three. Auto-fill was giving
+ * three at some widths, and three equal columns is the one arrangement
+ * DESIGN §10.6 refuses. */
+.specimens {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: calc(var(--baseline) * 2) calc(var(--baseline) * 1.5);
+}
+
+@media (max-width: 46rem) {
+  .specimens {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The faces are set one under the other, not side by side. A printer compares
+ * two faces by setting the same line twice and looking down the page; across a
+ * gutter the eye has nothing to hold. It also keeps three specimens from
+ * becoming three equal columns. */
+.specimens--faces {
+  grid-template-columns: minmax(0, 1fr);
+  gap: calc(var(--baseline) * 2);
+  margin-bottom: calc(var(--baseline) * 2);
+}
+
+@media (max-width: 46rem) {
+  .specimens--faces {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.specimen {
+  display: block;
+  width: 100%;
+  text-align: start;
+}
+
+/* The stock itself: its ground, three lines of its ink, one mark. The colours
+ * arrive inline, read out of tokens.css — see readTokens in Settings.tsx. */
+.specimen__block {
+  display: block;
+  padding: calc(var(--baseline) * 0.5);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  overflow: hidden;
+}
+
+.specimen__line {
+  display: block;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* The third line stands in for the muted ink of the stock. On the face
+ * specimens, where no palette is given, it is the page's own muted ink. */
+.specimen__line:last-child {
+  color: var(--ink-muted);
+}
+
+/* A face needs no ground of its own: it is shown on the page's own paper, in
+ * the page's own ink, one line at the size prose is actually set in and cut
+ * off at the trim as a specimen line is. Only the stocks get a block, because
+ * a stock *is* its ground. */
+.specimen__block--face {
+  padding-inline: 0;
+  background: none;
+  border-color: transparent;
+}
+
+.specimen__block--face .specimen__line {
+  font-size: var(--size-body);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink);
+}
+
+.specimen__name {
+  display: inline-block;
+  margin-top: calc(var(--baseline) * 0.5);
+  font-size: var(--size-entry);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+  border-bottom: 1px solid transparent;
+}
+
+/* The chosen one is named in full ink and ruled under, as a catalogue rules the
+ * entry it is describing. */
+.specimen[aria-checked="true"] .specimen__name {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
+.specimen:hover .specimen__name {
+  color: var(--ink);
+}
+
+.specimen__note {
+  display: block;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+/* ---- Rows -------------------------------------------------------------- */
+
+.control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 22ch);
+  column-gap: calc(var(--baseline) * 2);
+  align-items: baseline;
+  width: 100%;
+  padding-block: calc(var(--baseline) * 0.5);
+  border-top: 1px solid var(--rule);
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  text-align: start;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.control:hover {
+  background: var(--ink-faint);
+}
+
+/* The one hint that a number can be dragged as well as clicked. */
+.control[data-kind="number"] {
+  cursor: ew-resize;
+}
+
+.control__note {
+  display: block;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+.control__value {
+  justify-self: stretch;
+  text-align: end;
+}
+
+/* ---- Values that are their own example ---------------------------------- */
+
+.settings__justified {
+  display: block;
+  text-align: justify;
+  text-align-last: justify;
+}
+
+.settings__ragged {
+  display: block;
+  text-align: start;
+}
+
+/* Narrow enough that the word has to break, so the row shows the difference
+ * between breaking it with a hyphen and not breaking it at all — and wide
+ * enough to hold the longer half of the broken word. At 7ch the piece the
+ * hyphenator chose was wider than the box and ran out of the column, where it
+ * appeared beside the sheet at the head of the page. Clipped as well, so no
+ * hyphenation dictionary can put type outside the page again. */
+.settings__broken,
+.settings__unbroken {
+  display: block;
+  width: 10ch;
+  margin-left: auto;
+  overflow: hidden;
+  text-align: start;
+}
+
+.settings__broken {
+  -webkit-hyphens: auto;
+  hyphens: auto;
+}
+
+.settings__unbroken {
+  -webkit-hyphens: manual;
+  hyphens: manual;
+  overflow-wrap: anywhere;
+}

@@ -64,6 +64,26 @@
   min-height: 0;
   overflow: hidden;
   overscroll-behavior: none;
+  contain: layout paint style;
+}
+
+/* The only element that moves during a turn, and it is three pages wide
+ * however long the chapter is: the page being left, the page being entered,
+ * and the one after it. Paint containment keeps the rest of the column strip
+ * out of the layer, so the cost of a turn stops depending on the length of the
+ * chapter. Width, height and offset come from the paginator's measurement.
+ *
+ * `will-change` is set only while it moves — a layer held permanently costs
+ * memory on every chapter nobody is turning. */
+.reader__deck {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  contain: layout paint style;
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
+  transform: translate3d(0, 0, 0);
 }
 
 .reader__flow {
@@ -73,7 +93,6 @@
   -webkit-hyphens: auto;
   hyphens: auto;
   text-wrap: pretty;
-  will-change: transform;
 }
 
 .reader__flow p {
@@ -145,6 +164,26 @@
   vertical-align: super;
   color: var(--rubric);
   font-variant-numeric: tabular-nums;
+}
+
+/* ---- Scrolled, rather than paginated ----------------------------------- */
+
+/* One continuous column at the same measure. The scrolling is the platform's,
+ * including the rubber-band at either end; nothing here is animated by us. */
+.reader__scroll {
+  grid-area: text;
+  position: relative;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  contain: layout style;
+}
+
+/* Room under the last line so the end of a chapter is not jammed against the
+ * folio. */
+.reader__flow--scroll {
+  padding-bottom: calc(var(--baseline) * 2);
 }
 
 .reader__notice {
@@ -265,12 +304,28 @@
 .reader__offer {
   position: absolute;
   z-index: 2;
-  transform: translateY(calc(var(--baseline) * 0.5));
-  padding-inline: calc(var(--baseline) * 0.75);
   line-height: calc(var(--baseline) * 2);
   font-family: var(--family);
   color: var(--ink);
+  cursor: default;
+}
+
+/* In the inner margin, on the line the passage ends on. Nothing else is ever
+ * set there, so it can be a word on the paper: no ground, no border, nothing
+ * covered. */
+.reader__offer[data-over="margin"] {
+  left: calc(var(--baseline) * 2);
+  transform: translateY(calc(var(--baseline) * -2));
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: from-font;
+}
+
+/* No margin left to use, so it goes on the page. Then it needs its own ground
+ * and a hairline, or the words beneath would be read through it. */
+.reader__offer[data-over="text"] {
+  transform: translateY(calc(var(--baseline) * 0.5));
+  padding-inline: calc(var(--baseline) * 0.75);
   background: var(--paper);
   border: 1px solid var(--rule);
-  cursor: default;
 }

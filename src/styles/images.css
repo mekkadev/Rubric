@@ -1,0 +1,183 @@
+/* A comic: one drawing, fitted, on the stock the reader chose.
+ *
+ * The page here is a picture rather than a column of type, so there is no
+ * measure and no baseline inside it — but everything around it is furniture,
+ * and furniture keeps the grid. Every vertical dimension is a multiple of
+ * --baseline and every colour is a token.
+ *
+ * Nothing touches the artwork. No filter, no blend, no tint: a dark stock
+ * darkens the room around the drawing, not the drawing. */
+
+.comic {
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  padding: var(--page-inset-top) calc(var(--baseline) * 2) 0;
+  background: var(--paper);
+  font-family: var(--family);
+  outline: none;
+}
+
+/* ---- Running head ------------------------------------------------------- */
+
+.comic__head {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  padding-bottom: calc(var(--baseline) * 2);
+  user-select: none;
+}
+
+.comic__title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ---- The page ----------------------------------------------------------- */
+
+/* One page fills the frame; a spread divides it in half and each drawing is
+ * set against the gutter, as a bound comic sets them. The halves are equal
+ * whatever the pages measure, so the gutter stays where it is from spread to
+ * spread instead of sliding as the trim changes. */
+.comic__frame {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  /* The trackpad's own gestures are the turn; the window must not pan. */
+  touch-action: none;
+}
+
+/* The drawing is the region: half the frame, or all of it, with the artwork
+ * contained inside at its own proportions. No wrapper — DESIGN §6 allows two
+ * containers and the page is the second. */
+.comic__page {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.comic__page[data-side="left"] {
+  object-position: right center;
+}
+
+.comic__page[data-side="right"] {
+  object-position: left center;
+}
+
+/* ---- What the page says when there is nothing to show ------------------- */
+
+/* Set in a column of the same measure as the prose, and in the half of the
+ * frame the missing page would have occupied. */
+.comic__notice {
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: center;
+  margin: 0 auto;
+  max-width: var(--measure);
+  padding: 0 calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+}
+
+/* ---- Folio -------------------------------------------------------------- */
+
+/* Five baselines: two of air, the line itself, two more. Centred rather than
+ * aligned on baselines — an empty rule has no baseline of its own to align to,
+ * and asking for one drops the whole line off the grid. */
+.comic__folio {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(var(--baseline) * 2);
+  height: calc(var(--baseline) * 5);
+  font-size: var(--size-folio);
+  line-height: var(--baseline);
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.comic__place {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--baseline) * 0.75);
+  white-space: nowrap;
+}
+
+.comic__rule {
+  display: inline-block;
+  width: calc(var(--baseline) * 4);
+  border-top: 1px solid var(--rule);
+}
+
+/* ---- The line the page is turned from ----------------------------------- */
+
+/* Visible, always. The outer thirds turn and so do the arrow keys, but neither
+ * announces itself, and a reader who has just opened their first comic must be
+ * able to see how to get to page two. */
+.comic__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  /* Three baselines of line, and the hairline above them. The rule is drawn on
+   * the boundary and is not part of the rhythm, so it is added to the height
+   * rather than taken out of it. */
+  height: calc(var(--baseline) * 3 + 1px);
+  border-top: 1px solid var(--rule);
+  font-size: var(--size-folio);
+  line-height: calc(var(--baseline) * 3);
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.comic__group {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--baseline) * 1.5);
+}
+
+.comic__of {
+  white-space: nowrap;
+}
+
+.comic__action {
+  font: inherit;
+  letter-spacing: inherit;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.comic__action:disabled {
+  color: var(--ink-muted);
+}
+
+.comic__action:not(:disabled):hover {
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.comic__number {
+  font: inherit;
+  /* The shorthand above takes the bar's leading with it, which would make the
+   * field taller than the line it sits in. */
+  line-height: calc(var(--baseline) * 2);
+  letter-spacing: inherit;
+  color: var(--ink);
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 0;
+  width: calc(var(--baseline) * 2.5);
+  text-align: center;
+}

@@ -2,7 +2,9 @@
  *
  * A publisher's catalogue: lines of type separated by hairlines, set in a
  * column derived from the measure, with the outer margin left empty so a cover
- * can appear there without moving anything. */
+ * can appear there without moving anything. The doors at the head are words on
+ * a line of their own — nothing in this application is reached only by knowing
+ * a key to press. */
 
 .index {
   --gutter: calc(var(--baseline) * 2);
@@ -12,10 +14,15 @@
   overflow-y: auto;
   overflow-x: hidden;
   display: grid;
+  /* Wide enough to hold a whole entry: a title of ordinary length, its author,
+   * and the three short columns of apparatus at the right. At 38rem the
+   * author's name was squeezed to an ellipsis by any title over about thirty
+   * characters. The outer margin keeps room for a cover — one board and a
+   * gutter — so the reveal still has somewhere to happen. */
   grid-template-columns:
     minmax(var(--gutter), 1fr)
-    minmax(0, 38rem)
-    minmax(var(--gutter), 1.618fr);
+    minmax(0, 44rem)
+    minmax(calc(var(--cover-width) + var(--gutter) * 2), 1.618fr);
   align-content: start;
   padding-block: var(--page-inset-top) var(--page-inset-bottom);
 }
@@ -32,6 +39,32 @@
   min-height: var(--baseline);
 }
 
+/* ---- The doors ------------------------------------------------------- */
+
+/* Set at the size of an index entry rather than at furniture size: these are
+ * the four entrances most readers will ever use, and they have to be legible
+ * without being looked for. */
+.index-doors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--gutter);
+  margin-top: var(--baseline);
+  padding-bottom: calc(var(--baseline) * 0.5);
+  border-bottom: 1px solid var(--rule);
+}
+
+.index-door {
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink);
+}
+
+.index-door:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: from-font;
+}
+
 /* ---- Import ---------------------------------------------------------- */
 
 .import {
@@ -42,7 +75,8 @@
   margin-top: calc(var(--baseline) * 2);
 }
 
-.import-field {
+.import-field,
+.index-filter {
   font: inherit;
   font-size: var(--size-entry);
   line-height: calc(var(--baseline) * 2);
@@ -56,13 +90,16 @@
   min-width: 0;
 }
 
-.import-field::placeholder {
+.import-field::placeholder,
+.index-filter::placeholder {
   color: var(--ink-muted);
   opacity: 1;
 }
 
 .import-field:focus,
-.import-field:focus-visible {
+.import-field:focus-visible,
+.index-filter:focus,
+.index-filter:focus-visible {
   outline: none;
   border-bottom-color: var(--ink);
 }
@@ -89,19 +126,30 @@
   min-height: calc(var(--baseline) * 1.5);
 }
 
-/* ---- Order ----------------------------------------------------------- */
+/* ---- Narrowing, and order -------------------------------------------- */
+
+.index-filter {
+  margin-top: calc(var(--baseline) * 1.5);
+  width: 100%;
+}
 
 .index-sort {
   display: flex;
   flex-wrap: wrap;
-  gap: calc(var(--baseline) * 1.25);
+  align-items: baseline;
+  gap: 0 calc(var(--baseline) * 1.25);
   margin-top: calc(var(--baseline) * 1.5);
+}
+
+.index-sort-label {
+  color: var(--ink-muted);
 }
 
 .index-sort-word {
   color: var(--ink-muted);
 }
 
+.index-sort-word:hover,
 .index-sort-word[data-current] {
   color: var(--ink);
 }
@@ -115,10 +163,16 @@
   border-top: 1px solid var(--rule);
 }
 
+/* An index has headings: the author, or the month a run of books arrived in. */
+.index-group {
+  padding-block: calc(var(--baseline) * 1.5) calc(var(--baseline) * 0.5);
+  border-bottom: 1px solid var(--rule);
+}
+
 .entry {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) 5ch;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
   column-gap: var(--gutter);
   align-items: baseline;
   padding-block: calc(var(--baseline) * 0.5);
@@ -131,8 +185,17 @@
   background: var(--surface);
 }
 
-.entry[data-selected] {
+/* Chosen for removal, and where the keyboard is: ink at reduced opacity and a
+ * rule under the title. The vermilion belongs to the reader's marks in a book,
+ * not to a state of this list. */
+.entry[data-chosen] {
   background: var(--ink-faint);
+}
+
+.entry[data-current] .entry-title {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: from-font;
 }
 
 .entry[data-muted] {
@@ -161,12 +224,60 @@
   color: var(--ink-muted);
 }
 
-.entry-folio {
+/* What kind of book, how long it runs, how far in the reader has got. */
+.entry-marks {
   justify-self: end;
+  display: flex;
+  align-items: baseline;
+  gap: var(--baseline);
+  white-space: nowrap;
+}
+
+.entry-format {
+  min-width: 6ch;
+  text-align: right;
+}
+
+.entry-length,
+.entry-folio {
   font-size: var(--size-folio);
   letter-spacing: 0.04em;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.entry-length {
+  min-width: 12ch;
+}
+
+.entry-folio {
+  min-width: 8ch;
+}
+
+/* What the engine refused, and what it was refused on. The message itself is
+ * in the author's column, verbatim; the address goes underneath, where a long
+ * one can wrap without pushing the columns about. */
+.entry-address {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--gutter);
+  margin: 0 0 calc(var(--baseline) * 0.5);
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.entry-again {
+  display: flex;
+  gap: var(--gutter);
+}
+
+.entry-word:hover {
+  color: var(--ink);
 }
 
 /* The one object shadow in the product: a cover is a real board. */
@@ -191,6 +302,48 @@
   .entry-cover {
     display: none;
   }
+}
+
+/* Too narrow for three columns of furniture: the length is the first to go,
+ * since the format and the place reached are the ones a reader scans for. */
+@media (max-width: 46rem) {
+  .entry-length {
+    display: none;
+  }
+}
+
+/* ---- The foot of the list -------------------------------------------- */
+
+.index-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--gutter);
+  margin-top: var(--baseline);
+  min-height: calc(var(--baseline) * 1.5);
+}
+
+.index-hint,
+.index-question {
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  text-wrap: pretty;
+}
+
+.index-hint {
+  color: var(--ink-muted);
+}
+
+.index-question {
+  color: var(--ink);
+}
+
+.index-word {
+  color: var(--ink-muted);
+}
+
+.index-word:hover {
+  color: var(--ink);
 }
 
 .index-empty {

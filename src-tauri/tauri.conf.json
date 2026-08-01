@@ -30,13 +30,16 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; media-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; frame-src 'none'",
-      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420; object-src 'none'; frame-src 'none'"
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' data: blob:; connect-src 'self' data: blob: ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; frame-src 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: blob: ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420; worker-src 'self' blob:; object-src 'none'; frame-src 'none'"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["app", "dmg"],
+    "targets": [
+      "app",
+      "dmg"
+    ],
     "shortDescription": "A reading application typeset like a book.",
     "icon": [
       "icons/32x32.png",
@@ -46,6 +49,103 @@
     ],
     "copyright": "MIT",
     "category": "Productivity",
+    "fileAssociations": [
+      {
+        "ext": [
+          "epub"
+        ],
+        "name": "EPUB Book",
+        "description": "EPUB Book",
+        "role": "Viewer",
+        "rank": "Default",
+        "mimeType": "application/epub+zip"
+      },
+      {
+        "ext": [
+          "fb2",
+          "fb2z",
+          "fbz"
+        ],
+        "name": "FictionBook",
+        "description": "FictionBook",
+        "role": "Viewer",
+        "rank": "Default",
+        "mimeType": "application/x-fictionbook+xml"
+      },
+      {
+        "ext": [
+          "mobi",
+          "prc"
+        ],
+        "name": "Mobipocket Book",
+        "description": "Mobipocket Book",
+        "role": "Viewer",
+        "rank": "Default",
+        "mimeType": "application/x-mobipocket-ebook"
+      },
+      {
+        "ext": [
+          "azw3",
+          "azw"
+        ],
+        "name": "Kindle Book",
+        "description": "Kindle Book",
+        "role": "Viewer",
+        "rank": "Default",
+        "mimeType": "application/vnd.amazon.ebook"
+      },
+      {
+        "ext": [
+          "cbz"
+        ],
+        "name": "Comic Archive",
+        "description": "Comic Archive",
+        "role": "Viewer",
+        "rank": "Default",
+        "mimeType": "application/vnd.comicbook+zip"
+      },
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF Document",
+        "description": "PDF Document",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "mimeType": "application/pdf"
+      },
+      {
+        "ext": [
+          "txt"
+        ],
+        "name": "Plain Text",
+        "description": "Plain Text",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "mimeType": "text/plain"
+      },
+      {
+        "ext": [
+          "html",
+          "htm"
+        ],
+        "name": "HTML Document",
+        "description": "HTML Document",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "mimeType": "text/html"
+      },
+      {
+        "ext": [
+          "md"
+        ],
+        "name": "Markdown Document",
+        "description": "Markdown Document",
+        "role": "Viewer",
+        "rank": "Alternate",
+        "mimeType": "text/markdown"
+      }
+    ],
     "macOS": {
       "minimumSystemVersion": "12.0"
     }

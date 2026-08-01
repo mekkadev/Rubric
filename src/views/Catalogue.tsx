@@ -1,0 +1,438 @@
+/* Catalogues: OPDS feeds — a Calibre library on the desk, Standard Ebooks,
+ * Gutenberg — set the way the library index is set.
+ *
+ * A publisher's list, not a shop: lines of type separated by hairlines, the
+ * title, the author in italic, and at the right either the word for the format
+ * on offer or a section mark for a row that leads to another list. Following a
+ * row pushes onto a stack; the way back is a line of words that says where back
+ * is. A book is fetched through the same importer the index uses, and says in
+ * words what is happening to it. */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useShell } from "../App";
+import { api } from "../lib/ipc";
+import { messageFrom } from "../components/Import";
+import type { Catalogue as Feed, CatalogueEntry, Format } from "../types";
+import "../styles/catalogue.css";
+
+/* §, the mark for a further section. DESIGN §9: structural marks come from the
+ * characters the family already sets, and there are no arrows. */
+const SECTION = "§";
+
+/** The right-hand column of a book row. Uppercased by the furniture style. */
+const FORMAT_WORD: Record<Format, string> = {
+  epub: "epub",
+  fb2: "fb2",
+  mobi: "mobi",
+  azw3: "azw3",
+  pdf: "pdf",
+  txt: "text",
+  html: "html",
+  markdown: "markdown",
+  cbz: "comics",
+  unknown: "file",
+};
+
+const LANDED = "in the library";
+
+/** Offered when nothing has been visited yet, because a bare text field on an
+ * empty page teaches nobody where a catalogue address comes from. */
+const KNOWN: readonly { title: string; note: string; url: string }[] = [
+  {
+    title: "Standard Ebooks",
+    note: "Public-domain books, newly typeset and proofread.",
+    url: "https://standardebooks.org/feeds/opds",
+  },
+  {
+    title: "Project Gutenberg",
+    note: "The public-domain archive, scanned and transcribed since 1971.",
+    url: "https://m.gutenberg.org/ebooks.opds/",
+  },
+];
+
+/** One place on the stack. `query` set means the level is a set of results, and
+ * `url` is then the search address the feed advertised rather than the feed. */
+interface Level {
+  url: string;
+  title: string;
+  query: string | null;
+}
+
+interface Row {
+  key: string;
+  title: string;
+  aside: string;
+  /** The aside is not a person's name, so it is set roman rather than italic. */
+  plain: boolean;
+  mark: string;
+  /** The mark is a word for a format, not the section mark. */
+  word: boolean;
+  /** What the mark means, for a reader who is listening rather than looking. */
+  markWords: string;
+  summary: string | null;
+  state: string | null;
+  run: (() => void) | null;
+}
+
+interface Arrival {
+  words: string;
+  failed: boolean;
+}
+
+function hostOf(address: string): string {
+  try {
+    return new URL(address).host;
+  } catch {
+    return address;
+  }
+}
+
+function fetchingWords(address: string): string {
+  const host = hostOf(address);
+  return host === address ? "fetching" : `fetching from ${host}`;
+}
+
+/* Calibre prints its address as a host and a port, and that is what a reader
+ * copies. Assume the unencrypted scheme when none was typed, since a server on
+ * the same desk rarely has a certificate. */
+function asAddress(typed: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `http://${typed}`;
+}
+
+const domId = (key: string) => `catalogue-${key}`;
+
+export function Catalogue({ onLeave }: { onLeave?: () => void }) {
+  const { go } = useShell();
+  const [stack, setStack] = useState<Level[]>([]);
+  const [feed, setFeed] = useState<Feed | null>(null);
+  /** Pages fetched after the first, kept apart so the first is not refetched. */
+  const [appended, setAppended] = useState<CatalogueEntry[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [moreNote, setMoreNote] = useState("");
+  const [typed, setTyped] = useState("");
+  const [arrivals, setArrivals] = useState<Record<string, Arrival>>({});
+  const [selected, setSelected] = useState<string | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
+  /** Books already asked for, so a second click does not fetch a second copy. */
+  const asking = useRef<Set<string>>(new Set());
+
+  const here = stack.length > 0 ? stack[stack.length - 1] : undefined;
+  const backTo = stack.length > 1 ? stack[stack.length - 2]?.title : undefined;
+
+  const leave = useCallback(() => {
+    if (onLeave) onLeave();
+    else go({ kind: "index" });
+  }, [onLeave, go]);
+
+  const back = useCallback(() => {
+    if (stack.length === 0) leave();
+    else setStack((held) => held.slice(0, -1));
+  }, [stack.length, leave]);
+
+  const push = useCallback((level: Level) => {
+    setStack((held) => [...held, level]);
+    setSelected(null);
+    setTyped("");
+  }, []);
+
+  /* A second search from a page of results is still one search: it takes the
+   * place of the first rather than burying it on the stack. */
+  const replace = useCallback((level: Level) => {
+    setStack((held) => [...held.slice(0, -1), level]);
+    setSelected(null);
+    setTyped("");
+  }, []);
+
+  useEffect(() => {
+    setAppended([]);
+    setNext(null);
+    setMoreNote("");
+    if (!here) {
+      setFeed(null);
+      setNote("");
+      return;
+    }
+    let live = true;
+    const level = here;
+    setFeed(null);
+    setNote(fetchingWords(level.url));
+    api()
+      .then((engine) =>
+        level.query === null
+          ? engine.catalogue(level.url)
+          : engine.catalogueSearch(level.url, level.query),
+      )
+      .then((fetched) => {
+        if (!live) return;
+        setFeed(fetched);
+        setNext(fetched.next);
+        setNote("");
+      })
+      .catch((reason: unknown) => {
+        if (!live) return;
+        setNote(messageFrom(reason));
+      });
+    return () => {
+      live = false;
+    };
+  }, [here]);
+
+  const fetchMore = useCallback(() => {
+    if (!next) return;
+    const address = next;
+    setNext(null);
+    setMoreNote("fetching the next page");
+    api()
+      .then((engine) => engine.catalogue(address))
+      .then((fetched) => {
+        setAppended((held) => [...held, ...fetched.entries]);
+        setNext(fetched.next);
+        setMoreNote("");
+      })
+      .catch((reason: unknown) => {
+        // The page is still there to be asked for again.
+        setNext(address);
+        setMoreNote(messageFrom(reason));
+      });
+  }, [next]);
+
+  const fetchBook = useCallback((entry: CatalogueEntry) => {
+    const href = entry.href;
+    if (asking.current.has(href)) return;
+    asking.current.add(href);
+    setArrivals((held) => ({ ...held, [href]: { words: fetchingWords(href), failed: false } }));
+    api()
+      .then((engine) => engine.importUrl(href))
+      .then(() => setArrivals((held) => ({ ...held, [href]: { words: LANDED, failed: false } })))
+      .catch((reason: unknown) => {
+        // Refused, so the reader may ask again once the reason is dealt with.
+        asking.current.delete(href);
+        setArrivals((held) => ({ ...held, [href]: { words: messageFrom(reason), failed: true } }));
+      });
+  }, []);
+
+  const rows = useMemo<Row[]>(() => {
+    if (!here) {
+      const known: Row[] = KNOWN.map((entry) => ({
+        key: `known-${entry.url}`,
+        title: entry.title,
+        // The address, not a line about the collection: it is the thing the
+        // Calibre row below asks the reader to recognise.
+        aside: entry.url,
+        plain: true,
+        mark: SECTION,
+        word: false,
+        markWords: "a catalogue",
+        summary: entry.note,
+        state: null,
+        run: () => push({ url: entry.url, title: entry.title, query: null }),
+      }));
+      return [
+        ...known,
+        {
+          key: "calibre",
+          title: "A Calibre server",
+          aside: "its address ends in /opds — paste it above",
+          plain: true,
+          mark: "",
+          word: false,
+          markWords: "",
+          summary: null,
+          state: null,
+          run: null,
+        },
+      ];
+    }
+
+    const entries = [...(feed?.entries ?? []), ...appended];
+    return entries.map((entry, index) => {
+      const arrival = arrivals[entry.href];
+      const book = entry.kind === "book";
+      const mark = book ? FORMAT_WORD[entry.format ?? "unknown"] : SECTION;
+      return {
+        key: `entry-${index}-${entry.href}`,
+        title: entry.title,
+        aside: entry.authors.join(", "),
+        plain: false,
+        mark,
+        word: book,
+        markWords: book ? mark : "a catalogue",
+        summary: entry.summary,
+        state: arrival?.words ?? null,
+        run: book
+          ? () => fetchBook(entry)
+          : () => push({ url: entry.href, title: entry.title, query: null }),
+      };
+    });
+  }, [here, feed, appended, arrivals, push, fetchBook]);
+
+  const search = feed?.search ?? null;
+  const revealed = hovered ?? selected;
+
+  useEffect(() => {
+    if (!selected) return;
+    document.getElementById(domId(selected))?.scrollIntoView({ block: "nearest" });
+  }, [selected]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        back();
+        return;
+      }
+      if (rows.length === 0) return;
+
+      const at = rows.findIndex((row) => row.key === selected);
+
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const to =
+          at < 0
+            ? step > 0
+              ? 0
+              : rows.length - 1
+            : Math.min(rows.length - 1, Math.max(0, at + step));
+        const row = rows[to];
+        if (row) setSelected(row.key);
+        return;
+      }
+
+      if (event.key === "Enter") {
+        const row = at < 0 ? undefined : rows[at];
+        if (!row?.run) return;
+        event.preventDefault();
+        row.run();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [rows, selected, back]);
+
+  const submit = useCallback(() => {
+    const asked = typed.trim();
+    if (asked.length === 0) return;
+    if (here && search) {
+      const level = { url: search, title: `Search for ${asked}`, query: asked };
+      if (here.query === null) push(level);
+      else replace(level);
+      return;
+    }
+    if (!here) {
+      const address = asAddress(asked);
+      push({ url: address, title: hostOf(address), query: null });
+    }
+  }, [typed, here, search, push, replace]);
+
+  const field = !here || search !== null;
+  const emptied = here && feed !== null && rows.length === 0;
+
+  const asks = !here
+    ? "Address of a catalogue"
+    : here.query === null
+      ? `Search ${here.title}`
+      : "Search again";
+  const hint = !here
+    ? "Type an address and press Return."
+    : "Type a word and press Return.";
+
+  return (
+    <main className="catalogue">
+      <div className="catalogue-head">
+        <span className="furniture">catalogues</span>
+        <button type="button" className="furniture catalogue-back" onClick={back}>
+          {stack.length === 0 ? "back to the library" : `back to ${backTo ?? "the library"}`}
+        </button>
+      </div>
+
+      <h1 className="catalogue-name">{here?.title ?? "Catalogues"}</h1>
+
+      {field && (
+        <form
+          className="catalogue-search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            submit();
+          }}
+        >
+          <input
+            className="catalogue-field"
+            type="text"
+            value={typed}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={!here ? "Paste a catalogue address" : asks}
+            aria-label={asks}
+            onChange={(event) => setTyped(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              if (typed.length > 0) setTyped("");
+              else event.currentTarget.blur();
+            }}
+          />
+        </form>
+      )}
+
+      {/* One line, whatever it is carrying: what is being fetched, what went
+        * wrong, or — when nothing is happening — how the field above works. */}
+      <p className="catalogue-note">{note || (field ? hint : "")}</p>
+
+      {emptied && <p className="catalogue-empty">Nothing in this one.</p>}
+
+      {rows.length > 0 && (
+        <ol
+          className="catalogue-list"
+          role="listbox"
+          aria-label={here?.title ?? "Catalogues"}
+          tabIndex={0}
+          aria-activedescendant={selected ? domId(selected) : undefined}
+        >
+          {rows.map((row) => (
+            <li
+              key={row.key}
+              id={domId(row.key)}
+              className="catalogue-row"
+              role="option"
+              aria-selected={selected === row.key}
+              aria-label={[row.title, row.aside, row.markWords].filter(Boolean).join(", ")}
+              data-selected={selected === row.key || undefined}
+              data-inert={row.run ? undefined : true}
+              onMouseEnter={() => setHovered(row.key)}
+              onMouseLeave={() => setHovered((held) => (held === row.key ? null : held))}
+              onClick={() => {
+                setSelected(row.key);
+                row.run?.();
+              }}
+            >
+              <span className="catalogue-title">{row.title}</span>
+              <span className="catalogue-aside" data-plain={row.plain || undefined}>
+                {row.aside}
+              </span>
+              <span className={row.word ? "catalogue-mark furniture" : "catalogue-mark"}>
+                {row.mark}
+              </span>
+              {row.state && <span className="catalogue-state">{row.state}</span>}
+              {row.summary && revealed === row.key && (
+                <span className="catalogue-summary">{row.summary}</span>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+
+      {next && (
+        <button type="button" className="furniture catalogue-more" onClick={fetchMore}>
+          the next page
+        </button>
+      )}
+      {moreNote && <p className="catalogue-note">{moreNote}</p>}
+    </main>
+  );
+}

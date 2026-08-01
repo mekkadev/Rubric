@@ -6,14 +6,13 @@
  * the library, then the few things the application itself can do. */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useShell } from "../App";
+import { onCommand, useShell } from "../App";
 import { api } from "../lib/ipc";
 import { jumpTo } from "../lib/jump";
-import type { BookManifest, BookSummary, Highlight, SearchHit, Stock } from "../types";
+import { STOCKS } from "../types";
+import type { BookManifest, Bookmark, BookSummary, Highlight, SearchHit } from "../types";
 import { Quotations, type QuotationChapter } from "./Quotations";
 import "../styles/colophon.css";
-
-const STOCKS: readonly Stock[] = ["paper", "dusk", "night"];
 
 /** Shortest query worth sending to the engine's index. */
 const SEARCH_FLOOR = 2;
@@ -71,19 +70,33 @@ function shareBefore(lengths: readonly number[], chapter: number, offset: number
   return Math.max(0, Math.min(1, (before + Math.min(offset, span)) / total));
 }
 
+/** What the line was opened to look for. `contents` narrows it to the chapters
+ * of the book in hand, because that is what the word Contents means. */
+type Scope = "all" | "contents";
+
 export function Palette() {
   const { view, go, settings, update } = useShell();
   const [open, setOpen] = useState(false);
+  const [scope, setScope] = useState<Scope>("all");
   const [reading, setReading] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [at, setAt] = useState(0);
   const [books, setBooks] = useState<BookSummary[]>([]);
   const [manifest, setManifest] = useState<BookManifest | null>(null);
+  const [kept, setKept] = useState<Bookmark[]>([]);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const field = useRef<HTMLInputElement | null>(null);
 
-  const bookId = view.kind === "index" ? null : view.bookId;
+  const bookId = "bookId" in view ? view.bookId : null;
   const wanted = open || reading !== null;
+
+  const show = useCallback((next: Scope) => {
+    setQuery("");
+    setAt(0);
+    setScope(next);
+    setReading(null);
+    setOpen(true);
+  }, []);
 
   // Cmd-K is taken in the capture phase: the reading page also answers to a
   // bare "k" and must not turn a page on the way past.
@@ -94,12 +107,30 @@ export function Palette() {
       event.stopPropagation();
       setQuery("");
       setAt(0);
+      setScope("all");
       setReading(null);
       setOpen((was) => !was);
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, []);
+
+  /* The words at the foot of the reading page, and the menu items that mirror
+   * them. Contents and Marks are not searches — they are two places in the
+   * book — but they land in the same line of type, because a reader who has
+   * opened it can then type. */
+  useEffect(
+    () =>
+      onCommand((command) => {
+        if (command === "find") show("all");
+        else if (command === "contents") show("contents");
+        else if (command === "marks" && bookId) {
+          setOpen(false);
+          setReading(bookId);
+        }
+      }),
+    [show, bookId],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -128,9 +159,26 @@ export function Palette() {
     };
   }, [wanted, bookId]);
 
+  // Places kept in the book in hand. A bookmark is not a mark and does not
+  // belong with the quotations; it belongs here, where it can be walked to.
+  useEffect(() => {
+    if (!open || !bookId) {
+      setKept([]);
+      return;
+    }
+    let live = true;
+    void api()
+      .then((engine) => engine.bookmarks(bookId))
+      .then((list) => live && setKept(list))
+      .catch(() => live && setKept([]));
+    return () => {
+      live = false;
+    };
+  }, [open, bookId]);
+
   useEffect(() => {
     const needle = query.trim();
-    if (!open || needle.length < SEARCH_FLOOR) {
+    if (!open || scope === "contents" || needle.length < SEARCH_FLOOR) {
       setHits([]);
       return;
     }
@@ -145,12 +193,13 @@ export function Palette() {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [open, query, bookId]);
+  }, [open, scope, query, bookId]);
 
   const dismiss = useCallback(() => {
     setOpen(false);
     setQuery("");
     setAt(0);
+    setScope("all");
   }, []);
 
   // The engine keeps the reader's place, so a jump is written there first and
@@ -199,6 +248,24 @@ export function Palette() {
           })
         : [];
 
+    if (scope === "contents" && chapters.length > 0) return chapters.slice(0, ROW_LIMIT);
+
+    const places: Row[] = bookId
+      ? kept.flatMap((bookmark) => {
+          const words = bookmark.label.trim() || `Chapter ${bookmark.chapter + 1}`;
+          if (!has(words)) return [];
+          return [
+            {
+              key: `bookmark-${bookmark.id}`,
+              words,
+              aside: "a place kept",
+              excerpt: null,
+              run: () => goToPlace(bookId, bookmark.chapter, bookmark.offset),
+            },
+          ];
+        })
+      : [];
+
     const found: Row[] = hits.map((hit, index) => ({
       key: `hit-${index}`,
       words: hit.chapter_title ?? hit.book_title,
@@ -230,6 +297,18 @@ export function Palette() {
       }
     };
 
+    command("settings", "", () => {
+      dismiss();
+      go({ kind: "settings", bookId });
+    });
+    command("the reading log", "", () => {
+      dismiss();
+      go({ kind: "log", bookId });
+    });
+    command("catalogues", "", () => {
+      dismiss();
+      go({ kind: "catalogue" });
+    });
     command("the colophon", "", () => {
       dismiss();
       go({ kind: "colophon", bookId });
@@ -246,15 +325,35 @@ export function Palette() {
         go({ kind: "index" });
       });
     }
+    // Every paper by name, so a reader who knows the one they want does not
+    // have to walk the settings screen to reach it.
     for (const stock of STOCKS) {
-      command(stock, stock === settings.stock ? "paper stock, in use" : "paper stock", () => {
-        update({ stock });
-        dismiss();
-      });
+      command(
+        stock.name.toLowerCase(),
+        stock.key === settings.stock ? "paper stock, in use" : "paper stock",
+        () => {
+          update({ stock: stock.key });
+          dismiss();
+        },
+      );
     }
 
-    return [...chapters, ...found, ...library, ...commands].slice(0, ROW_LIMIT);
-  }, [query, bookId, manifest, hits, books, view.kind, settings.stock, dismiss, go, update, goToPlace]);
+    return [...chapters, ...places, ...found, ...library, ...commands].slice(0, ROW_LIMIT);
+  }, [
+    scope,
+    query,
+    bookId,
+    manifest,
+    kept,
+    hits,
+    books,
+    view.kind,
+    settings.stock,
+    dismiss,
+    go,
+    update,
+    goToPlace,
+  ]);
 
   const active = rows.length === 0 ? -1 : Math.min(at, rows.length - 1);
 
@@ -305,8 +404,10 @@ export function Palette() {
         value={query}
         spellCheck={false}
         autoComplete="off"
-        placeholder="Find a chapter, a passage, a book"
-        aria-label="Find a chapter, a passage, a book"
+        placeholder={scope === "contents" ? "Contents" : "Find a chapter, a passage, a book"}
+        aria-label={
+          scope === "contents" ? "Find a chapter" : "Find a chapter, a passage, a book"
+        }
         role="combobox"
         aria-expanded={rows.length > 0}
         aria-controls="palette-rows"

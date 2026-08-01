@@ -2,30 +2,31 @@
 //!
 //! It holds no reading logic. Every command in [`commands`] is a wrapper over
 //! rubric-core, and every menu selection leaves here as an event for the
-//! interface to act on — the shell never decides what a menu item means.
+//! interface to act on — the shell never decides what a menu item means. The
+//! settings a reader actually uses are a screen inside the window; the menu
+//! only says the same things a second way, for the hands that expect it.
 //!
-//! The events, all emitted to every window:
+//! Three events reach the interface, all emitted to every window:
 //!
-//! | event | payload | menu item |
+//! | event | payload | sent when |
 //! | --- | --- | --- |
-//! | `menu:colophon` | none | Rubric ▸ Colophon |
-//! | `menu:add-book` | none | File ▸ Add Book |
-//! | `menu:add-from-address` | none | File ▸ Add from Address |
-//! | `menu:remove` | none | File ▸ Remove |
-//! | `menu:stock` | `"paper"` \| `"dusk"` \| `"night"` | View ▸ the three stocks |
-//! | `menu:text-size` | `1` or `-1`, a step | View ▸ Larger / Smaller Text |
-//! | `menu:library` | none | Go ▸ Library |
-//! | `menu:quotations` | none | Go ▸ Quotations |
-//! | `menu:find` | none | Go ▸ Find in Book |
-//! | `menu:palette` | none | Go ▸ Command Palette |
+//! | `rubric://menu` | the item's id, a string | a menu item is chosen |
+//! | `rubric://opened` | the book's id | a book was opened from the Finder |
+//! | `rubric://open-failed` | a sentence | that book could not be added |
+//!
+//! The ids carried by `rubric://menu` are exactly the `id` fields of the menu
+//! tables below: `about`, `settings`, `add-book`, `add-from-address`,
+//! `open-catalogue`, `stock:<name>` for each of the nine stocks in
+//! `src/types.ts`, `text-larger`, `text-smaller`, `flow`, `library`,
+//! `contents`, `marks`, `reading-log`, `find`, `palette`, `speech`.
 
 mod commands;
 
 use commands::Engine;
 use rubric_core::store::Library;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
-use tauri::menu::{Menu, MenuBuilder, MenuEvent, MenuItem, MenuItemBuilder, SubmenuBuilder};
+use std::path::PathBuf;
+use tauri::menu::{Menu, MenuBuilder, MenuEvent, MenuItemBuilder, Submenu, SubmenuBuilder};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, Runtime, WebviewWindow,
     WindowEvent,
@@ -38,6 +39,17 @@ const MIN_HEIGHT: f64 = 480.0;
 /// How much of the title bar has to land on a screen for the window to be
 /// draggable back into view.
 const GRIP: f64 = 40.0;
+
+/// A menu item was chosen. The payload is the item's id and nothing else.
+const MENU_EVENT: &str = "rubric://menu";
+
+/// A book arrived from the Finder and is now in the library. The payload is
+/// its id, so the interface can go straight to it.
+const OPENED_EVENT: &str = "rubric://opened";
+
+/// A book arrived from the Finder and could not be read. The payload is the
+/// sentence to show.
+const OPEN_FAILED_EVENT: &str = "rubric://open-failed";
 
 pub fn run() {
     let app = tauri::Builder::default()
@@ -52,11 +64,20 @@ pub fn run() {
             commands::open_book,
             commands::chapter_html,
             commands::cover_data_url,
+            commands::document,
             commands::set_progress,
             commands::highlights,
             commands::add_highlight,
             commands::set_note,
             commands::remove_highlight,
+            commands::bookmarks,
+            commands::add_bookmark,
+            commands::remove_bookmark,
+            commands::reading_log,
+            commands::log_reading,
+            commands::catalogue,
+            commands::catalogue_search,
+            commands::look_up,
             commands::search,
             commands::settings,
             commands::set_settings,
@@ -67,15 +88,16 @@ pub fn run() {
             app.manage(Engine::new(Library::open(&dir.join("library.sqlite"))?));
 
             if let Some(window) = app.get_webview_window("main") {
-                restore(&window, &dir);
+                restore(app.handle(), &window);
                 let handle = app.handle().clone();
-                window.on_window_event(move |event| {
-                    if matches!(
-                        event,
-                        WindowEvent::CloseRequested { .. } | WindowEvent::Focused(false)
-                    ) {
-                        remember(&handle);
-                    }
+                window.on_window_event(move |event| match event {
+                    // Closing is the last chance to write, so it waits for the
+                    // library if an import is holding it.
+                    WindowEvent::CloseRequested { .. } => remember(&handle, Patience::Wait),
+                    // Losing focus is only an opportunity, taken if the library
+                    // happens to be free. Nothing here may make a window pause.
+                    WindowEvent::Focused(false) => remember(&handle, Patience::Skip),
+                    _ => {}
                 });
                 // Configured hidden so the restored geometry is in place before
                 // the window is ever drawn.
@@ -86,10 +108,19 @@ pub fn run() {
         .build(tauri::generate_context!());
 
     match app {
-        Ok(app) => app.run(|handle, event| {
-            if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
-                remember(handle);
-            }
+        Ok(app) => app.run(|handle, event| match &event {
+            RunEvent::ExitRequested { .. } | RunEvent::Exit => remember(handle, Patience::Wait),
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+            RunEvent::Opened { urls } => take_in(handle, urls),
+            // The reader closed the window and then clicked the icon in the
+            // Dock. Without this, Rubric is running with nothing to show for
+            // itself.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => show_again(handle),
+            _ => {}
         }),
         Err(error) => {
             eprintln!("{error}");
@@ -105,33 +136,100 @@ fn rubric_dir<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<PathBuf> {
     Ok(app.path().data_dir()?.join("Rubric"))
 }
 
-fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let colophon = item(app, "colophon", "Colophon", "CmdOrCtrl+Comma")?;
-    let add_book = item(app, "add-book", "Add Book…", "CmdOrCtrl+O")?;
-    let add_address = item(app, "add-from-address", "Add from Address…", "CmdOrCtrl+L")?;
-    // Cmd and the key the plus sign sits on, which is what Cmd-plus has always
-    // meant on a Mac keyboard.
-    let larger = item(app, "text:larger", "Larger Text", "CmdOrCtrl+Equal")?;
-    let smaller = item(app, "text:smaller", "Smaller Text", "CmdOrCtrl+Minus")?;
-    let library = item(app, "library", "Library", "CmdOrCtrl+1")?;
-    let quotations = item(app, "quotations", "Quotations", "CmdOrCtrl+2")?;
-    let find = item(app, "find", "Find in Book", "CmdOrCtrl+F")?;
-    let palette = item(app, "palette", "Command Palette", "CmdOrCtrl+K")?;
+/// One line of a menu: an item, or the rule between two groups.
+///
+/// The id is the whole of what the shell knows about an item. It goes out as
+/// the payload of `rubric://menu`, and the interface decides what it meant.
+struct Line {
+    /// Empty for a rule.
+    id: &'static str,
+    text: &'static str,
+    /// Empty when the item has no shortcut.
+    key: &'static str,
+}
 
-    let rubric = SubmenuBuilder::new(app, "Rubric")
-        .about(None)
+/// The rule between two groups of items.
+const RULE: Line = Line {
+    id: "",
+    text: "",
+    key: "",
+};
+
+const fn line(id: &'static str, text: &'static str, key: &'static str) -> Line {
+    Line { id, text, key }
+}
+
+/// The application menu. About and Settings are ours; the rest of it is the
+/// system's, and Quit has to be the real one — no event can end a process the
+/// way the reader means it to.
+const APP: &[Line] = &[
+    line("about", "About Rubric", ""),
+    RULE,
+    line("settings", "Settings…", "CmdOrCtrl+Comma"),
+];
+
+const FILE: &[Line] = &[
+    line("add-book", "Add Book…", "CmdOrCtrl+O"),
+    line("add-from-address", "Add from Address…", "CmdOrCtrl+L"),
+    RULE,
+    line("open-catalogue", "Open Catalogue…", ""),
+];
+
+/// The nine stocks, in the order `STOCKS` gives them in `src/types.ts`, then
+/// the two sizes and the choice between a page and a column.
+///
+/// Larger is Cmd and the key the plus sign sits on, which is what Cmd-plus has
+/// always meant on a Mac keyboard.
+const VIEW: &[Line] = &[
+    line("stock:auto", "Automatic", ""),
+    line("stock:paper", "Paper", ""),
+    line("stock:linen", "Linen", ""),
+    line("stock:newsprint", "Newsprint", ""),
+    line("stock:sepia", "Sepia", ""),
+    line("stock:dusk", "Dusk", ""),
+    line("stock:slate", "Slate", ""),
+    line("stock:night", "Night", ""),
+    line("stock:ink", "Ink", ""),
+    RULE,
+    line("text-larger", "Larger", "CmdOrCtrl+Equal"),
+    line("text-smaller", "Smaller", "CmdOrCtrl+Minus"),
+    RULE,
+    line("flow", "Flow", "CmdOrCtrl+R"),
+];
+
+const GO: &[Line] = &[
+    line("library", "Library", "CmdOrCtrl+1"),
+    line("contents", "Contents", "CmdOrCtrl+2"),
+    line("marks", "Marks", "CmdOrCtrl+3"),
+    line("reading-log", "Reading Log", "CmdOrCtrl+4"),
+    RULE,
+    line("find", "Find", "CmdOrCtrl+F"),
+    line("palette", "Palette", "CmdOrCtrl+K"),
+];
+
+/// One item, because the interface knows whether it is speaking and the shell
+/// does not.
+const SPEECH: &[Line] = &[line(
+    "speech",
+    "Start or Stop Speaking",
+    "CmdOrCtrl+Shift+S",
+)];
+
+/// Every menu Rubric owns, so an id can be recognised on its way back.
+const MENUS: &[&[Line]] = &[APP, FILE, VIEW, GO, SPEECH];
+
+fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    let rubric = fill(SubmenuBuilder::new(app, "Rubric"), app, APP)?
         .separator()
-        .item(&colophon)
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
         .separator()
         .quit()
         .build()?;
 
-    let file = SubmenuBuilder::new(app, "File")
-        .item(&add_book)
-        .item(&add_address)
-        .separator()
-        .text("remove", "Remove")
-        .build()?;
+    let file = submenu(app, "File", FILE)?;
 
     // Nothing here is ours: without these items the system shortcuts for
     // pasting an address into the import field do not reach the webview.
@@ -145,64 +243,106 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .select_all()
         .build()?;
 
-    let view = SubmenuBuilder::new(app, "View")
-        .text("stock:paper", "Paper")
-        .text("stock:dusk", "Dusk")
-        .text("stock:night", "Night")
-        .separator()
-        .item(&larger)
-        .item(&smaller)
-        .build()?;
-
-    let go = SubmenuBuilder::new(app, "Go")
-        .item(&library)
-        .item(&quotations)
-        .separator()
-        .item(&find)
-        .item(&palette)
-        .build()?;
+    let view = submenu(app, "View", VIEW)?;
+    let go = submenu(app, "Go", GO)?;
+    let speech = submenu(app, "Speech", SPEECH)?;
 
     MenuBuilder::new(app)
-        .items(&[&rubric, &file, &edit, &view, &go])
+        .items(&[&rubric, &file, &edit, &view, &go, &speech])
         .build()
 }
 
-fn item<R: Runtime>(
+fn submenu<R: Runtime>(
     app: &AppHandle<R>,
-    id: &str,
-    text: &str,
-    accelerator: &str,
-) -> tauri::Result<MenuItem<R>> {
-    MenuItemBuilder::with_id(id, text)
-        .accelerator(accelerator)
-        .build(app)
+    title: &str,
+    lines: &[Line],
+) -> tauri::Result<Submenu<R>> {
+    fill(SubmenuBuilder::new(app, title), app, lines)?.build()
+}
+
+fn fill<'m, R: Runtime>(
+    mut builder: SubmenuBuilder<'m, R, AppHandle<R>>,
+    app: &AppHandle<R>,
+    lines: &[Line],
+) -> tauri::Result<SubmenuBuilder<'m, R, AppHandle<R>>> {
+    for line in lines {
+        if line.id.is_empty() {
+            builder = builder.separator();
+            continue;
+        }
+        let mut item = MenuItemBuilder::with_id(line.id, line.text);
+        if !line.key.is_empty() {
+            item = item.accelerator(line.key);
+        }
+        builder = builder.item(&item.build(app)?);
+    }
+    Ok(builder)
 }
 
 /// Say what was chosen and stop. What it means is the interface's business.
 fn announce<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
-    let _ = match event.id().0.as_str() {
-        "colophon" => app.emit("menu:colophon", ()),
-        "add-book" => app.emit("menu:add-book", ()),
-        "add-from-address" => app.emit("menu:add-from-address", ()),
-        "remove" => app.emit("menu:remove", ()),
-        "stock:paper" => app.emit("menu:stock", "paper"),
-        "stock:dusk" => app.emit("menu:stock", "dusk"),
-        "stock:night" => app.emit("menu:stock", "night"),
-        "text:larger" => app.emit("menu:text-size", 1i32),
-        "text:smaller" => app.emit("menu:text-size", -1i32),
-        "library" => app.emit("menu:library", ()),
-        "quotations" => app.emit("menu:quotations", ()),
-        "find" => app.emit("menu:find", ()),
-        "palette" => app.emit("menu:palette", ()),
-        _ => Ok(()),
-    };
+    let chosen = event.id().0.as_str();
+    if MENUS
+        .iter()
+        .any(|group| group.iter().any(|line| line.id == chosen))
+    {
+        let _ = app.emit(MENU_EVENT, chosen);
+    }
+}
+
+/// Books handed to Rubric by the Finder: a double click, or Open With.
+///
+/// Each is imported in turn and announced by id. Importing a book the library
+/// already holds is a no-op in the engine, so a reader who double-clicks one
+/// they already have is taken to the copy they have.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+fn take_in(app: &AppHandle, urls: &[tauri::Url]) {
+    use rubric_core::import::{self, Source};
+
+    let paths: Vec<PathBuf> = urls
+        .iter()
+        .filter_map(|url| url.to_file_path().ok())
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        for path in paths {
+            let handle = app.clone();
+            let added = tauri::async_runtime::spawn_blocking(move || {
+                let engine = handle.state::<Engine>();
+                let mut library = engine.library();
+                // The sentence is made here, on the thread that has the error,
+                // for the same reason every command makes it there.
+                import::import(&mut library, Source::Path(path)).map_err(|error| error.to_string())
+            })
+            .await;
+            match added {
+                Ok(Ok(book)) => {
+                    let _ = app.emit(OPENED_EVENT, book.id);
+                }
+                Ok(Err(message)) => {
+                    let _ = app.emit(OPEN_FAILED_EVENT, message);
+                }
+                Err(_) => {}
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn show_again(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
 }
 
 /// Where the window was when the reader last left it.
 ///
-/// Kept in its own file beside the library rather than inside it: where a
-/// window sits is not part of anyone's library, and writing it must never wait
-/// on an import that holds the library lock.
+/// Kept in the library's settings table under [`commands::WINDOW_KEY`], so the
+/// application has one file and not two.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 struct Geometry {
     x: f64,
@@ -221,16 +361,17 @@ impl Geometry {
     }
 }
 
-fn geometry_file(dir: &Path) -> PathBuf {
-    dir.join("window.json")
+/// Whether remembering the window may wait for the library.
+#[derive(Debug, Clone, Copy)]
+enum Patience {
+    /// Wait for the lock: this is the last chance to write.
+    Wait,
+    /// Take the lock if it is free, and otherwise let it go.
+    Skip,
 }
 
-fn restore(window: &WebviewWindow, dir: &Path) {
-    let Some(geometry) = std::fs::read_to_string(geometry_file(dir))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Geometry>(&text).ok())
-        .filter(Geometry::is_usable)
-    else {
+fn restore(app: &AppHandle, window: &WebviewWindow) {
+    let Some(geometry) = stored_geometry(app) else {
         return;
     };
     let _ = window.set_size(LogicalSize::new(geometry.width, geometry.height));
@@ -239,31 +380,46 @@ fn restore(window: &WebviewWindow, dir: &Path) {
     }
 }
 
-fn remember(app: &AppHandle) {
-    let (Some(window), Ok(dir)) = (app.get_webview_window("main"), rubric_dir(app)) else {
+fn stored_geometry(app: &AppHandle) -> Option<Geometry> {
+    let engine = app.try_state::<Engine>()?;
+    let text = engine
+        .library()
+        .setting(commands::WINDOW_KEY)
+        .ok()
+        .flatten()?;
+    serde_json::from_str::<Geometry>(&text)
+        .ok()
+        .filter(Geometry::is_usable)
+}
+
+fn remember(app: &AppHandle, patience: Patience) {
+    let (Some(geometry), Some(engine)) = (current_geometry(app), app.try_state::<Engine>()) else {
         return;
     };
-    let Ok(scale) = window.scale_factor() else {
+    let Ok(text) = serde_json::to_string(&geometry) else {
         return;
     };
-    let (Ok(position), Ok(size)) = (window.outer_position(), window.inner_size()) else {
-        return;
+    let library = match patience {
+        Patience::Wait => Some(engine.library()),
+        Patience::Skip => engine.try_library(),
     };
-    let position = position.to_logical::<f64>(scale);
-    let size = size.to_logical::<f64>(scale);
+    if let Some(mut library) = library {
+        let _ = library.set_setting(commands::WINDOW_KEY, &text);
+    }
+}
+
+fn current_geometry(app: &AppHandle) -> Option<Geometry> {
+    let window = app.get_webview_window("main")?;
+    let scale = window.scale_factor().ok()?;
+    let position = window.outer_position().ok()?.to_logical::<f64>(scale);
+    let size = window.inner_size().ok()?.to_logical::<f64>(scale);
     let geometry = Geometry {
         x: position.x,
         y: position.y,
         width: size.width,
         height: size.height,
     };
-    if !geometry.is_usable() {
-        return;
-    }
-    if let Ok(text) = serde_json::to_string(&geometry) {
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(geometry_file(&dir), text);
-    }
+    geometry.is_usable().then_some(geometry)
 }
 
 /// A position is only restored if enough of the title bar would land on a
@@ -300,7 +456,7 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_window_round_trips_through_its_file() {
+    fn a_saved_window_round_trips_through_the_settings_table() {
         let written = geometry(120.0, 64.0, 1100.0, 760.0);
         let text = serde_json::to_string(&written).expect("geometry serialise");
         let read: Geometry = serde_json::from_str(&text).expect("geometry parse");
@@ -319,10 +475,50 @@ mod tests {
     }
 
     #[test]
-    fn nonsense_in_the_file_is_not_a_window() {
+    fn nonsense_in_the_setting_is_not_a_window() {
         assert!(!geometry(f64::NAN, 0.0, 1100.0, 760.0).is_usable());
         assert!(!geometry(0.0, f64::INFINITY, 1100.0, 760.0).is_usable());
         assert!(serde_json::from_str::<Geometry>("{\"x\":1}").is_err());
         assert!(serde_json::from_str::<Geometry>("not json").is_err());
+    }
+
+    /// The id is the whole message. Two items sharing one would make the
+    /// interface do the wrong thing, and neither the compiler nor the menu
+    /// would say so.
+    #[test]
+    fn no_two_menu_items_carry_the_same_id() {
+        let mut seen = std::collections::HashSet::new();
+        for line in MENUS.iter().flat_map(|menu| menu.iter()) {
+            if line.id.is_empty() {
+                assert!(line.text.is_empty() && line.key.is_empty(), "a rule speaks");
+                continue;
+            }
+            assert!(!line.text.is_empty(), "{} has no words on it", line.id);
+            assert!(seen.insert(line.id), "{} appears twice", line.id);
+        }
+    }
+
+    /// Every stock the interface offers has to be reachable from the menu, or
+    /// the two lists have drifted apart.
+    #[test]
+    fn the_view_menu_offers_all_nine_stocks() {
+        let stocks: Vec<&str> = VIEW
+            .iter()
+            .filter_map(|line| line.id.strip_prefix("stock:"))
+            .collect();
+        assert_eq!(
+            stocks,
+            [
+                "auto",
+                "paper",
+                "linen",
+                "newsprint",
+                "sepia",
+                "dusk",
+                "slate",
+                "night",
+                "ink"
+            ]
+        );
     }
 }

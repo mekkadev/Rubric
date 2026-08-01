@@ -1,0 +1,159 @@
+/* The reading log.
+ *
+ * A page of prose with a table of type under it, ruled the way a printed table
+ * is ruled: a hairline under the head, a hairline at the foot, nothing down the
+ * sides and nothing around it. The bars are rules, drawn at the weight of every
+ * other rule in the product and set on the same baseline as the date and the
+ * total beside them, so a week reads as one line of type. */
+
+.log {
+  --gutter: calc(var(--baseline) * 2);
+
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns:
+    minmax(var(--gutter), 1fr)
+    minmax(0, 34rem)
+    minmax(var(--gutter), 1fr);
+  align-content: start;
+  padding-block: var(--page-inset-top) var(--page-inset-bottom);
+  text-wrap: pretty;
+
+  /* Every figure on this page is one that changes as the reader reads.
+   * DESIGN §4, §10.12. */
+  font-variant-numeric: tabular-nums;
+}
+
+.log > * {
+  grid-column: 2;
+}
+
+.log__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  min-height: var(--baseline);
+}
+
+.log__title {
+  margin: 0;
+}
+
+.log__exit:hover {
+  color: var(--ink);
+}
+
+.log__prose {
+  margin: calc(var(--baseline) * 3) 0 0;
+  font-family: var(--family-reading);
+  font-size: var(--size-body);
+  line-height: calc(var(--baseline) * 2);
+  hanging-punctuation: first last;
+}
+
+.log__aside {
+  margin: var(--baseline) 0 0;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+}
+
+/* ---- The weeks --------------------------------------------------------- */
+
+.log__weeks {
+  width: 100%;
+  margin-top: calc(var(--baseline) * 3);
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.log__column-week {
+  width: calc(var(--baseline) * 4);
+}
+
+.log__column-total {
+  width: calc(var(--baseline) * 5);
+}
+
+.log__weeks thead tr {
+  border-bottom: 1px solid var(--rule);
+}
+
+.log__weeks tbody tr:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+
+/* The head sits one baseline clear of the hairline under it, so the whole row
+ * is two baselines like every row beneath it. */
+.log__corner,
+.log__weekday,
+.log__unit {
+  padding: 0 calc(var(--baseline) * 0.5) var(--baseline) 0;
+  text-align: start;
+  vertical-align: bottom;
+}
+
+.log__corner,
+.log__unit {
+  text-align: end;
+}
+
+/* The word over the dates is set hard against the first weekday otherwise, and
+ * "week mon" reads as one phrase. A whole baseline of air separates them. */
+.log__corner {
+  padding-right: var(--baseline);
+}
+
+/* A week's three kinds of cell — its date, its seven days, its total — are set
+ * at one size and one leading so that all three share a baseline: the rules
+ * then sit on the same line as the figures, which is the whole point of the
+ * chart. Two baselines a row keeps the page on the grid. */
+.log__label,
+.log__day,
+.log__total {
+  padding: 0 calc(var(--baseline) * 0.5) 0 0;
+  font-size: var(--size-folio);
+  line-height: calc(var(--baseline) * 2);
+  letter-spacing: 0.04em;
+  vertical-align: baseline;
+}
+
+.log__label {
+  font-weight: 400;
+  text-align: end;
+  white-space: nowrap;
+  color: var(--ink-muted);
+}
+
+.log__total {
+  text-align: end;
+}
+
+/* One day. An empty inline-block takes its baseline from its bottom edge, so
+ * the rule lands exactly on the line the date and the total are set on. The
+ * width arrives inline: it is the only thing on this page that is a
+ * measurement rather than a decision. */
+.log__rule {
+  display: inline-block;
+  vertical-align: baseline;
+  border-top: 1px solid var(--ink);
+}
+
+/* Today, and only today: the reader's own position in the log. DESIGN §3. */
+.log__rule[data-today] {
+  border-top-color: var(--rubric);
+}
+
+/* What the chart is, said once, under it — a figure's caption, not a legend. */
+.log__caption {
+  caption-side: bottom;
+  padding-top: var(--baseline);
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+  text-align: start;
+  text-wrap: pretty;
+}

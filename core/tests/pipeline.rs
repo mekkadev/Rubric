@@ -15,7 +15,9 @@ const ALICE: &str = "tests/fixtures/alice.epub";
 fn alice() -> (Library, String) {
     let book = import::parse_source(&Source::Path(ALICE.into())).expect("alice parses");
     let mut library = Library::open_in_memory().expect("library opens");
-    let id = library.insert(&book, "alice.epub").expect("alice stores");
+    let id = library
+        .insert(&book, "alice.epub", b"")
+        .expect("alice stores");
     (library, id)
 }
 
@@ -232,7 +234,9 @@ fn progress_written_in_one_chapter_comes_back_unchanged() {
 fn importing_the_same_file_twice_leaves_one_book() {
     let (mut library, id) = alice();
     let book = import::parse_source(&Source::Path(ALICE.into())).expect("alice parses again");
-    let again = library.insert(&book, "a-second-copy.epub").expect("insert");
+    let again = library
+        .insert(&book, "a-second-copy.epub", b"")
+        .expect("insert");
 
     assert_eq!(again, id, "the same content should be the same book");
     assert_eq!(library.list().expect("list").len(), 1);

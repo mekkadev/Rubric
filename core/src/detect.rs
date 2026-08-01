@@ -6,6 +6,7 @@
 
 use std::io::{Cursor, Read};
 
+use crate::formats::cbz;
 use crate::model::Format;
 
 /// How much of a file we look at. Enough for a character-set guess to be worth
@@ -20,6 +21,7 @@ const SAMPLE: usize = 64 * 1024;
 /// * `PK\x03\x04` plus a `mimetype` member reading `application/epub+zip`, or a
 ///   `META-INF/container.xml` member → [`Format::Epub`]
 /// * a zip containing exactly one `.fb2` → [`Format::Fb2`]
+/// * a zip whose members are overwhelmingly images → [`Format::Cbz`]
 /// * `%PDF-` → [`Format::Pdf`]
 /// * `BOOKMOBI` or `TEXtREAd` at offset 60 → [`Format::Mobi`]; the KF8 marker
 ///   → [`Format::Azw3`]
@@ -153,7 +155,19 @@ fn detect_zip(bytes: &[u8], ext: Option<&str>) -> Format {
     {
         return Format::Fb2;
     }
+    if is_comic(&names) {
+        return Format::Cbz;
+    }
     zip_by_name(ext)
+}
+
+/// A comic archive is a zip that is images and almost nothing else. The slack
+/// is for what actually turns up alongside the pages: a `ComicInfo.xml`, a
+/// stray readme. Anything with real non-image content is some other archive.
+fn is_comic(names: &[String]) -> bool {
+    let counted = names.iter().filter(|n| cbz::is_counted(n)).count();
+    let pages = names.iter().filter(|n| cbz::is_page(n)).count();
+    pages > 0 && pages * 10 >= counted * 9
 }
 
 const EPUB_MIME: &str = "application/epub+zip";
@@ -165,6 +179,7 @@ fn zip_by_name(ext: Option<&str>) -> Format {
     match ext {
         Some("epub") => Format::Epub,
         Some("fb2z" | "fbz" | "fb2") => Format::Fb2,
+        Some("cbz") => Format::Cbz,
         _ => Format::Unknown,
     }
 }
@@ -371,6 +386,56 @@ mod tests {
             ("two.fb2", b"<FictionBook/>"),
         ]);
         assert_eq!(detect(&bytes, "books.zip"), Format::Unknown);
+    }
+
+    #[test]
+    fn a_zip_of_images_is_a_comic() {
+        let page = b"\x89PNG\r\n\x1a\n" as &[u8];
+        let bytes = zip_of(&[("001.png", page), ("002.png", page), ("003.png", page)]);
+        assert_eq!(detect(&bytes, "krazy-kat.cbz"), Format::Cbz);
+        assert_eq!(detect(&bytes, "attachment"), Format::Cbz);
+    }
+
+    /// One stray file among the pages is normal; a comic ships with a
+    /// `ComicInfo.xml` more often than not.
+    #[test]
+    fn a_comic_survives_a_stray_member() {
+        let page = b"\xFF\xD8\xFF\xE0" as &[u8];
+        let mut members: Vec<(String, &[u8])> = (1..=12)
+            .map(|n| (format!("pages/{n:03}.jpg"), page))
+            .collect();
+        members.push(("ComicInfo.xml".to_string(), b"<ComicInfo/>"));
+        members.push(("__MACOSX/._001.jpg".to_string(), b"junk"));
+        let borrowed: Vec<(&str, &[u8])> = members.iter().map(|(n, d)| (n.as_str(), *d)).collect();
+        assert_eq!(detect(&zip_of(&borrowed), "book.cbz"), Format::Cbz);
+    }
+
+    #[test]
+    fn a_zip_that_is_mostly_documents_is_not_a_comic() {
+        let bytes = zip_of(&[
+            ("cover.png", b"\x89PNG\r\n\x1a\n" as &[u8]),
+            ("notes.txt", b"hello"),
+            ("more.txt", b"hello"),
+        ]);
+        assert_eq!(detect(&bytes, "archive.zip"), Format::Unknown);
+    }
+
+    /// An EPUB is checked for first, so its own images cannot make it a comic.
+    #[test]
+    fn an_epub_full_of_plates_is_still_an_epub() {
+        let bytes = zip_of(&[
+            ("META-INF/container.xml", b"<container/>" as &[u8]),
+            ("OEBPS/1.png", b"\x89PNG\r\n\x1a\n"),
+            ("OEBPS/2.png", b"\x89PNG\r\n\x1a\n"),
+        ]);
+        assert_eq!(detect(&bytes, "plates.cbz"), Format::Epub);
+        assert_eq!(detect(ALICE_EPUB, "alice.cbz"), Format::Epub);
+    }
+
+    #[test]
+    fn a_damaged_comic_is_still_sent_to_its_parser() {
+        let bytes = zip_of(&[("001.png", b"\x89PNG" as &[u8])]);
+        assert_eq!(detect(&bytes[..12], "krazy.cbz"), Format::Cbz);
     }
 
     #[test]

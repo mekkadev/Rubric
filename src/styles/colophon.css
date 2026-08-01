@@ -93,11 +93,15 @@
 /* ---- Palette ----------------------------------------------------------- */
 
 /* A veil of the same paper, so the page beneath recedes without blurring and
- * without becoming a card. */
+ * without becoming a card.
+ *
+ * Above everything the reading page draws, the bookmark ribbon included: a
+ * ribbon sewn into a page that is no longer in front has no business hanging
+ * over the sheet that covers it. */
 .palette {
   position: fixed;
   inset: 0;
-  z-index: 9;
+  z-index: 12;
   display: grid;
   grid-template-columns:
     minmax(calc(var(--baseline) * 2), 1fr)
@@ -203,10 +207,12 @@
 
 /* ---- Quotations -------------------------------------------------------- */
 
+/* Opaque paper over the whole window, and above the reading page's own
+ * furniture — the ribbon included. */
 .quotations {
   position: fixed;
   inset: 0;
-  z-index: 9;
+  z-index: 12;
   display: grid;
   grid-template-columns:
     minmax(calc(var(--baseline) * 2), 1fr)

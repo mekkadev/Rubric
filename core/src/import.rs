@@ -39,7 +39,7 @@ impl Source {
 pub fn import(library: &mut Library, source: Source) -> Result<BookSummary> {
     let loaded = load(&source)?;
     let book = parse_loaded(&loaded)?;
-    let id = library.insert(&book, &loaded.origin)?;
+    let id = library.insert(&book, &loaded.origin, &loaded.bytes)?;
     library.summary(&id)
 }
 

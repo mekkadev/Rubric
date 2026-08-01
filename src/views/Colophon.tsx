@@ -1,31 +1,16 @@
-/* The colophon: a statement of how this copy is set.
+/* The colophon: a statement of how this copy is set and where it came from.
  *
- * The adjustable values sit inside the sentence rather than in a column of
- * controls — each is a word the reader can click, or step with the arrow keys
- * once it has focus. Every change goes straight through the shell. */
+ * It is not the settings screen and no longer pretends to be one — that is
+ * Settings.tsx, which the last line here leads to. A colophon states; it does
+ * not adjust. Printers have been putting one at the back of a book for five
+ * hundred years for exactly this reason: the reader who wants to know what
+ * they are holding can find out, and nobody else is troubled by it. */
 
 import { useCallback, useEffect, useState } from "react";
 import { useShell } from "../App";
 import { api } from "../lib/ipc";
-import type { BookSummary, Face, Format, Stock } from "../types";
+import { FACES, STOCKS, type BookSummary, type Format, type ResolvedStock } from "../types";
 import "../styles/colophon.css";
-
-const FACES: readonly { key: Face; name: string }[] = [
-  { key: "literata", name: "Literata" },
-  { key: "garamond", name: "EB Garamond" },
-  { key: "vollkorn", name: "Vollkorn" },
-];
-
-const FACE_KEYS: readonly Face[] = FACES.map((face) => face.key);
-const STOCKS: readonly Stock[] = ["auto", "paper", "dusk", "night"];
-
-const SIZE_MIN = 16;
-const SIZE_MAX = 24;
-const MEASURE_MIN = 54;
-const MEASURE_MAX = 78;
-
-/** The leading App derives from the body size; stated here, not adjusted. */
-const LEADING_RATIO = 1.63;
 
 const CHARS_PER_WORD = 5.6;
 const WORDS_PER_MINUTE = 250;
@@ -45,15 +30,6 @@ const FORMAT_WORDS: Record<Format, string> = {
 
 const decimal = new Intl.NumberFormat();
 
-function cycle<T>(items: readonly T[], current: T, delta: number): T {
-  const at = items.indexOf(current);
-  if (at < 0) return items[0] ?? current;
-  return items[(at + delta + items.length) % items.length] ?? current;
-}
-
-const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-const wrap = (n: number, lo: number, hi: number) => (n > hi ? lo : n < lo ? hi : n);
-
 /** Rounded to a figure the reader can trust, not to the character. */
 function roundWords(words: number): number {
   if (words >= 10_000) return Math.round(words / 1_000) * 1_000;
@@ -70,47 +46,12 @@ function reading(words: number): string {
   return rest === 0 ? `about ${spell}` : `about ${spell} and ${rest} minutes`;
 }
 
-interface ValueProps {
-  label: string;
-  words: string;
-  /** Present when the value is a number, so it announces as one. */
-  range?: { now: number; min: number; max: number };
-  onStep: (delta: number) => void;
-  onAdvance: () => void;
-}
-
-function Value({ label, words, range, onStep, onAdvance }: ValueProps) {
-  return (
-    <button
-      type="button"
-      className="colophon__value tnum"
-      role={range ? "spinbutton" : undefined}
-      aria-label={range ? label : `${label}: ${words}`}
-      aria-valuenow={range?.now}
-      aria-valuemin={range?.min}
-      aria-valuemax={range?.max}
-      aria-valuetext={range ? words : undefined}
-      onClick={onAdvance}
-      onKeyDown={(event) => {
-        const delta =
-          event.key === "ArrowUp" || event.key === "ArrowRight"
-            ? 1
-            : event.key === "ArrowDown" || event.key === "ArrowLeft"
-              ? -1
-              : 0;
-        if (delta === 0) return;
-        event.preventDefault();
-        onStep(delta);
-      }}
-    >
-      {words}
-    </button>
-  );
-}
+const setting = (n: number) => Math.round(n * 10) / 10;
 
 export function Colophon({ bookId }: { bookId?: string | null }) {
-  const { go, settings, update } = useShell();
+  const { go, settings } = useShell();
   const [book, setBook] = useState<BookSummary | null>(null);
+  const [system, setSystem] = useState<ResolvedStock>("paper");
   const id = bookId ?? null;
 
   useEffect(() => {
@@ -127,6 +68,17 @@ export function Colophon({ bookId }: { bookId?: string | null }) {
       live = false;
     };
   }, [id]);
+
+  // `auto` is not a stock, it is a rule; the colophon has to state the paper
+  // actually in the machine.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const dark = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => setSystem(dark.matches ? "night" : "paper");
+    apply();
+    dark.addEventListener("change", apply);
+    return () => dark.removeEventListener("change", apply);
+  }, []);
 
   const leave = useCallback(
     () => go(id ? { kind: "reader", bookId: id } : { kind: "index" }),
@@ -145,7 +97,9 @@ export function Colophon({ bookId }: { bookId?: string | null }) {
   }, [leave]);
 
   const faceName = FACES.find((face) => face.key === settings.face)?.name ?? "Literata";
-  const leading = Math.round(settings.size * LEADING_RATIO);
+  const stock = settings.stock === "auto" ? system : settings.stock;
+  const stockName = STOCKS.find((paper) => paper.key === stock)?.name ?? "Paper";
+  const leading = setting(settings.size * settings.leading);
   const words = book ? roundWords(book.char_count / CHARS_PER_WORD) : 0;
 
   return (
@@ -158,41 +112,10 @@ export function Colophon({ bookId }: { bookId?: string | null }) {
       )}
 
       <p className="colophon__prose">
-        Set in{" "}
-        <Value
-          label="Reading face"
-          words={faceName}
-          onStep={(delta) => update({ face: cycle(FACE_KEYS, settings.face, delta) })}
-          onAdvance={() => update({ face: cycle(FACE_KEYS, settings.face, 1) })}
-        />{" "}
-        at{" "}
-        <Value
-          label="Body size in points"
-          words={`${settings.size}`}
-          range={{ now: settings.size, min: SIZE_MIN, max: SIZE_MAX }}
-          onStep={(delta) => update({ size: clamp(settings.size + delta, SIZE_MIN, SIZE_MAX) })}
-          onAdvance={() => update({ size: wrap(settings.size + 1, SIZE_MIN, SIZE_MAX) })}
-        />{" "}
-        point over <span className="tnum">{leading}</span>, measure{" "}
-        <Value
-          label="Measure in characters"
-          words={`${settings.measure}`}
-          range={{ now: settings.measure, min: MEASURE_MIN, max: MEASURE_MAX }}
-          onStep={(delta) =>
-            update({ measure: clamp(settings.measure + delta, MEASURE_MIN, MEASURE_MAX) })
-          }
-          onAdvance={() =>
-            update({ measure: wrap(settings.measure + 2, MEASURE_MIN, MEASURE_MAX) })
-          }
-        />{" "}
-        characters, on{" "}
-        <Value
-          label="Paper stock"
-          words={settings.stock}
-          onStep={(delta) => update({ stock: cycle(STOCKS, settings.stock, delta) })}
-          onAdvance={() => update({ stock: cycle(STOCKS, settings.stock, 1) })}
-        />
-        .
+        Set in {faceName} at <span className="tnum">{settings.size}</span> point over{" "}
+        <span className="tnum">{leading}</span>, measure{" "}
+        <span className="tnum">{settings.measure}</span> characters,{" "}
+        {settings.justified ? "justified" : "ragged right"}, on {stockName}.
       </p>
 
       {book ? (
@@ -204,12 +127,24 @@ export function Colophon({ bookId }: { bookId?: string | null }) {
         </p>
       ) : (
         <p className="colophon__aside">
-          No book is open. These settings hold for every book in the library.
+          No book is open. The setting stated above holds for every book in the library.
         </p>
       )}
 
       <p className="colophon__device" aria-hidden="true">
         ❦
+      </p>
+
+      <p className="colophon__aside">
+        The face, the size, the measure and the paper are changed in{" "}
+        <button
+          type="button"
+          className="colophon__value"
+          onClick={() => go({ kind: "settings", bookId: id })}
+        >
+          Settings
+        </button>
+        .
       </p>
 
       <p className="colophon__exit">
