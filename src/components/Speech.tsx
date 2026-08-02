@@ -6,6 +6,7 @@
  * antecedent is the line of directions at the foot of a page of music, not a
  * media player. */
 
+import { useLang } from "../hooks/useLang";
 import type { SpeechState } from "../hooks/useSpeech";
 import { Button, Stepper } from "./ui";
 import "../styles/speech.css";
@@ -27,6 +28,7 @@ export interface SpeechProps {
 const RATE = { min: 120, max: 320, step: 10 };
 
 export function Speech({ speech, lang = null }: SpeechProps) {
+  const { t } = useLang();
   if (!speech.speaking) return null;
 
   /* The hook offers one step at a time, so a value asked for further away is
@@ -40,7 +42,7 @@ export function Speech({ speech, lang = null }: SpeechProps) {
   };
 
   return (
-    <div className="speech" role="group" aria-label="Reading aloud">
+    <div className="speech" role="group" aria-label={t("speech.label")}>
       <p className="speech__line" lang={speech.voice?.lang ?? lang ?? undefined}>
         {opening(speech.sentence?.text ?? "")}
       </p>
@@ -49,21 +51,21 @@ export function Speech({ speech, lang = null }: SpeechProps) {
           tone="quiet"
           onClick={() => (speech.paused ? speech.resume() : speech.pause())}
         >
-          {speech.paused ? "Resume" : "Pause"}
+          {speech.paused ? t("action.resume") : t("action.pause")}
         </Button>
         <Stepper
-          label="Pace"
+          label={t("speech.pace")}
           value={speech.rate}
           min={RATE.min}
           max={RATE.max}
           step={RATE.step}
-          less="Slower"
-          more="Faster"
-          describe={(value) => `${value} words a minute`}
+          less={t("action.slower")}
+          more={t("action.faster")}
+          describe={(value) => t("unit.wordsAMinute", { count: value })}
           onChange={setRate}
         />
         <Button tone="quiet" onClick={speech.stop}>
-          Stop
+          {t("action.stop")}
         </Button>
       </div>
     </div>

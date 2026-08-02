@@ -1,40 +1,53 @@
-/* The library: a typeset index, one line of type per book.
+/* The library, and the shell around it.
  *
- * At the head are the doors — the four places in the application that are not a
- * book. They are words, they are always drawn, and they are the reason a reader
- * who knows no keyboard shortcut can still reach the settings.
+ * Down the leading edge is the rail: the application mark, the four places that
+ * are not a book, and the three errands. It is the whole of the navigation and
+ * it is always drawn, so no part of Rubric is reached only by knowing a key to
+ * press. What the rail leads to opens beside it, with the rail still standing.
  *
- * The list itself behaves like an index rather than a list of files: it narrows
- * as the reader types, it takes headings from the order it is in, and the
- * right-hand columns carry the furniture — the format, the length, the place
- * reached. Several entries can be chosen at once, and removing them asks first,
- * naming what will go.
+ * ---- Two ways of looking --------------------------------------------------
  *
- * A shell that routes the doors itself passes `onDoor`. Without one the index
- * shows the other pages in place, so the doors work whatever the shell knows.
- * The settings are the exception, because they are not a page: they are a sheet
- * laid over whatever is in front, and the shell is what lays it.
+ * The library shows either as shelves or as an index, and the reader chooses in
+ * the head of the page.
  *
- * A book that has been read aloud says so under its own line, in the furniture
- * the rest of the apparatus is set in: how long the audiobook runs, or how far
- * a rendering still under way has got. It is the same second line a publisher's
- * catalogue gives an entry for its binding and its price, and the control at
- * the end of the line is the way into the studio for that book.
+ * The shelves are for the books in hand: the hero at the top is the book being
+ * read, with the others in progress on the dots beneath it, and under that a
+ * few rows of covers — reading now, recently added, never opened. A row scrolls
+ * sideways rather than wrapping.
  *
- * Everything on this page that can be pressed is now drawn as an object that
- * can be pressed (DESIGN §6b): the four doors are buttons, the order is a set
- * of chips with the one in hand filled, the address takes a button beside it,
- * and each book is a row that fills its whole width under the pointer. Nothing
- * here is a bare word in ink any more — that was tested for three versions and
- * a reader could not tell what was pressable. */
+ * The index is the one that was here before, and it is kept because two hundred
+ * books are not browsable as covers. One line of type per book, narrowing as
+ * the reader types, headed by the order it is in, with the format, the length
+ * and the place reached in the right-hand columns; several entries can be
+ * chosen at once and removing them asks first, naming what will go.
+ *
+ * ---- The ground -----------------------------------------------------------
+ *
+ * The shell is dark by default and a book is not: what the reader sets in the
+ * settings is the paper a book opens on, and the library is the room the book
+ * is carried out of. So the shell takes a stock of its own — slate — read out
+ * of tokens.css rather than written here, and it takes it only while the reader
+ * has not chosen one. A reader who has chosen a stock gets that stock
+ * everywhere, which is what choosing it means. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useShell } from "../App";
+import { runCommand, useShell } from "../App";
+import { useLang, useLangSetting, type Words } from "../hooks/useLang";
 import { api, type Api } from "../lib/ipc";
 import type { BookSummary, NarrationStatus } from "../types";
-import { Button, Choice, Search } from "../components/ui";
+import { Button, Choice, Search, Toggle } from "../components/ui";
 import { Entry } from "../components/Entry";
-import { Import, messageFrom, useImport, type PendingImport } from "../components/Import";
+import { Hero } from "../components/Hero";
+import { Rail, type Errand, type Place } from "../components/Rail";
+import { Shelf, stockTokens } from "../components/Shelf";
+import {
+  Import,
+  saidFrom,
+  say,
+  useImport,
+  type PendingImport,
+  type Said,
+} from "../components/Import";
 import { Quotations, type QuotationChapter } from "../components/Quotations";
 import { Catalogue } from "./Catalogue";
 import { Log } from "./Log";
@@ -42,32 +55,24 @@ import "../styles/index.css";
 
 type Order = "added" | "read" | "author" | "title";
 
-const ORDERS: readonly { value: Order; label: string }[] = [
-  { value: "added", label: "recently added" },
-  { value: "read", label: "recently read" },
-  { value: "author", label: "author" },
-  { value: "title", label: "title" },
-];
+const ORDERS: readonly Order[] = ["added", "read", "author", "title"];
+
+/** Which way the library is being looked at. */
+type Way = "shelves" | "index";
+
+/** How many covers a shelf holds before the reader should be using the index
+ * instead. A row scrolls, but a row that scrolls for a minute is a list. */
+const SHELF_LIMIT = 16;
 
 /** The places that are not a book. */
 export type Door = "settings" | "log" | "catalogues" | "quotations";
-
-const DOORS: readonly { key: Door; words: string }[] = [
-  { key: "settings", words: "Settings" },
-  { key: "log", words: "Reading log" },
-  { key: "catalogues", words: "Catalogues" },
-  { key: "quotations", words: "Quotations" },
-];
 
 export interface IndexProps {
   /** Where the doors lead, for a shell that owns navigation. */
   onDoor?: (door: Door) => void;
 }
 
-const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
-const month = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
-
-function inOrder(books: BookSummary[], order: Order): BookSummary[] {
+function inOrder(books: BookSummary[], order: Order, collator: Intl.Collator): BookSummary[] {
   const list = [...books];
   switch (order) {
     case "added":
@@ -107,24 +112,23 @@ function matches(book: BookSummary, needle: string): boolean {
 
 /** The heading a book falls under, or null when the order has no headings:
  * recency of reading and alphabetical title are runs, not groups. */
-function heading(book: BookSummary, order: Order): string | null {
-  if (order === "author") return book.authors[0]?.trim() || "no author named";
-  if (order === "added") return month.format(new Date(book.added_at * 1000));
+function heading(w: Words, book: BookSummary, order: Order): string | null {
+  if (order === "author") return book.authors[0]?.trim() || w.t("library.noAuthor");
+  if (order === "added") return w.month(book.added_at);
   return null;
 }
 
-/** The removal question, naming what will go. */
-function question(titles: string[]): string {
-  const first = titles[0] ?? "";
-  const second = titles[1] ?? "";
-  const named =
-    titles.length === 1
-      ? `“${first}”`
-      : titles.length === 2
-        ? `“${first}” and “${second}”`
-        : `“${first}”, “${second}” and ${titles.length - 2} more`;
-  const them = titles.length === 1 ? "it" : "them";
-  return `Remove ${named} from the library? The marks and the place kept in ${them} go too.`;
+/* The removal question, naming what will go.
+ *
+ * Three whole sentences rather than one assembled from clauses: how many books
+ * are named changes the shape of the sentence, and the shape is not the same in
+ * three languages. The titles arrive in the language's own quotation marks. */
+function question(w: Words, titles: string[]): string {
+  const first = w.quote(titles[0] ?? "");
+  const second = w.quote(titles[1] ?? "");
+  if (titles.length === 1) return w.t("library.remove.one", { first });
+  if (titles.length === 2) return w.t("library.remove.two", { first, second });
+  return w.t("library.remove.many", { first, second, count: titles.length - 2 });
 }
 
 type Row =
@@ -145,44 +149,46 @@ const UNFINISHED: readonly NarrationStatus["state"][] = ["queued", "rendering"];
 
 const busy = (status: NarrationStatus) => UNFINISHED.includes(status.state);
 
-/** The audiobook's length, said the way a duration is said everywhere else in
- * the product: whole units, no decimals, no colons. */
-function running(seconds: number): string {
-  const whole = Math.max(0, Math.round(seconds));
-  if (whole < 60) return "under a minute";
-  const minutes = Math.round(whole / 60);
-  if (minutes < 60) return minutes === 1 ? "1 minute" : `${minutes} minutes`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  const hoursWords = hours === 1 ? "1 hour" : `${hours} hours`;
-  if (rest === 0) return hoursWords;
-  return `${hoursWords} ${rest === 1 ? "1 minute" : `${rest} minutes`}`;
-}
-
 /** What a book's narration has come to, in one line of furniture. Empty for a
  * book nothing has been asked of, which is most of a library. */
-function narration(status: NarrationStatus | undefined): string {
+function narration(w: Words, status: NarrationStatus | undefined): string {
   if (!status) return "";
   switch (status.state) {
     case "ready":
-      return `${running(status.seconds)} read aloud`;
+      // Whole units, no decimals and no colons, as every duration in the
+      // product is said; under a minute of audio is not worth a figure.
+      return w.t("library.narration.ready", {
+        duration:
+          status.seconds < 60 ? w.t("duration.underAMinute") : w.duration(status.seconds),
+      });
     case "rendering":
-      return `being read aloud, chapter ${status.done + 1} of ${Math.max(1, status.total)}`;
+      return w.t("library.narration.rendering", {
+        chapter: status.done + 1,
+        total: Math.max(1, status.total),
+      });
     case "queued":
-      return "waiting to be read aloud";
+      return w.t("library.narration.queued");
     case "failed":
       // The sentence itself is in the studio, where there is room to set it and
       // a word to try again beside it.
-      return "the reading aloud stopped";
+      return w.t("library.narration.failed");
     case "none":
       return "";
   }
 }
 
 export function Index({ onDoor }: IndexProps) {
-  const { go } = useShell();
+  const { go, settings } = useShell();
+  /* The interface's language, settled by the page in front. Every page of the
+   * application does this, so the reader's stored choice is honoured whichever
+   * one they arrive at and a change of it re-renders the whole tree. */
+  useLangSetting(settings.lang);
+  const words = useLang();
+  const { t } = words;
   const [books, setBooks] = useState<BookSummary[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [way, setWay] = useState<Way>("shelves");
+  const [heroAt, setHeroAt] = useState(0);
   const [order, setOrder] = useState<Order>("added");
   const [filter, setFilter] = useState("");
   /** Book ids chosen for removal. A row key is a book's id, so these are keys. */
@@ -192,13 +198,23 @@ export function Index({ onDoor }: IndexProps) {
   const [asking, setAsking] = useState(false);
   const [hovered, setHovered] = useState<string | null>(null);
   const [covers, setCovers] = useState<Record<string, string>>({});
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Said | null>(null);
   const [room, setRoom] = useState<Door | null>(null);
   /** What each book has been read aloud into, by book id. */
   const [narrations, setNarrations] = useState<Record<string, NarrationStatus>>({});
   const asked = useRef<Set<string>>(new Set());
   const field = useRef<HTMLInputElement | null>(null);
   const mounted = useRef(true);
+
+  /* The shell's own stock, read out of tokens.css and set on the shell element,
+   * so every surface inside it — including the controls, which take their
+   * colours from --ink and --paper like everything else — is set on slate. A
+   * reader who has chosen a stock gets no override at all and the shell
+   * inherits theirs from the document. */
+  const ground = useMemo(
+    () => (settings.stock === "auto" ? stockTokens("slate") : {}),
+    [settings.stock],
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -217,7 +233,7 @@ export function Index({ onDoor }: IndexProps) {
       })
       .catch((reason: unknown) => {
         if (!mounted.current) return;
-        setNotice(messageFrom(reason));
+        setNotice(saidFrom(reason));
         setLoaded(true);
       });
   }, []);
@@ -291,9 +307,51 @@ export function Index({ onDoor }: IndexProps) {
 
   const needle = useMemo(() => fold(filter.trim()), [filter]);
 
+  /* Titles and authors are put in order by the language the interface is
+   * speaking, which is what a reader looking down the column reads them in. */
+  const collator = useMemo(
+    () => new Intl.Collator(words.tag, { sensitivity: "base", numeric: true }),
+    [words.tag],
+  );
+
   const visible = useMemo(
-    () => inOrder(books.filter((book) => matches(book, needle)), order),
-    [books, needle, order],
+    () => inOrder(books.filter((book) => matches(book, needle)), order, collator),
+    [books, needle, order, collator],
+  );
+
+  /* ---- The shelves ------------------------------------------------------ */
+
+  /** In progress and not finished, the one read last at the head. This is the
+   * hero's set as well as the first shelf. */
+  const readingNow = useMemo(
+    () =>
+      books
+        .filter((book) => book.progress !== null && book.progress.percent < 1)
+        .sort((a, b) => (b.progress?.updated_at ?? 0) - (a.progress?.updated_at ?? 0))
+        .slice(0, SHELF_LIMIT),
+    [books],
+  );
+
+  const lately = useMemo(
+    () => [...books].sort((a, b) => b.added_at - a.added_at).slice(0, SHELF_LIMIT),
+    [books],
+  );
+
+  const unopened = useMemo(
+    () =>
+      books
+        .filter((book) => book.progress === null)
+        .sort((a, b) => b.added_at - a.added_at)
+        .slice(0, SHELF_LIMIT),
+    [books],
+  );
+
+  /** What the hero cycles through. With nothing in progress it stands the most
+   * recent arrival up instead, and the action on it says Start rather than
+   * Continue. */
+  const inHand = useMemo(
+    () => (readingNow.length > 0 ? readingNow : lately.slice(0, 1)),
+    [readingNow, lately],
   );
 
   const rows = useMemo<Row[]>(() => {
@@ -306,15 +364,15 @@ export function Index({ onDoor }: IndexProps) {
     const grouped = visible.length > 1;
     let last: string | null = null;
     for (const book of visible) {
-      const words = grouped ? heading(book, order) : null;
-      if (words !== null && words !== last) {
-        list.push({ key: `group-${words}`, kind: "group", words });
-        last = words;
+      const said = grouped ? heading(words, book, order) : null;
+      if (said !== null && said !== last) {
+        list.push({ key: `group-${said}`, kind: "group", words: said });
+        last = said;
       }
       list.push({ key: book.id, kind: "book", book });
     }
     return list;
-  }, [desk.pending, visible, order]);
+  }, [desk.pending, visible, order, words]);
 
   /** Every row the keyboard stops on: the headings are read, not visited. */
   const stops = useMemo(() => rows.filter((row) => row.kind !== "group"), [rows]);
@@ -350,10 +408,21 @@ export function Index({ onDoor }: IndexProps) {
       .catch(() => undefined);
   }, []);
 
+  /* On the shelves every card wants its cover at once, since every card is
+   * showing one. Only the books actually on a shelf are asked, which is why the
+   * shelves are cut to a length rather than holding the whole library. */
   useEffect(() => {
+    if (way !== "shelves") return;
+    for (const book of [...inHand, ...readingNow, ...lately, ...unopened]) wantCover(book);
+  }, [way, inHand, readingNow, lately, unopened, wantCover]);
+
+  /* In the index a cover is a reveal in the outer margin, so only the book
+   * under the pointer or the keyboard is asked for. */
+  useEffect(() => {
+    if (way !== "index") return;
     const row = rows.find((candidate) => candidate.key === revealed);
     if (row?.kind === "book") wantCover(row.book);
-  }, [revealed, rows, wantCover]);
+  }, [way, revealed, rows, wantCover]);
 
   useEffect(() => {
     if (!cursor) return;
@@ -406,11 +475,11 @@ export function Index({ onDoor }: IndexProps) {
             setBooks((list) => list.filter((book) => book.id !== id));
             setCursor((now) => (now === id ? null : now));
           } catch (reason: unknown) {
-            setNotice(messageFrom(reason));
+            setNotice(saidFrom(reason));
           }
         }
       })
-      .catch((reason: unknown) => setNotice(messageFrom(reason)));
+      .catch((reason: unknown) => setNotice(saidFrom(reason)));
   }, [chosenBooks]);
 
   /** The book whose marks the quotations door leads to: the one last read, or
@@ -428,22 +497,20 @@ export function Index({ onDoor }: IndexProps) {
         onDoor(door);
         return;
       }
-      /* The settings are no longer a room. They are a sheet laid on whatever is
-       * in front, and what is in front here is the library, which is exactly
-       * what a reader setting the type wants to still be able to see. Hosting
-       * them in place, as the other three doors are hosted, put a sheet down
-       * the right-hand third of the window and took the library away behind
-       * it — a sheet laid on nothing. The shell lays it instead. DESIGN §6. */
+      /* The settings are not a room. They are a sheet laid on whatever is in
+       * front, and what is in front here is the library, which is exactly what
+       * a reader setting the type wants to still be able to see. The shell
+       * above lays it. */
       if (door === "settings") {
-        setNotice("");
+        setNotice(null);
         go({ kind: "settings", bookId: null });
         return;
       }
       if (door === "quotations" && !marked) {
-        setNotice("No book has been opened yet, so nothing is marked.");
+        setNotice({ key: "library.nothingMarked" });
         return;
       }
-      setNotice("");
+      setNotice(null);
       setRoom(door);
     },
     [onDoor, marked, go],
@@ -455,10 +522,39 @@ export function Index({ onDoor }: IndexProps) {
     load();
   }, [load]);
 
+  /** The rail's four places. The library is not a room; it is what is left when
+   * no room is in front. */
+  const goPlace = useCallback(
+    (place: Place) => {
+      if (place === "library") {
+        setNotice(null);
+        setRoom(null);
+        return;
+      }
+      enter(place);
+    },
+    [enter],
+  );
+
+  /** The rail's three errands, none of which is a place: Find puts the command
+   * surface over whatever is showing, Import opens the file panel, and the
+   * settings are a sheet. */
+  const runErrand = useCallback(
+    (errand: Errand) => {
+      if (errand === "find") runCommand("find");
+      else if (errand === "import") desk.viaPanel();
+      else enter("settings");
+    },
+    [desk, enter],
+  );
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // A room is in front and owns the keyboard while it is.
       if (room !== null) return;
+      // The arrows walk a list of lines. The shelves are not one: their cards
+      // are ordinary targets and the tab key is what walks them.
+      if (way !== "index") return;
       // A control has already answered this keystroke — a chip moving the
       // choice along, a field clearing itself. The list does not answer it a
       // second time.
@@ -546,15 +642,18 @@ export function Index({ onDoor }: IndexProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [room, stops, cursor, chosen, asking, open, extendTo, desk]);
+  }, [room, way, stops, cursor, chosen, asking, open, extendTo, desk]);
 
-  /* No settings room: the sheet is laid over this page rather than in place of
-   * it, and `enter` sends that door to the shell. The three below are pages,
-   * and a page does replace what it is entered from. */
-  if (room === "catalogues") return <Catalogue onLeave={leaveRoom} />;
-  if (room === "log") return <Log onClose={leaveRoom} />;
-  if (room === "quotations" && marked) {
-    return (
+  const narrowing = needle !== "" && books.length > 0;
+
+  /* The three rooms the shell hosts beside the rail. The settings are not among
+   * them: they are a sheet, laid over all of this by the shell above. */
+  const inRoom =
+    room === "catalogues" ? (
+      <Catalogue onLeave={leaveRoom} />
+    ) : room === "log" ? (
+      <Log onClose={leaveRoom} />
+    ) : room === "quotations" && marked ? (
       <Marks
         book={marked}
         onClose={leaveRoom}
@@ -563,171 +662,234 @@ export function Index({ onDoor }: IndexProps) {
           open(marked.id);
         }}
       />
-    );
-  }
+    ) : null;
 
-  const narrowing = needle !== "" && books.length > 0;
+  const at: Place = room === "log" || room === "catalogues" || room === "quotations" ? room : "library";
+
+  /** The lines of a list: books in the order chosen, and books still arriving. */
+  const leaves = rows.map((row) =>
+    row.kind === "group" ? (
+      <li key={row.key} className="index-group furniture">
+        {row.words}
+      </li>
+    ) : row.kind === "book" ? (
+      <Entry
+        key={row.key}
+        domId={domId(row.key)}
+        title={row.book.title}
+        authors={row.book.authors}
+        format={row.book.format}
+        chars={row.book.char_count}
+        percent={row.book.progress?.percent ?? null}
+        state={{ kind: "ready" }}
+        chosen={chosen.includes(row.key)}
+        current={cursor === row.key}
+        cover={revealed === row.key ? covers[row.book.id] ?? null : null}
+        aside={narration(words, narrations[row.book.id])}
+        onChoose={(mods) => choose(row.key, mods)}
+        onHover={(over) => setHovered(over ? row.key : null)}
+        onAudiobook={() => go({ kind: "studio", bookId: row.book.id, from: "library" })}
+      />
+    ) : (
+      <Entry
+        key={row.key}
+        domId={domId(row.key)}
+        title={row.pending.title}
+        authors={[]}
+        percent={null}
+        state={
+          row.pending.failed
+            ? {
+                kind: "failed",
+                words: say(t, row.pending.words),
+                address: row.pending.source,
+              }
+            : { kind: "working", words: say(t, row.pending.words) }
+        }
+        chosen={false}
+        current={cursor === row.key}
+        cover={null}
+        onHover={(over) => setHovered(over ? row.key : null)}
+        onRetry={() => desk.retry(row.key)}
+        onDismiss={() => desk.dismiss(row.key)}
+      />
+    ),
+  );
 
   return (
-    <main className="index">
-      <div className="index-head">
-        <span className="furniture">the library</span>
-        {books.length > 0 && (
-          <span className="furniture tnum">
-            {narrowing
-              ? `${visible.length} of ${books.length} books`
-              : books.length === 1
-                ? "1 book"
-                : `${books.length} books`}
-          </span>
-        )}
-      </div>
+    <div className="shell" style={ground}>
+      <Rail at={at} onPlace={goPlace} onErrand={runErrand} />
 
-      {/* The four places in the application that are not a book. They were
-        * words on a line, and a word on a line is prose; they are buttons now,
-        * at the head of the page where a reader looks first. */}
-      <nav className="index-doors" aria-label="The rest of Rubric">
-        {DOORS.map((door) => (
-          <Button key={door.key} tone="secondary" onClick={() => enter(door.key)}>
-            {door.words}
-          </Button>
-        ))}
-      </nav>
-
-      <Import desk={desk} />
-
-      {notice && <p className="index-notice">{notice}</p>}
-
-      {books.length > 1 && (
-        <div className="index-tools">
-          <Search
-            ref={field}
-            className="index-filter"
-            aria-label="Narrow the list by title or author"
-            placeholder="Narrow the list by title or author"
-            value={filter}
-            spellCheck={false}
-            autoComplete="off"
-            onChange={(event) => setFilter(event.target.value)}
-            onClear={() => {
-              setFilter("");
-              field.current?.blur();
-            }}
-          />
-          <Choice
-            className="index-sort"
-            label="In order of"
-            showLabel
-            value={order}
-            options={ORDERS}
-            onChange={setOrder}
-          />
-        </div>
-      )}
-
-      {loaded && books.length === 0 && rows.length === 0 && (
-        <p className="index-empty">Nothing here yet. Drop an EPUB anywhere on this page.</p>
-      )}
-
-      {loaded && books.length > 0 && visible.length === 0 && (
-        <p className="index-empty">No book here answers to “{filter.trim()}”.</p>
-      )}
-
-      {/* A list of rows, each of them a real target, so no listbox role: an
-        * option of a listbox may not hold a control, and every book here holds
-        * the way into its own studio. The keyboard still walks the list — the
-        * handler above owns the arrows — and the row the keyboard is on says
-        * so with `aria-current`. */}
-      {rows.length > 0 && (
-        <ol className="index-list" aria-label="The library">
-          {rows.map((row) =>
-            row.kind === "group" ? (
-              <li key={row.key} className="index-group furniture">
-                {row.words}
-              </li>
-            ) : row.kind === "book" ? (
-              <Entry
-                key={row.key}
-                domId={domId(row.key)}
-                title={row.book.title}
-                authors={row.book.authors}
-                format={row.book.format}
-                chars={row.book.char_count}
-                percent={row.book.progress?.percent ?? null}
-                state={{ kind: "ready" }}
-                chosen={chosen.includes(row.key)}
-                current={cursor === row.key}
-                cover={revealed === row.key ? covers[row.book.id] ?? null : null}
-                aside={narration(narrations[row.book.id])}
-                onChoose={(mods) => choose(row.key, mods)}
-                onHover={(over) => setHovered(over ? row.key : null)}
-                onAudiobook={() => go({ kind: "studio", bookId: row.book.id, from: "library" })}
+      {inRoom ?? (
+        <main className="index">
+          <div className="index-head">
+            <span className="furniture">{t("library.head")}</span>
+            <span className="index-head__end">
+              {books.length > 0 && (
+                <span className="furniture tnum">
+                  {narrowing
+                    ? t("library.countOf", { shown: visible.length, count: books.length })
+                    : t("library.count", { count: books.length })}
+                </span>
+              )}
+              {/* Two ways of looking, and two words for them. */}
+              <Toggle
+                label={t("library.shownAs")}
+                words={[t("library.way.shelves"), t("library.way.index")]}
+                checked={way === "index"}
+                onChange={(next) => setWay(next ? "index" : "shelves")}
               />
-            ) : (
-              <Entry
-                key={row.key}
-                domId={domId(row.key)}
-                title={row.pending.title}
-                authors={[]}
-                percent={null}
-                state={
-                  row.pending.failed
-                    ? { kind: "failed", words: row.pending.words, address: row.pending.source }
-                    : { kind: "working", words: row.pending.words }
-                }
-                chosen={false}
-                current={cursor === row.key}
-                cover={null}
-                onHover={(over) => setHovered(over ? row.key : null)}
-                onRetry={() => desk.retry(row.key)}
-                onDismiss={() => desk.dismiss(row.key)}
-              />
-            ),
-          )}
-        </ol>
-      )}
+            </span>
+          </div>
 
-      {books.length > 0 && (
-        <div className="index-foot">
-          {asking ? (
+          {notice && <p className="index-notice">{say(t, notice)}</p>}
+
+          {way === "shelves" ? (
             <>
-              <span className="index-question">
-                {question(chosenBooks.map((book) => book.title))}
-              </span>
-              <span className="index-actions">
-                {/* Removing is not what this screen exists for, so it is not
-                  * the filled control: adding a book is. */}
-                <Button tone="secondary" onClick={removeChosen}>
-                  Remove
-                </Button>
-                <Button tone="quiet" onClick={() => setAsking(false)}>
-                  Keep
-                </Button>
-              </span>
-            </>
-          ) : chosen.length > 0 ? (
-            <>
-              <span className="furniture tnum">
-                {chosen.length === 1 ? "1 book chosen" : `${chosen.length} books chosen`}
-              </span>
-              <span className="index-actions">
-                <Button tone="secondary" onClick={() => setAsking(true)}>
-                  Remove
-                </Button>
-                <Button tone="quiet" onClick={() => setChosen([])}>
-                  Choose none
-                </Button>
-              </span>
+              {inHand.length > 0 && (
+                <Hero
+                  books={inHand}
+                  at={heroAt}
+                  onAt={setHeroAt}
+                  covers={covers}
+                  onOpen={open}
+                />
+              )}
+
+              {/* Books still arriving keep their line, above the shelves, since
+                * they cannot be set as a cover yet. */}
+              {desk.pending.length > 0 && (
+                <ol className="index-list index-arriving" aria-label={t("library.arriving")}>
+                  {leaves.slice(0, desk.pending.length)}
+                </ol>
+              )}
+
+              <Shelf
+                title={t("library.shelf.readingNow")}
+                books={readingNow}
+                covers={covers}
+                onOpen={open}
+              />
+              <Shelf
+                title={t("library.shelf.recentlyAdded")}
+                books={lately}
+                covers={covers}
+                onOpen={open}
+              />
+              <Shelf
+                title={t("library.shelf.neverOpened")}
+                books={unopened}
+                covers={covers}
+                onOpen={open}
+              />
+
+              {loaded && books.length === 0 && desk.pending.length === 0 && (
+                <p className="index-empty">{t("library.empty")}</p>
+              )}
+
+              <section className="index-add">
+                <h2 className="furniture">{t("library.addBook")}</h2>
+                <Import desk={desk} />
+              </section>
             </>
           ) : (
-            <span className="index-hint">
-              Click a book to read it. Hold command to choose several, or shift for a run, and they
-              can be removed together.
-            </span>
+            <div className="leaves">
+              <Import desk={desk} />
+
+              {books.length > 1 && (
+                <div className="index-tools">
+                  <Search
+                    ref={field}
+                    className="index-filter"
+                    aria-label={t("library.filter")}
+                    placeholder={t("library.filter")}
+                    clearLabel={t("ui.clear")}
+                    value={filter}
+                    spellCheck={false}
+                    autoComplete="off"
+                    onChange={(event) => setFilter(event.target.value)}
+                    onClear={() => {
+                      setFilter("");
+                      field.current?.blur();
+                    }}
+                  />
+                  <Choice
+                    className="index-sort"
+                    label={t("library.order")}
+                    showLabel
+                    value={order}
+                    options={ORDERS.map((value) => ({
+                      value,
+                      label: t(`library.order.${value}`),
+                    }))}
+                    onChange={setOrder}
+                  />
+                </div>
+              )}
+
+              {loaded && books.length === 0 && rows.length === 0 && (
+                <p className="index-empty">{t("library.empty")}</p>
+              )}
+
+              {loaded && books.length > 0 && visible.length === 0 && (
+                <p className="index-empty">
+                  {t("library.noMatch", { query: words.quote(filter.trim()) })}
+                </p>
+              )}
+
+              {/* A list of rows, each of them a real target, so no listbox role:
+                * an option of a listbox may not hold a control, and every book
+                * here holds the way into its own studio. The keyboard still
+                * walks the list — the handler above owns the arrows — and the
+                * row the keyboard is on says so with `aria-current`. */}
+              {rows.length > 0 && (
+                <ol className="index-list" aria-label={t("library.list")}>
+                  {leaves}
+                </ol>
+              )}
+
+              {books.length > 0 && (
+                <div className="index-foot">
+                  {asking ? (
+                    <>
+                      <span className="index-question">
+                        {question(words, chosenBooks.map((book) => book.title))}
+                      </span>
+                      <span className="index-actions">
+                        {/* Removing is not what this screen exists for, so it is
+                          * not the filled control: adding a book is. */}
+                        <Button tone="secondary" onClick={removeChosen}>
+                          {t("action.remove")}
+                        </Button>
+                        <Button tone="quiet" onClick={() => setAsking(false)}>
+                          {t("action.keep")}
+                        </Button>
+                      </span>
+                    </>
+                  ) : chosen.length > 0 ? (
+                    <>
+                      <span className="furniture tnum">
+                        {t("library.chosen", { count: chosen.length })}
+                      </span>
+                      <span className="index-actions">
+                        <Button tone="secondary" onClick={() => setAsking(true)}>
+                          {t("action.remove")}
+                        </Button>
+                        <Button tone="quiet" onClick={() => setChosen([])}>
+                          {t("library.chooseNone")}
+                        </Button>
+                      </span>
+                    </>
+                  ) : (
+                    <span className="index-hint">{t("library.hint")}</span>
+                  )}
+                </div>
+              )}
+            </div>
           )}
-        </div>
+        </main>
       )}
-    </main>
+    </div>
   );
 }
 
@@ -748,9 +910,9 @@ async function askNarration(
   }
 }
 
-/* ---- The rooms the index hosts when no shell claims them ---------------- */
+/* ---- The rooms the shell hosts beside the rail -------------------------- */
 
-/** The marks in a book, reached from the index rather than from the book. */
+/** The marks in a book, reached from the rail rather than from the book. */
 function Marks({
   book,
   onOpen,
@@ -782,6 +944,14 @@ function Marks({
   }, [book.id]);
 
   return (
-    <Quotations bookId={book.id} chapters={chapters} onOpen={onOpen} onClose={onClose} />
+    <Quotations
+      bookId={book.id}
+      chapters={chapters}
+      onOpen={onOpen}
+      onClose={onClose}
+      // Opened from the rail, so leaving it goes back to the library and the
+      // word on the control says so.
+      back="library"
+    />
   );
 }

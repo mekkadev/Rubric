@@ -29,6 +29,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
+import { useLang } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import { jumpTo } from "../lib/jump";
 import type { BookManifest, Bookmark, TocEntry } from "../types";
@@ -84,6 +85,8 @@ export function Contents({
   onGo,
 }: ContentsProps) {
   const { settings } = useShell();
+  const words = useLang();
+  const { t } = words;
   const column = useRef<HTMLElement | null>(null);
   const [kept, setKept] = useState<Bookmark[]>([]);
   const [fetched, setFetched] = useState<string | null>(null);
@@ -130,9 +133,9 @@ export function Contents({
       if (own) return own;
       const listed = titles?.[at]?.trim();
       if (listed) return listed;
-      return `Chapter ${at + 1}`;
+      return t("book.chapterNumber", { number: at + 1 });
     };
-  }, [titles]);
+  }, [titles, t]);
 
   /** The book's own contents, nested as the book nests them. A book that names
    * no parts still has chapters, and they are set here in their order. */
@@ -234,7 +237,7 @@ export function Contents({
               className="contents__row"
               label={line.title}
               title={named(line.title, folio !== null)}
-              value={folio === null ? undefined : folio}
+              value={folio === null ? undefined : words.number(folio)}
               selected={line.key === here}
               onSelect={() => go(line.chapter, 0)}
             />
@@ -246,7 +249,7 @@ export function Contents({
   );
 
   return (
-    <nav className="contents" aria-label="Contents" ref={column}>
+    <nav className="contents" aria-label={t("contents.name")} ref={column}>
       <div className="contents__head">
         {board && (
           <img className="contents__cover" src={board} alt="" draggable={false} />
@@ -258,25 +261,25 @@ export function Contents({
       {tree.length > 0 ? (
         draw(tree, 0)
       ) : (
-        <p className="contents__none">This book names no chapters.</p>
+        <p className="contents__none">{t("contents.none")}</p>
       )}
 
       {places.length > 0 && (
         <div className="contents__kept">
-          <span className="furniture contents__heading">Places kept</span>
+          <span className="furniture contents__heading">{t("contents.placesKept")}</span>
           <ol className="contents__list">
             {places.map((place) => {
               const start = folioAt(place.chapter);
               const folio =
                 start === null ? null : start + Math.floor(place.offset / CHARS_PER_PAGE);
-              const words = place.label.trim() || nameOf(place.chapter);
+              const said = place.label.trim() || nameOf(place.chapter);
               return (
                 <li className="contents__item" key={place.id}>
                   <Row
                     className="contents__row contents__row--place"
-                    label={words}
-                    title={named(words, folio !== null)}
-                    value={folio === null ? undefined : folio}
+                    label={said}
+                    title={named(said, folio !== null)}
+                    value={folio === null ? undefined : words.number(folio)}
                     onSelect={() => go(place.chapter, place.offset)}
                   />
                 </li>

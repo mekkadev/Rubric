@@ -8,12 +8,30 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/ipc";
+import { useLang } from "../hooks/useLang";
+import type { Params } from "../lib/i18n";
 import { Button, Search } from "./ui";
 import type { BookSummary } from "../types";
 
 /** Which of the two importers a pending row belongs to, so it can be run
  * again after a failure. */
 export type ImportVia = "url" | "path";
+
+/* A line the desk shows, held as what it means rather than as the words it
+ * came out as.
+ *
+ * Two kinds reach the page and they are not the same kind of thing. Ours is a
+ * message in the catalogue, named by key, and it is turned into words at the
+ * moment it is set — so a reader who changes the language sees the line change
+ * with the rest of the interface rather than keeping the one it was written in.
+ * The engine's is a sentence that arrives already written, in whatever language
+ * the engine wrote it, and translating it is not this round's work. */
+export type Said = { key: string; params?: Params } | { engine: string };
+
+/** A line, in the language the interface is speaking. */
+export function say(t: (key: string, params?: Params) => string, said: Said): string {
+  return "engine" in said ? said.engine : t(said.key, said.params);
+}
 
 export interface PendingImport {
   key: string;
@@ -23,14 +41,14 @@ export interface PendingImport {
    * refuses it, and a retry repeats exactly this. */
   source: string;
   via: ImportVia;
-  words: string;
+  words: Said;
   failed: boolean;
 }
 
 export interface ImportDesk {
   pending: PendingImport[];
   /** A line about the drag, the panel, or where a file may be dropped. */
-  note: string;
+  note: Said;
   fromUrl: (address: string) => void;
   fromPath: (path: string) => void;
   viaPanel: () => void;
@@ -39,7 +57,8 @@ export interface ImportDesk {
   dismiss: (key: string) => void;
 }
 
-/** What the engine said, shown to the reader unchanged. */
+/** What the engine said, shown to the reader unchanged. Empty where the
+ * refusal carries no sentence of its own — `saidFrom` is what falls back. */
 export function messageFrom(reason: unknown): string {
   if (typeof reason === "string") return reason;
   if (reason instanceof Error) return reason.message;
@@ -47,7 +66,14 @@ export function messageFrom(reason: unknown): string {
     const message = (reason as { message: unknown }).message;
     if (typeof message === "string") return message;
   }
-  return "that did not work";
+  return "";
+}
+
+/** The same refusal as a line the page can set: the engine's own sentence
+ * where it wrote one, and our own words where it did not. */
+export function saidFrom(reason: unknown): Said {
+  const words = messageFrom(reason).trim();
+  return words === "" ? { key: "error.unknown" } : { engine: words };
 }
 
 function basename(path: string): string {
@@ -55,11 +81,11 @@ function basename(path: string): string {
   return last && last.length > 0 ? last : path;
 }
 
-function fetchingWords(address: string): string {
+function fetchingWords(address: string): Said {
   try {
-    return `fetching from ${new URL(address).host}`;
+    return { key: "fetch.fromHost", params: { host: new URL(address).host } };
   } catch {
-    return "fetching";
+    return { key: "fetch.working" };
   }
 }
 
@@ -73,12 +99,12 @@ function carriesFiles(transfer: DataTransfer | null): boolean {
   return !!transfer && Array.from(transfer.types).includes("Files");
 }
 
-const IDLE = "or drop a file anywhere on this page";
+const IDLE: Said = { key: "import.idle" };
 
 export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
   const [pending, setPending] = useState<PendingImport[]>([]);
   const [dragging, setDragging] = useState(false);
-  const [panelWords, setPanelWords] = useState("");
+  const [panelWords, setPanelWords] = useState<Said | null>(null);
   const counter = useRef(0);
   const arrived = useRef(onImported);
   // Retry has to read the row it is repeating without taking the pending list
@@ -99,7 +125,7 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
       title,
       source,
       via,
-      words: via === "url" ? fetchingWords(source) : "reading the file",
+      words: via === "url" ? fetchingWords(source) : { key: "import.readingFile" },
       failed: false,
     };
     setPending((list) =>
@@ -116,7 +142,7 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
       .catch((reason: unknown) => {
         setPending((list) =>
           list.map((there) =>
-            there.key === key ? { ...there, failed: true, words: messageFrom(reason) } : there,
+            there.key === key ? { ...there, failed: true, words: saidFrom(reason) } : there,
           ),
         );
       });
@@ -147,14 +173,14 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
   );
 
   const viaPanel = useCallback(() => {
-    setPanelWords("the file panel is open");
+    setPanelWords({ key: "import.panelOpen" });
     api()
       .then((engine) => engine.importViaPanel())
       .then((books) => {
-        setPanelWords("");
+        setPanelWords(null);
         for (const book of books) arrived.current(book);
       })
-      .catch((reason: unknown) => setPanelWords(messageFrom(reason)));
+      .catch((reason: unknown) => setPanelWords(saidFrom(reason)));
   }, []);
 
   const dismiss = useCallback((key: string) => {
@@ -221,7 +247,7 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
   return useMemo(
     () => ({
       pending,
-      note: dragging ? "release to add" : panelWords || IDLE,
+      note: dragging ? { key: "import.release" } : (panelWords ?? IDLE),
       fromUrl,
       fromPath,
       viaPanel,
@@ -243,6 +269,7 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
  * and keeps its boundary while it is (DESIGN §6b) — a control that goes away
  * when it cannot be used is a control the reader will look for and not find. */
 export function Import({ desk }: { desk: ImportDesk }) {
+  const { t } = useLang();
   const [address, setAddress] = useState("");
   const typed = address.trim();
 
@@ -256,9 +283,9 @@ export function Import({ desk }: { desk: ImportDesk }) {
     <div className="import">
       <Search
         className="import-address"
-        aria-label="Address of a book"
-        placeholder="Paste an address"
-        hint={desk.note}
+        aria-label={t("import.address")}
+        placeholder={t("import.addressPlaceholder")}
+        hint={say(t, desk.note)}
         value={address}
         spellCheck={false}
         autoComplete="off"
@@ -266,10 +293,10 @@ export function Import({ desk }: { desk: ImportDesk }) {
         onSubmit={add}
       />
       <Button tone="primary" onClick={add} disabled={typed.length === 0}>
-        Add the book
+        {t("import.add")}
       </Button>
       <Button tone="secondary" onClick={desk.viaPanel}>
-        Choose a file
+        {t("import.chooseFile")}
       </Button>
     </div>
   );

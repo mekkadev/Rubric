@@ -11,6 +11,7 @@
  * below. It is a page, not a card: paper, one hairline, no shadow. */
 
 import { useEffect } from "react";
+import { useLang } from "../hooks/useLang";
 import { Button } from "./ui";
 import "../styles/notes.css";
 
@@ -234,6 +235,7 @@ interface Props {
 
 /** A note at the foot of the page, for a window with no outer margin left. */
 export function Footnote({ note, onDismiss }: Props) {
+  const { t } = useLang();
   useEffect(() => {
     if (!note) return;
     const onKey = (event: KeyboardEvent) => {
@@ -256,7 +258,7 @@ export function Footnote({ note, onDismiss }: Props) {
         {note.text}
       </p>
       <Button tone="quiet" className="footnote__close" onClick={onDismiss}>
-        Close
+        {t("action.close")}
       </Button>
     </aside>
   );

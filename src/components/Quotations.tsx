@@ -5,6 +5,7 @@
  * line names the chapter and how far in it falls. */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLang } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import type { Highlight } from "../types";
 import { Button, Row } from "./ui";
@@ -22,6 +23,10 @@ interface Props {
   chapters: readonly QuotationChapter[];
   onOpen: (highlight: Highlight) => void;
   onClose: () => void;
+  /** Where leaving this page goes, which is where it was opened from: over the
+   * reading page it is the book, and as a room beside the rail it is the
+   * library. The word on the control has to say which, in every language. */
+  back?: "book" | "library";
 }
 
 /** Keys the page beneath must not act on while this one is in front. */
@@ -40,7 +45,9 @@ const HELD = new Set([
   "k",
 ]);
 
-export function Quotations({ bookId, chapters, onOpen, onClose }: Props) {
+export function Quotations({ bookId, chapters, onOpen, onClose, back = "book" }: Props) {
+  const words = useLang();
+  const { t } = words;
   const [marks, setMarks] = useState<Highlight[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -101,40 +108,39 @@ export function Quotations({ bookId, chapters, onOpen, onClose }: Props) {
         before += chapters[i]?.length ?? 0;
       }
       const share = (before + mark.start) / total;
-      return `${Math.min(100, Math.max(0, Math.round(share * 100)))}%`;
+      return words.percent(Math.min(1, Math.max(0, share)));
     },
-    [chapters, total],
+    [chapters, total, words],
   );
 
   return (
     <main className="quotations">
       <div className="quotations__head">
-        <span className="furniture">quotations</span>
+        <span className="furniture">{t("quotations.title")}</span>
         {marks.length > 0 && (
           <span className="furniture tnum">
-            {marks.length === 1 ? "1 extract" : `${marks.length} extracts`}
+            {t("quotations.count", { count: marks.length })}
           </span>
         )}
       </div>
 
       {loaded && marks.length === 0 && (
-        <p className="quotations__empty">
-          Nothing marked in this book yet. Select a passage while reading and it will be kept here.
-        </p>
+        <p className="quotations__empty">{t("quotations.empty")}</p>
       )}
 
       {marks.length > 0 && (
         <ol className="quotations__list">
           {marks.map((mark) => {
             const chapter = chapters[mark.chapter];
-            const where = chapter?.title ?? `Chapter ${mark.chapter + 1}`;
+            const where =
+              chapter?.title ?? t("book.chapterNumber", { number: mark.chapter + 1 });
             const share = place(mark);
             const asking = confirming === mark.id;
             return (
               <li className="quotation" key={mark.id}>
                 <Row
                   className="quotation__row"
-                  label={`Open the passage in ${where}`}
+                  label={t("quotations.open", { where })}
                   onSelect={() => onOpen(mark)}
                   title={
                     <span className="quotation__text">
@@ -158,19 +164,19 @@ export function Quotations({ bookId, chapters, onOpen, onClose }: Props) {
                     asking ? (
                       <>
                         <Button tone="quiet" onClick={() => remove(mark.id)}>
-                          Remove it
+                          {t("quotations.removeIt")}
                         </Button>
                         <Button tone="quiet" onClick={() => setConfirming(null)}>
-                          Keep it
+                          {t("quotations.keepIt")}
                         </Button>
                       </>
                     ) : (
                       <Button
                         tone="quiet"
-                        aria-label={`Remove the passage in ${where}`}
+                        aria-label={t("quotations.removeIn", { where })}
                         onClick={() => setConfirming(mark.id)}
                       >
-                        Remove
+                        {t("action.remove")}
                       </Button>
                     )
                   }
@@ -183,7 +189,7 @@ export function Quotations({ bookId, chapters, onOpen, onClose }: Props) {
 
       <p className="quotations__exit">
         <Button tone="secondary" onClick={onClose}>
-          Back to the book
+          {t(back === "library" ? "action.backToLibrary" : "action.backToBook")}
         </Button>
       </p>
     </main>

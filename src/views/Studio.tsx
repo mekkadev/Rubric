@@ -43,6 +43,8 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useShell } from "../App";
+import { useLang, useLangSetting, type Words } from "../hooks/useLang";
+import { saidFrom, say, type Said } from "../components/Import";
 import { Button, Field, Group, Row } from "../components/ui";
 import { api } from "../lib/ipc";
 import type { AudioExport, BookSummary, NarrationStatus, Voice } from "../types";
@@ -63,8 +65,6 @@ const POLL_MS = 2_000;
 /** Every cloud voice's id is `cloud:<service>:<voice>`; core/src/narrate/cloud.rs. */
 const CLOUD_PREFIX = "cloud:";
 
-const decimal = new Intl.NumberFormat();
-
 /* ---- The services that bill ---------------------------------------------- */
 
 /** One service the engine can speak through, with what it charges.
@@ -81,10 +81,11 @@ interface Service {
   /** US dollars for a million characters, low and high. */
   low: number;
   high: number;
-  /** Anything else the reader has to paste, in words. */
+  /** Anything else the reader has to paste, named by key. A service's own name
+   * is the same in every language; its two sentences of instruction are not. */
   aside: string | null;
-  /** A key this service will not accept, in words, or null where nothing about
-   * a key can be judged before it is tried. */
+  /** The key for what this service will not accept, or null where nothing
+   * about a key can be judged before it is tried. */
   malformed?: (key: string) => string | null;
 }
 
@@ -96,12 +97,8 @@ const SERVICES: readonly Service[] = [
     name: "Azure",
     low: 16,
     high: 30,
-    aside:
-      "Azure wants a region as well as a key. Write it in front of the key with a colon between, as the portal page prints it.",
-    malformed: (key) =>
-      key.includes(":")
-        ? null
-        : "This is a key on its own. Azure wants the region in front of it, with a colon between.",
+    aside: "studio.service.azure.aside",
+    malformed: (key) => (key.includes(":") ? null : "studio.service.azure.malformed"),
   },
   { slug: "google", name: "Google", low: 16, high: 20, aside: null },
 ];
@@ -123,14 +120,6 @@ const serviceOf = (slug: string) => SERVICES.find((service) => service.slug === 
 
 /* ---- Languages ----------------------------------------------------------- */
 
-const LANGUAGE_NAMES = (() => {
-  try {
-    return new Intl.DisplayNames(undefined, { type: "language" });
-  } catch {
-    return null;
-  }
-})();
-
 /** The primary subtag, lowercased, as core/src/narrate/voice.rs::primary has
  * it: `ru-RU`, `ru_RU` and `RU` all give `ru`. */
 function primary(tag: string): string {
@@ -144,11 +133,11 @@ function primary(tag: string): string {
  * whether a voice may read a book: "English", not "British English", so that a
  * `en-GB` voice offered for an `en-US` book does not read as a mismatch it is
  * not. */
-function languageName(tag: string | null): string {
+function languageName(w: Words, tag: string | null): string {
   const clean = primary(tag ?? "");
   if (!clean) return "";
   try {
-    return LANGUAGE_NAMES?.of(clean) ?? clean;
+    return new Intl.DisplayNames(w.tag, { type: "language" }).of(clean) ?? clean;
   } catch {
     return clean;
   }
@@ -165,12 +154,19 @@ function speaks(voice: Voice, lang: string | null): boolean {
   return voice.languages.some((held) => primary(held) === wanted);
 }
 
-/** The languages a voice holds, written out: "English and Russian". */
-function languagesOf(voice: Voice): string {
-  const names = [...new Set(voice.languages.map((tag) => languageName(tag)).filter(Boolean))];
-  if (names.length === 0) return "no language it states";
+/** The languages a voice holds, written out: "English and Russian".
+ *
+ * `studio.languages.and` is standing in for Intl.ListFormat, which lib/i18n.ts
+ * has no helper for; the last conjunction is the only part of a list that
+ * differs between these three languages, so one key carries it. */
+function languagesOf(w: Words, voice: Voice): string {
+  const names = [...new Set(voice.languages.map((tag) => languageName(w, tag)).filter(Boolean))];
+  if (names.length === 0) return w.t("studio.languages.none");
   if (names.length === 1) return names[0] ?? "";
-  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`;
+  return w.t("studio.languages.and", {
+    list: names.slice(0, -1).join(", "),
+    last: names[names.length - 1] ?? "",
+  });
 }
 
 /* ---- Choosing a voice ---------------------------------------------------- */
@@ -198,13 +194,15 @@ function bestFor(voices: readonly Voice[], lang: string | null): Voice | null {
 }
 
 /** What stops a voice being used, in words, or null when nothing does. */
-function impediment(voice: Voice, lang: string | null): string | null {
+function impediment(w: Words, voice: Voice, lang: string | null): string | null {
   if (!speaks(voice, lang)) {
-    const book = languageName(lang);
-    return `Reads ${languagesOf(voice)}. This book is in ${book || "another language"}.`;
+    return w.t("studio.impediment.language", {
+      languages: languagesOf(w, voice),
+      language: languageName(w, lang) || w.t("studio.anotherLanguage"),
+    });
   }
   if (voice.download && !voice.download.installed) {
-    return `${spellBytes(voice.download.bytes)} to fetch before it can read.`;
+    return w.t("studio.impediment.fetch", { size: spellBytes(w, voice.download.bytes) });
   }
   return null;
 }
@@ -218,25 +216,19 @@ function roundWords(words: number): number {
   return Math.round(words / 10) * 10;
 }
 
-function plainMinutes(minutes: number): string {
-  return minutes === 1 ? "a minute" : `${minutes} minutes`;
+/** A length of audio, as a person says it out loud. Under a minute is not
+ * worth a figure, and `duration` in lib/i18n.ts does the rest. */
+function spellDuration(w: Words, seconds: number): string {
+  return seconds < 60 ? w.t("duration.lessThanAMinute") : w.duration(seconds);
 }
 
-function spellDuration(seconds: number): string {
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 1) return "less than a minute";
-  if (minutes < 60) return plainMinutes(minutes);
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  const spelled = hours === 1 ? "an hour" : `${hours} hours`;
-  return rest === 0 ? spelled : `${spelled} and ${plainMinutes(rest)}`;
-}
-
-function spellBytes(bytes: number): string {
-  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`;
-  if (bytes >= 1_000_000) return `${Math.round(bytes / 1_000_000)} MB`;
-  if (bytes >= 1_000) return `${Math.round(bytes / 1_000)} kB`;
-  return `${Math.round(bytes)} bytes`;
+function spellBytes(w: Words, bytes: number): string {
+  if (bytes >= 1_000_000_000) {
+    return w.t("unit.gigabytes", { size: (bytes / 1_000_000_000).toFixed(1) });
+  }
+  if (bytes >= 1_000_000) return w.t("unit.megabytes", { size: Math.round(bytes / 1_000_000) });
+  if (bytes >= 1_000) return w.t("unit.kilobytes", { size: Math.round(bytes / 1_000) });
+  return w.t("unit.bytes", { count: Math.round(bytes) });
 }
 
 /** A sentence the engine wrote, closed. Null and empty stay null, so a caller
@@ -247,27 +239,34 @@ function stopped(message: string | null): string | null {
   return /[.!?…]$/.test(said) ? said : `${said}.`;
 }
 
-/** Dollars, to the cent where a cent still means something. */
-function money(dollars: number): string {
-  return dollars >= 10 ? `$${Math.round(dollars)}` : `$${dollars.toFixed(2)}`;
+/* Dollars, to the cent where a cent still means something.
+ *
+ * lib/i18n.ts has no money helper, so `unit.dollars` carries the sign and the
+ * figure goes through Intl here. Every one of these services publishes in US
+ * dollars and bills in them, so the currency is not the reader's to choose. */
+function money(w: Words, dollars: number): string {
+  const amount =
+    dollars >= 10
+      ? w.number(Math.round(dollars))
+      : new Intl.NumberFormat(w.tag, {
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        }).format(dollars);
+  return w.t("unit.dollars", { amount });
 }
 
 /** A voice's name set inside a sentence rather than at the head of one. The
  * system's voice is called "The system voice", and "Read by The system voice"
- * is a capital in the middle of a clause. Only a leading article is touched. */
-function inSentence(name: string): string {
+ * is a capital in the middle of a clause. Only a leading article is touched.
+ *
+ * It is an English rule and it is applied only to English. A name the engine
+ * hands over is not the interface's to re-spell: "Gelesen von the system voice"
+ * and «Читает the system voice» are an English article dropped into a German
+ * and a Russian sentence, which is worse than the capital it was avoiding.
+ * German and Russian get the name exactly as it arrived. */
+function inSentence(w: Words, name: string): string {
+  if (w.lang !== "en") return name;
   return name.startsWith("The ") ? `the ${name.slice(4)}` : name;
-}
-
-/** What the engine said, shown to the reader unchanged. */
-function sentenceFrom(reason: unknown): string {
-  if (typeof reason === "string") return reason;
-  if (reason instanceof Error) return reason.message;
-  if (reason && typeof reason === "object" && "message" in reason) {
-    const message = (reason as { message: unknown }).message;
-    if (typeof message === "string") return message;
-  }
-  return "that did not work";
 }
 
 /* ---- The page ------------------------------------------------------------ */
@@ -285,6 +284,10 @@ export interface StudioProps {
 
 export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   const { go, settings, update } = useShell();
+  /* The interface's language, settled by the page in front. See Index.tsx. */
+  useLangSetting(settings.lang);
+  const w = useLang();
+  const { t } = w;
 
   const [book, setBook] = useState<BookSummary | null>(null);
   const [missing, setMissing] = useState(false);
@@ -295,7 +298,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   /** Why the key last offered to a service was not kept, by service. It is set
    * under the field it belongs to, not at the foot of the page. */
-  const [keyTrouble, setKeyTrouble] = useState<Record<string, string>>({});
+  const [keyTrouble, setKeyTrouble] = useState<Record<string, Said | null>>({});
   /** The voice being fetched, so its button can say so while it happens. */
   const [fetching, setFetching] = useState<string | null>(null);
   /** The audiobook being written out, for the same reason. */
@@ -303,7 +306,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   /** Where an audiobook was last written. */
   const [written, setWritten] = useState<string | null>(null);
   /** A sentence about the last thing asked for that did not work. */
-  const [trouble, setTrouble] = useState<string | null>(null);
+  const [trouble, setTrouble] = useState<Said | null>(null);
   /** Bumped to ask the engine for the voices and the keys again. */
   const [reloads, setReloads] = useState(0);
 
@@ -420,7 +423,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     return kept ?? bestFor(voices, lang);
   }, [voices, settings.voice, lang]);
 
-  const stopping = chosen ? impediment(chosen, lang) : null;
+  const stopping = chosen ? impediment(w, chosen, lang) : null;
   const usable = chosen !== null && stopping === null;
 
   const words = book ? roundWords(book.char_count / CHARS_PER_WORD) : 0;
@@ -445,7 +448,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
       })
       .catch((reason: unknown) => {
         setFetching(null);
-        setTrouble(sentenceFrom(reason));
+        setTrouble(saidFrom(reason));
       });
   }, []);
 
@@ -455,10 +458,10 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
       if (!value) return;
       const wrong = serviceOf(slug)?.malformed?.(value) ?? null;
       if (wrong) {
-        setKeyTrouble((current) => ({ ...current, [slug]: wrong }));
+        setKeyTrouble((current) => ({ ...current, [slug]: { key: wrong } }));
         return;
       }
-      setKeyTrouble((current) => ({ ...current, [slug]: "" }));
+      setKeyTrouble((current) => ({ ...current, [slug]: null }));
       void api()
         .then((engine) => engine.setSecret(secretName(slug), value))
         .then(() => {
@@ -468,7 +471,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
           setReloads((n) => n + 1);
         })
         .catch((reason: unknown) =>
-          setKeyTrouble((current) => ({ ...current, [slug]: sentenceFrom(reason) })),
+          setKeyTrouble((current) => ({ ...current, [slug]: saidFrom(reason) })),
         );
     },
     [drafts],
@@ -481,14 +484,14 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     void api()
       .then((engine) => engine.narrate(bookId, chosen.id))
       .then(refresh)
-      .catch((reason: unknown) => setTrouble(sentenceFrom(reason)));
+      .catch((reason: unknown) => setTrouble(saidFrom(reason)));
   }, [bookId, chosen, stopping, refresh]);
 
   const cancel = useCallback(() => {
     void api()
       .then((engine) => engine.cancelNarration(bookId))
       .then(refresh)
-      .catch((reason: unknown) => setTrouble(sentenceFrom(reason)));
+      .catch((reason: unknown) => setTrouble(saidFrom(reason)));
   }, [bookId, refresh]);
 
   const discard = useCallback(() => {
@@ -496,7 +499,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     void api()
       .then((engine) => engine.clearNarration(bookId))
       .then(refresh)
-      .catch((reason: unknown) => setTrouble(sentenceFrom(reason)));
+      .catch((reason: unknown) => setTrouble(saidFrom(reason)));
   }, [bookId, refresh]);
 
   const write = useCallback(
@@ -512,7 +515,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
         })
         .catch((reason: unknown) => {
           setWriting(null);
-          setTrouble(sentenceFrom(reason));
+          setTrouble(saidFrom(reason));
         });
     },
     [bookId],
@@ -544,20 +547,31 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     : false;
   const cloudService = chosen ? serviceOf(slugOf(chosen.id) ?? "") : null;
 
+  /* What the book is, and what it would come to. Each shape of the opening is a
+   * whole sentence in the catalogue rather than clauses joined here: English
+   * can hang "Read by Ava, at 190 words a minute" off a comma and lower-case
+   * the clause it borrowed, and no other language will take that apart the same
+   * way. */
   const opening = (() => {
     if (!book) return "";
-    const length = `${book.title} runs to ${decimal.format(words)} words in ${book.chapter_count} ${
-      book.chapter_count === 1 ? "chapter" : "chapters"
-    }.`;
+    const length = t("studio.length", {
+      title: book.title,
+      words: w.approximate(words),
+      count: book.chapter_count,
+    });
     if (!chosen) {
-      const named = languageName(lang);
-      return `${length} No voice on this machine reads ${named || "this book's language"} yet. Every voice the engine knows is below, with what each of them would need.`;
+      return `${length} ${t("studio.noVoiceFor", {
+        language: languageName(w, lang) || t("studio.thisBooksLanguage"),
+      })}`;
     }
-    const pace = `At ${settings.speechRate} words a minute — the pace speech is set to — that comes to about ${spellDuration(audioSeconds)} of audio`;
+    const pace = { rate: settings.speechRate, duration: spellDuration(w, audioSeconds) };
     if (stopping) {
-      return `${length} ${pace}. ${chosen.name} is the voice in hand and cannot read it yet. ${stopping}`;
+      return `${length} ${t("studio.estimate", pace)} ${t("studio.voiceStopped", {
+        voice: chosen.name,
+        reason: stopping,
+      })}`;
     }
-    return `${length} Read by ${inSentence(chosen.name)}, ${pace.charAt(0).toLowerCase()}${pace.slice(1)}.`;
+    return `${length} ${t("studio.readBy", { ...pace, voice: inSentence(w, chosen.name) })}`;
   })();
 
   const cost = (() => {
@@ -565,38 +579,42 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     const characters = book.char_count;
     const million = characters / 1_000_000;
     if (!cloudService) {
-      return `${decimal.format(characters)} characters would be sent to the service behind ${chosen.name} and billed to your key. This page does not know that service's rate, so it will not guess at the figure.`;
+      return t("studio.cost.unknownRate", { characters, voice: chosen.name });
     }
-    const low = money(million * cloudService.low);
-    const high = money(million * cloudService.high);
-    const carried = rendered ? " Chapters already rendered are not asked for again, so carrying on costs less than this." : "";
-    return `About ${low} to ${high}: ${decimal.format(characters)} characters at ${cloudService.name}'s published rate of $${cloudService.low} to $${cloudService.high} for a million, in US dollars. It is an estimate — the rate is theirs and it changes, and the bill is theirs too.${carried}`;
+    const stated = t("studio.cost", {
+      low: money(w, million * cloudService.low),
+      high: money(w, million * cloudService.high),
+      characters,
+      service: cloudService.name,
+      rateLow: money(w, cloudService.low),
+      rateHigh: money(w, cloudService.high),
+    });
+    return rendered ? `${stated} ${t("studio.cost.carried")}` : stated;
   })();
 
   const progress = (() => {
     if (!status) return "";
     const total = status.total;
+    const duration = spellDuration(w, status.seconds);
     switch (status.state) {
       case "rendering":
-        return `Chapter ${Math.min(status.done + 1, total || 1)} of ${total}. ${spellDuration(
-          status.seconds,
-        )} of audio so far.`;
+        return t("studio.progress.rendering", {
+          chapter: Math.min(status.done + 1, total || 1),
+          total,
+          duration,
+        });
       case "queued":
-        return `Stopped after chapter ${status.done} of ${total}, with ${spellDuration(
-          status.seconds,
-        )} of audio kept. Carrying on begins where it left off.`;
+        return t("studio.progress.queued", { chapter: status.done, total, duration });
       case "ready":
-        return `Rendered whole: ${total} ${total === 1 ? "chapter" : "chapters"}, ${spellDuration(
-          status.seconds,
-        )} of audio.`;
+        return t("studio.progress.ready", { count: total, duration });
       case "failed":
         // The engine writes its refusals as sentences for a reader, but it
         // writes them as clauses to be put in a sentence. Here one stands on
         // its own between two full stops, so it is given one.
-        return stopped(status.message) ?? "The rendering stopped before the end of the book.";
+        return stopped(status.message) ?? t("studio.progress.failed");
       case "none":
       default:
-        return "Nothing rendered yet.";
+        return t("studio.progress.none");
     }
   })();
 
@@ -607,14 +625,14 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
    * reason goes to be missed. */
   const voiceRow = (voice: Voice, note: string | null, trailing?: ReactNode) => {
     const blocked = !speaks(voice, lang);
-    const reason = blocked ? impediment(voice, lang) : null;
+    const reason = blocked ? impediment(w, voice, lang) : null;
     const waiting = voice.download && !voice.download.installed;
     return (
       <Row
         key={voice.id}
         title={voice.name}
         note={reason ?? note ?? voice.note}
-        value={waiting && voice.download ? spellBytes(voice.download.bytes) : undefined}
+        value={waiting && voice.download ? spellBytes(w, voice.download.bytes) : undefined}
         trailing={trailing}
         selected={chosen?.id === voice.id}
         disabled={blocked}
@@ -626,30 +644,30 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   return (
     <main className="studio">
       <div className="studio__head">
-        <h1 className="furniture studio__title">studio</h1>
+        <h1 className="furniture studio__title">{t("studio.title")}</h1>
         <Button tone="quiet" onClick={leave}>
-          {from === "library" ? "Back to the library" : "Back to the book"}
+          {t(from === "library" ? "action.backToLibrary" : "action.backToBook")}
         </Button>
       </div>
 
-      {missing && <p className="studio__prose">That book is not in the library.</p>}
+      {missing && <p className="studio__prose">{t("studio.missing")}</p>}
 
       {book && (
         <>
           <p className="studio__prose">{opening}</p>
           {cost && <p className="studio__aside studio__aside--block">{cost}</p>}
 
-          <Group title="on this Mac">
+          <Group title={t("studio.group.here")}>
             {here.length === 0 ? (
-              <p className="studio__reason">This machine offers no voice of its own.</p>
+              <p className="studio__reason">{t("studio.here.none")}</p>
             ) : (
               here.map((voice) => voiceRow(voice, null))
             )}
           </Group>
 
-          <Group title="to fetch first">
+          <Group title={t("studio.group.toFetch")}>
             {toFetch.length === 0 ? (
-              <p className="studio__reason">Nothing waiting to be fetched.</p>
+              <p className="studio__reason">{t("studio.toFetch.none")}</p>
             ) : (
               toFetch.map((voice) =>
                 voiceRow(
@@ -658,17 +676,17 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
                   <Button
                     tone="quiet"
                     busy={fetching === voice.id}
-                    busyLabel="Fetching"
+                    busyLabel={t("studio.fetching")}
                     onClick={() => fetchVoice(voice)}
                   >
-                    Fetch
+                    {t("studio.fetch")}
                   </Button>,
                 ),
               )
             )}
           </Group>
 
-          <h2 className="furniture studio__section">with a key of your own</h2>
+          <h2 className="furniture studio__section">{t("studio.group.keys")}</h2>
           {desks.map((slug) => {
             const service = serviceOf(slug);
             const name = service?.name ?? slug;
@@ -679,22 +697,19 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
               <Group
                 key={slug}
                 title={name}
-                note={held ? "A key is kept for this service." : "No key yet."}
+                note={t(held ? "studio.key.held" : "studio.key.none")}
               >
                 <div className="studio__keying">
                   <Field
                     type="password"
                     className="studio__key"
                     value={draft}
-                    placeholder={held ? "paste another key to replace it" : "paste the key"}
-                    aria-label={`${name} key`}
+                    placeholder={t(held ? "studio.key.replace" : "studio.key.paste")}
+                    aria-label={t("studio.key.field", { service: name })}
                     autoComplete="off"
                     spellCheck={false}
-                    hint={
-                      service?.aside ??
-                      "Kept with the library, and sent nowhere but the service it belongs to."
-                    }
-                    error={keyTrouble[slug] || undefined}
+                    hint={t(service?.aside ?? "studio.key.hint")}
+                    error={keyTrouble[slug] ? say(t, keyTrouble[slug]) : undefined}
                     onChange={(event) =>
                       setDrafts((current) => ({ ...current, [slug]: event.target.value }))
                     }
@@ -709,68 +724,71 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
                     disabled={draft.trim().length === 0}
                     onClick={() => keep(slug)}
                   >
-                    Keep the key
+                    {t("studio.key.keep")}
                   </Button>
                 </div>
                 {offered.length === 0 ? (
                   <p className="studio__reason">
-                    {held
-                      ? `No voice came back from ${name}. The key may be for another product, or the service may be unreachable.`
-                      : `Voices from ${name} appear here once a key is kept. Nothing is sent anywhere until one is.`}
+                    {t(held ? "studio.service.noVoices" : "studio.service.appearWithKey", {
+                      service: name,
+                    })}
                   </p>
                 ) : (
-                  offered.map((voice) => voiceRow(voice, `${name}, billed to your key`))
+                  offered.map((voice) =>
+                    voiceRow(voice, t("studio.service.billed", { service: name })),
+                  )
                 )}
               </Group>
             );
           })}
 
-          <h2 className="furniture studio__section">the rendering</h2>
+          <h2 className="furniture studio__section">{t("studio.group.rendering")}</h2>
           <p className="studio__prose" aria-live="polite">
             {progress}
           </p>
 
           {state === "ready" && status?.voice && (
             <p className="studio__aside studio__aside--block">
-              Read by {voices.find((voice) => voice.id === status.voice)?.name ?? status.voice}.
+              {t("studio.renderedBy", {
+                voice: voices.find((voice) => voice.id === status.voice)?.name ?? status.voice,
+              })}
             </p>
           )}
 
           <div className="studio__actions">
             {(state === "none" || state === "failed") && (
               <Button tone="primary" onClick={begin} disabled={!usable}>
-                {state === "failed" ? "Try again" : "Begin the rendering"}
+                {t(state === "failed" ? "action.tryAgain" : "studio.begin")}
               </Button>
             )}
             {state === "queued" && (
               <Button tone="primary" onClick={begin} disabled={!usable}>
-                Carry on
+                {t("studio.carryOn")}
               </Button>
             )}
             {state === "rendering" && (
               <Button tone="secondary" onClick={cancel}>
-                Stop the rendering
+                {t("studio.stopRendering")}
               </Button>
             )}
             {rendered && state !== "rendering" && (
               <Button tone="quiet" onClick={discard}>
-                Throw the audio away
+                {t("studio.discard")}
               </Button>
             )}
           </div>
 
           {!usable && (state === "none" || state === "queued" || state === "failed") && (
             <p className="studio__reason">
-              {chosen
-                ? "Choose a voice that can read this book, or settle what the one above needs, and the rendering can begin."
-                : "There is no voice to render with yet."}
+              {t(chosen ? "studio.chooseUsableVoice" : "studio.noVoiceToRender")}
             </p>
           )}
 
           {rendered && state !== "rendering" && status && (
             <p className="studio__aside studio__aside--block">
-              Throwing it away frees about {spellBytes(status.seconds * BYTES_PER_SECOND)} and leaves
-              the book itself untouched.
+              {t("studio.discard.frees", {
+                size: spellBytes(w, status.seconds * BYTES_PER_SECOND),
+              })}
             </p>
           )}
 
@@ -779,40 +797,44 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
              * A value at the right of a row is two or three words; these are
              * sentences, and a sentence set right-aligned rags down its left
              * edge the moment it wraps. */
-            <Group title="two ways out">
+            <Group title={t("studio.group.waysOut")}>
               <Row
-                title="An M4B"
-                note="one file with chapter marks and the cover in it, for other players"
+                title={t("studio.m4b")}
+                note={t("studio.m4b.note")}
                 trailing={
                   <Button
                     tone="secondary"
                     busy={writing === "m4b"}
-                    busyLabel="Writing"
+                    busyLabel={t("studio.writing")}
                     onClick={() => write("m4b")}
                   >
-                    Write it
+                    {t("studio.write")}
                   </Button>
                 }
               />
               <Row
-                title="A folder of chapters"
-                note="one file a chapter, uncompressed, with the cover and a playlist beside them"
+                title={t("studio.folder")}
+                note={t("studio.folder.note")}
                 trailing={
                   <Button
                     tone="secondary"
                     busy={writing === "chapters"}
-                    busyLabel="Writing"
+                    busyLabel={t("studio.writing")}
                     onClick={() => write("chapters")}
                   >
-                    Write it
+                    {t("studio.write")}
                   </Button>
                 }
               />
             </Group>
           )}
 
-          {written && <p className="studio__aside studio__aside--block">Written to {written}.</p>}
-          {trouble && <p className="studio__reason">{trouble}</p>}
+          {written && (
+            <p className="studio__aside studio__aside--block">
+              {t("studio.written", { where: written })}
+            </p>
+          )}
+          {trouble && <p className="studio__reason">{say(t, trouble)}</p>}
         </>
       )}
     </main>

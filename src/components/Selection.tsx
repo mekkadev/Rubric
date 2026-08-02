@@ -41,18 +41,15 @@
  * The whole line is a sheet by DESIGN §6: the same paper, opaque, square, one
  * hairline, no shadow. */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
+import { useLang } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import { INKS, type MarkerInk } from "../types";
 import type { Selected } from "./Paginator";
 import { Translation } from "./Translation";
 import { Button, Choice } from "./ui";
 import "../styles/selection.css";
-
-/** The four pigments, as the chips name them. Their order is the order the
- * digits 1–4 pick them in. */
-const INK_CHIPS = INKS.map((ink) => ({ value: ink.key, label: ink.name }));
 
 /** Used only if the document has no `--baseline`, which never happens outside
  * a test renderer. Mirrors tokens.css. */
@@ -66,7 +63,8 @@ const TERM_WORDS = 4;
 const TERM_CHARS = 48;
 
 interface Action {
-  /** The key that runs it: the first letter of the word. */
+  /** The key that runs it: the first letter of the word, which moves with the
+   * word when the word is translated. The catalogue carries both. */
   key: string;
   word: string;
   run: () => void;
@@ -115,6 +113,7 @@ export function Selection({
   onDismiss,
 }: SelectionProps) {
   const { settings, update } = useShell();
+  const { t } = useLang();
   const lineRef = useRef<HTMLDivElement | null>(null);
   const [place, setPlace] = useState<Place>({
     left: selected.x,
@@ -142,27 +141,34 @@ export function Selection({
     [mark, settings.ink, update],
   );
 
+  /** The four pigments, as the chips name them. Their order is the order the
+   * digits 1–4 pick them in. */
+  const inkChips = useMemo(
+    () => INKS.map((ink) => ({ value: ink.key, label: t(`ink.${ink.key}`) })),
+    [t],
+  );
+
   const actions: Action[] = [
-    { key: "m", word: "Mark", run: () => mark(settings.ink) },
+    { key: t("selection.mark.key"), word: t("selection.mark"), run: () => mark(settings.ink) },
     {
-      key: "n",
-      word: "Note",
+      key: t("selection.note.key"),
+      word: t("selection.note"),
       run: () => {
         (onNote ?? onMark)(selected, settings.ink);
         onDismiss();
       },
     },
     {
-      key: "c",
-      word: "Copy",
+      key: t("selection.copy.key"),
+      word: t("selection.copy"),
       run: () => {
         void navigator.clipboard?.writeText(selected.text).catch(() => undefined);
         onDismiss();
       },
     },
     {
-      key: "l",
-      word: "Look up",
+      key: t("selection.lookUp.key"),
+      word: t("selection.lookUp"),
       /* The system dictionary, which is a better dictionary than one we would
        * ship and is already on the machine. macOS shows its own panel. */
       run: () => {
@@ -175,13 +181,17 @@ export function Selection({
         onDismiss();
       },
     },
-    { key: "t", word: "Translate", run: () => setTranslating(true) },
+    {
+      key: t("selection.translate.key"),
+      word: t("selection.translate"),
+      run: () => setTranslating(true),
+    },
   ];
 
   if (onSpeak) {
     actions.push({
-      key: "r",
-      word: "Read aloud",
+      key: t("selection.readAloud.key"),
+      word: t("action.readAloud"),
       run: () => {
         onSpeak(selected);
         onDismiss();
@@ -321,7 +331,7 @@ export function Selection({
       ref={lineRef}
       role="toolbar"
       aria-orientation="horizontal"
-      aria-label="The passage in hand"
+      aria-label={t("selection.label")}
       data-above={place.above ? "true" : "false"}
       style={{ left: `${place.left}px`, top: `${place.top}px` }}
       /* A press inside the line must not collapse the selection it is about,
@@ -333,9 +343,9 @@ export function Selection({
         * that ink and keeps it as the ink the next mark is made in. */}
       <Choice
         className="selection__inks"
-        label="Mark in"
+        label={t("selection.markIn")}
         value={settings.ink}
-        options={INK_CHIPS}
+        options={inkChips}
         onChange={pick}
       />
 

@@ -1,65 +1,73 @@
-/* The library index.
+/* The library page inside the shell.
  *
- * A publisher's catalogue: lines of type separated by hairlines, set in a
- * column derived from the measure, with the outer margin left empty so a cover
- * can appear there without moving anything.
+ * The shell itself — the rail, the hero, the shelves and the cards — is in
+ * shell.css. What is set here is the page that stands beside the rail: its
+ * head, the block that takes a new book, and the typeset index, which is the
+ * second way of looking at a library and the only one that survives two hundred
+ * books.
  *
- * Everything pressable on this page comes from the control vocabulary
- * (src/components/ui.tsx, DESIGN §6b) and is styled there — the doors, the
- * order, the address, the rows. What is left here is the setting of the page
- * around them: the column, the hairlines, the three short columns of apparatus
- * at the right of an entry, and the cover in the outer margin. This file
- * declares no boundary, no radius and no state of its own. */
+ * The index is unchanged in kind: a publisher's catalogue, lines of type
+ * separated by hairlines, set in a column derived from the measure with the
+ * outer margin left empty so a cover can appear there without moving anything.
+ * Everything pressable in it comes from the control vocabulary
+ * (src/components/ui.tsx) and is styled there; this file declares no boundary,
+ * no radius and no state of its own. */
 
 .index {
   --gutter: calc(var(--baseline) * 2);
   --cover-width: calc(var(--baseline) * 11);
 
+  flex: 1 1 auto;
+  min-width: 0;
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  display: grid;
-  /* Wide enough to hold a whole entry: a title of ordinary length, its author,
-   * the three short columns of apparatus, and now the control at the end of the
-   * row as well. At 38rem the author's name was squeezed to an ellipsis by any
-   * title over about thirty characters; at 44rem the audiobook control took
-   * that room back. The outer margin keeps room for a cover — one board and a
-   * gutter — so the reveal still has somewhere to happen. */
-  grid-template-columns:
-    minmax(var(--gutter), 1fr)
-    minmax(0, 52rem)
-    minmax(calc(var(--cover-width) + var(--gutter) * 2), 1.618fr);
-  align-content: start;
-  padding-block: var(--page-inset-top) var(--page-inset-bottom);
+  padding: calc(var(--baseline) * 1.5) var(--gutter) var(--page-inset-bottom);
+
+  /* What the page reflows against. Not the window: the settings sheet takes a
+   * third of the page away without the window changing at all, and the hero
+   * has to answer to that. */
+  container: page / inline-size;
 }
 
-.index > * {
-  grid-column: 2;
-}
+/* ---- The head of the page ------------------------------------------------ */
 
 .index-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--gutter);
-  min-height: var(--baseline);
+  min-height: var(--control-height);
 }
 
-/* ---- The doors ------------------------------------------------------- */
-
-/* The four entrances most readers will ever use. They are buttons, they are
- * always drawn, and nothing in this application is reached only by knowing a
- * key to press. */
-.index-doors {
+/* The count of books, and the control that chooses how they are shown. */
+.index-head__end {
   display: flex;
-  flex-wrap: wrap;
-  gap: calc(var(--baseline) * 0.5) var(--control-gap);
-  margin-top: var(--baseline);
-  padding-bottom: var(--baseline);
-  border-bottom: 1px solid var(--rule);
+  align-items: center;
+  gap: var(--gutter);
 }
 
-/* ---- Import ---------------------------------------------------------- */
+.index-notice {
+  margin: var(--baseline) 0 0;
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  color: var(--ink-muted);
+}
+
+/* ---- Adding a book ------------------------------------------------------- */
+
+/* On the shelves this stands at the foot, under its own heading: the reader who
+ * is browsing covers is not adding a book, and the reader who is adding one
+ * knows to look where the library ends. In the index it stands at the head, as
+ * it always has. */
+.index-add {
+  margin-top: calc(var(--baseline) * 3);
+  max-width: 52rem;
+}
+
+.index-add > .furniture {
+  margin: 0;
+}
 
 /* The address, the button that takes it, and the file panel, on one line. The
  * line under the field — where a file may be dropped, what the panel is doing —
@@ -69,13 +77,13 @@
   grid-template-columns: minmax(0, 1fr) auto auto;
   gap: var(--control-gap);
   align-items: start;
-  margin-top: calc(var(--baseline) * 2);
+  margin-top: var(--baseline);
 }
 
 /* Too narrow for the three of them abreast: the address takes the whole line
  * and the two controls stand under it, rather than the address being squeezed
  * to a field nothing can be read in. */
-@media (max-width: 52rem) {
+@media (max-width: 62rem) {
   .import {
     display: flex;
     flex-wrap: wrap;
@@ -86,14 +94,32 @@
   }
 }
 
-.index-notice {
-  margin: var(--baseline) 0 0;
-  font-size: var(--size-marginalia);
-  line-height: calc(var(--baseline) * 1.5);
-  color: var(--ink-muted);
+/* Books still arriving, above the shelves. */
+.index-arriving {
+  margin-top: calc(var(--baseline) * 1.5);
+  max-width: 52rem;
 }
 
-/* ---- Narrowing, and order -------------------------------------------- */
+/* ---- The typeset index --------------------------------------------------- */
+
+/* The column the catalogue is set in, with an empty outer margin wide enough to
+ * hold a cover: one board and a gutter, so the reveal has somewhere to happen.
+ * The column itself is wide enough for a whole entry — a title of ordinary
+ * length, its author, the three short columns of apparatus, and the control at
+ * the end of the row. */
+.leaves {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 52rem)
+    minmax(calc(var(--cover-width) + var(--gutter) * 2), 1.618fr);
+  align-content: start;
+}
+
+.leaves > * {
+  grid-column: 1;
+}
+
+/* ---- Narrowing, and order ------------------------------------------------ */
 
 .index-tools {
   display: flex;
@@ -111,7 +137,7 @@
   flex: 0 1 auto;
 }
 
-/* ---- The list -------------------------------------------------------- */
+/* ---- The list ------------------------------------------------------------ */
 
 .index-list {
   list-style: none;
@@ -238,7 +264,9 @@
   min-width: 8ch;
 }
 
-/* The one object shadow in the product: a cover is a real board. */
+/* The one object shadow the index has: a cover is a real board. It is drawn in
+ * black rather than in ink, because on a dark stock the ink is nearly white and
+ * a shadow made of it glows. */
 .entry-cover {
   position: absolute;
   top: calc(var(--baseline) * 0.5);
@@ -248,15 +276,18 @@
   border-radius: 0;
   background: var(--surface);
   box-shadow:
-    0 1px 2px color-mix(in oklab, var(--ink) 18%, transparent),
-    0 calc(var(--baseline) * 0.4) calc(var(--baseline) * 1.4)
-      color-mix(in oklab, var(--ink) 24%, transparent);
+    0 1px 2px rgb(0 0 0 / 0.28),
+    0 calc(var(--baseline) * 0.4) calc(var(--baseline) * 1.4) rgb(0 0 0 / 0.32);
   pointer-events: none;
   z-index: 1;
 }
 
 /* No outer margin to hold it: the list is the whole page. */
-@media (max-width: 60rem) {
+@media (max-width: 72rem) {
+  .leaves {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .entry-cover {
     display: none;
   }
@@ -264,13 +295,13 @@
 
 /* Too narrow for three columns of furniture: the length is the first to go,
  * since the format and the place reached are the ones a reader scans for. */
-@media (max-width: 46rem) {
+@media (max-width: 56rem) {
   .entry-length {
     display: none;
   }
 }
 
-/* ---- The foot of the list -------------------------------------------- */
+/* ---- The foot of the list ------------------------------------------------ */
 
 .index-foot {
   display: flex;

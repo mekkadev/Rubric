@@ -34,16 +34,19 @@ import {
   type ReactNode,
 } from "react";
 import { useShell } from "../App";
+import { useLang, useLangSetting, type Words } from "../hooks/useLang";
 import { SpecimenGroup, type SpecimenItem } from "../components/Control";
 import { Button, Choice, Group, Row, Stepper, Toggle } from "../components/ui";
 import { api } from "../lib/ipc";
 import {
   FACES,
   INKS,
+  LANGS,
   STOCKS,
   type Face,
   type Flow,
   type FootnoteSpeech,
+  type Lang,
   type MarkerInk,
   type NotesPlacement,
   type ResolvedStock,
@@ -52,29 +55,18 @@ import {
 } from "../types";
 import "../styles/settings.css";
 
-/* Melville, Moby-Dick, 1851. Out of copyright, and two paragraphs of it are
- * enough to show a measure, a leading and a paragraph space at once. It is the
- * proof only when no book is open; a reader with a book in hand is shown their
- * own page instead. */
-const PROOF_OPENING =
-  "Call me Ishmael. Some years ago — never mind how long precisely — having little " +
-  "or no money in my purse, and nothing particular to interest me on shore, I thought " +
-  "I would sail about a little and ";
-const PROOF_MARKED = "see the watery part of the world";
-const PROOF_SECOND =
-  "It is a way I have of driving off the spleen and regulating the circulation. Whenever I find myself growing grim about the mouth, I account it high time to get to sea as soon as I can.";
+/* The proof, the specimen block and the specimen line are prose, and prose is
+ * in the catalogue: `settings.proof.*`, `settings.specimen.*`,
+ * `settings.faceLine.*`. A specimen sheet is set in a language to show what
+ * that language looks like at a measure and a leading, so a translation should
+ * carry prose of its own rather than this transliterated.
+ *
+ * The English is Melville, Moby-Dick, 1851, out of copyright. It is the proof
+ * only when no book is open; a reader with a book in hand is shown their own
+ * page instead. */
 
-/** The three lines of a specimen block, kept short enough to sit on one line. */
-const SPECIMEN_LINES = ["Some years ago, having", "little or no money in", "my purse, and nothing"];
-/** Which of those lines carries the reader's mark. */
+/** Which of a specimen block's three lines carries the reader's mark. */
 const SPECIMEN_MARKED = 1;
-
-/* A face is shown on one line at the size prose is set in, and the line runs
- * past the edge of the block and is cut there, as a specimen line is cut at
- * the trim. Long enough that no window leaves white space at its end. */
-const FACE_LINE_OPENING = "Some years ago, having little or no money in my purse, and ";
-const FACE_LINE_MARKED = "nothing particular";
-const FACE_LINE_CLOSING = " to interest me on shore, I thought I would sail about a little";
 
 /* An utterance's `rate` is a multiple of the voice's own pace, and every macOS
  * voice speaks at about this many words a minute at 1. */
@@ -117,32 +109,33 @@ interface Option<T> {
   label: string;
 }
 
-const FOOTNOTES: readonly Option<FootnoteSpeech>[] = [
-  { value: "skip", label: "Left out" },
-  { value: "after", label: "After the paragraph" },
-  { value: "inline", label: "Where the mark stands" },
+/* Each of these is a value and the key that names it; the words are looked up
+ * where the set is built, so a change of language re-writes every chip. */
+const FOOTNOTES: readonly [FootnoteSpeech, string][] = [
+  ["skip", "settings.footnotes.skip"],
+  ["after", "settings.footnotes.after"],
+  ["inline", "settings.footnotes.inline"],
 ];
 
-const PARAGRAPH_SPACES: readonly Option<number>[] = [
-  { value: 0, label: "Indented" },
-  { value: 0.5, label: "Half a line" },
-  { value: 1, label: "A full line" },
+const PARAGRAPH_SPACES: readonly [number, string][] = [
+  [0, "settings.paragraphSpace.indented"],
+  [0.5, "settings.paragraphSpace.half"],
+  [1, "settings.paragraphSpace.full"],
 ];
 
-const FLOWS: readonly Option<Flow>[] = [
-  { value: "page", label: "Pages" },
-  { value: "scroll", label: "One column" },
+const FLOWS: readonly [Flow, string][] = [
+  ["page", "settings.flow.page"],
+  ["scroll", "settings.flow.scroll"],
 ];
 
-const NOTES: readonly Option<NotesPlacement>[] = [
-  { value: "margin", label: "The margin" },
-  { value: "inline", label: "The text" },
+const NOTES: readonly [NotesPlacement, string][] = [
+  ["margin", "settings.notes.margin"],
+  ["inline", "settings.notes.inline"],
 ];
 
-const MARKER_INKS: readonly Option<MarkerInk>[] = INKS.map((ink) => ({
-  value: ink.key,
-  label: ink.name,
-}));
+/** A set of chips, in the language the interface is speaking. */
+const chipsOf = <T,>(w: Words, pairs: readonly [T, string][]): Option<T>[] =>
+  pairs.map(([value, key]) => ({ value, label: w.t(key) }));
 
 /* The languages DeepL will translate into. They are written as BCP-47 tags,
  * which is what Settings.translateTo holds; the service's own codes (EN-GB,
@@ -161,20 +154,23 @@ const TRANSLATE_INTO: readonly string[] = [
 
 type Tab = "paper" | "type" | "setting" | "reading" | "speech";
 
-const TABS: readonly Option<Tab>[] = [
-  { value: "paper", label: "Paper" },
-  { value: "type", label: "Type" },
-  { value: "setting", label: "Setting" },
-  { value: "reading", label: "Reading" },
-  { value: "speech", label: "Speech" },
+/* The chip at the head of each group, and the name of the panel it opens. The
+ * first chip says the same word as the stock called Paper and takes its key;
+ * the panel it opens is the paper stock, which is a longer thing to say. */
+const TABS: readonly [Tab, string][] = [
+  ["paper", "stock.paper"],
+  ["type", "settings.tab.type"],
+  ["setting", "settings.tab.setting"],
+  ["reading", "settings.tab.reading"],
+  ["speech", "settings.tab.speech"],
 ];
 
 const TAB_NAMES: Record<Tab, string> = {
-  paper: "Paper stock",
-  type: "Type",
-  setting: "How the text is set",
-  reading: "Reading",
-  speech: "Speech",
+  paper: "settings.paperStock",
+  type: "settings.tab.type",
+  setting: "settings.howSet",
+  reading: "settings.tab.reading",
+  speech: "settings.tab.speech",
 };
 
 /* Which tab was last open. A sheet put down and picked up again is the same
@@ -391,27 +387,27 @@ function useNarrationVoices(): Voice[] {
   return voices;
 }
 
-const figures = new Intl.NumberFormat();
-
 /** A silence, as the stepper's figure shows it. Milliseconds throughout rather
  * than seconds past a thousand: one unit does not shimmer as the value crosses
  * it. */
-function silence(value: number): string {
+function silence(w: Words, value: number): string {
   const whole = Math.max(0, Math.round(value));
-  return whole === 0 ? "none" : figures.format(whole);
+  return whole === 0 ? w.t("settings.silence.none") : w.number(whole);
 }
 
 /** The same silence, said rather than set. */
-function spokenSilence(value: number): string {
+function spokenSilence(w: Words, value: number): string {
   const whole = Math.max(0, Math.round(value));
-  return whole === 0 ? "no pause" : `${figures.format(whole)} milliseconds`;
+  return whole === 0 ? w.t("settings.silence.noPause") : w.t("unit.milliseconds", { count: whole });
 }
 
 /** A voice by name, and what it wants before it can speak. A voice that has to
  * be fetched still stands in the list: it is a voice this machine can have,
  * and hiding it is how a reader concludes there are none. */
-function voiceName(voice: Voice): string {
-  if (voice.download && !voice.download.installed) return `${voice.name}, to fetch`;
+function voiceName(w: Words, voice: Voice): string {
+  if (voice.download && !voice.download.installed) {
+    return w.t("settings.voice.toFetch", { voice: voice.name });
+  }
   return voice.name;
 }
 
@@ -424,21 +420,29 @@ interface Proof {
   own: boolean;
 }
 
-const FIXTURE_PROOF: Proof = {
-  paragraphs: [`${PROOF_OPENING}${PROOF_MARKED}.`, PROOF_SECOND],
-  lang: "en",
-  own: false,
-};
+/** The fixture, in whatever language the interface is speaking. Its own
+ * language is the interface's, since it is the interface's own prose. */
+function fixtureProof(w: Words): Proof {
+  return {
+    paragraphs: [
+      `${w.t("settings.proof.opening")}${w.t("settings.proof.marked")}.`,
+      w.t("settings.proof.second"),
+    ],
+    lang: w.lang,
+    own: false,
+  };
+}
 
 /** The page the reader is on, fetched so the proof can be set in their own
  * words. A book that will not give them up — a scanned PDF has no prose at all
  * — leaves the fixture standing. */
-function usePageProof(bookId: string | null): Proof {
-  const [proof, setProof] = useState<Proof>(FIXTURE_PROOF);
+function usePageProof(w: Words, bookId: string | null): Proof {
+  const fixture = useMemo(() => fixtureProof(w), [w]);
+  const [proof, setProof] = useState<Proof>(fixture);
 
   useEffect(() => {
     if (!bookId) {
-      setProof(FIXTURE_PROOF);
+      setProof(fixture);
       return;
     }
     let live = true;
@@ -456,7 +460,7 @@ function usePageProof(bookId: string | null): Proof {
     return () => {
       live = false;
     };
-  }, [bookId]);
+  }, [bookId, fixture]);
 
   return proof;
 }
@@ -473,6 +477,14 @@ export interface SettingsProps {
 
 export function Settings({ bookId = null, language = null, onClose }: SettingsProps) {
   const { go, settings, update } = useShell();
+  /* The sheet is where the language is chosen, so it is also where the choice
+   * is applied: `chooseLang` notifies every component holding `useLang`, and
+   * the whole interface — this sheet and the page behind it — re-renders at
+   * once. Every other page of the application calls this too, so a reader who
+   * never opens the sheet still gets the language they stored. */
+  useLangSetting(settings.lang);
+  const w = useLang();
+  const { t } = w;
   const [tokens, setTokens] = useState<Tokens>(readTokens);
   const [tab, setTab] = useState<Tab>(openTab);
   const [system, setSystem] = useState<ResolvedStock>(() =>
@@ -482,7 +494,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
   );
   const [speaking, setSpeaking] = useState(false);
   const sheet = useRef<HTMLElement | null>(null);
-  const proof = usePageProof(bookId);
+  const proof = usePageProof(w, bookId);
 
   useEffect(() => {
     openTab = tab;
@@ -577,8 +589,8 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
    * two settings in types.ts for that reason and two rows here. */
   const renderingOptions = useMemo<Option<string | null>[]>(() => {
     const options: Option<string | null>[] = [
-      { value: null, label: "Best for the book" },
-      ...rendering.map((voice) => ({ value: voice.id, label: voiceName(voice) })),
+      { value: null, label: t("settings.voice.best") },
+      ...rendering.map((voice) => ({ value: voice.id, label: voiceName(w, voice) })),
     ];
     // A voice chosen on another machine, or one whose key has since been taken
     // away, still shows as the one in use rather than reading as the default.
@@ -587,11 +599,11 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
       options.push({ value: chosen, label: chosen });
     }
     return options;
-  }, [rendering, settings.voice]);
+  }, [rendering, settings.voice, w, t]);
 
   const voiceOptions = useMemo<Option<string | null>[]>(() => {
     const options: Option<string | null>[] = [
-      { value: null, label: "The system voice" },
+      { value: null, label: t("settings.voice.system") },
       ...voices.map((voice) => ({ value: voice.voiceURI as string | null, label: voice.name })),
     ];
     // A voice chosen for another language, or on another machine, still has to
@@ -601,7 +613,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
       options.push({ value: chosen, label: chosen });
     }
     return options;
-  }, [voices, settings.speechVoice]);
+  }, [voices, settings.speechVoice, t]);
 
   /* Every language the service takes, by name, in the reader's own language,
    * and in that language's alphabetical order. A tag already chosen that the
@@ -611,29 +623,57 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     const tags = TRANSLATE_INTO.includes(settings.translateTo)
       ? TRANSLATE_INTO
       : [...TRANSLATE_INTO, settings.translateTo];
-    const options = tags.map((tag) => ({ value: tag, label: nameOfLanguage(tag) }));
+    const options = tags.map((tag) => ({ value: tag, label: nameOfLanguage(w, tag) }));
     try {
-      const order = new Intl.Collator(undefined, { sensitivity: "base" });
+      const order = new Intl.Collator(w.tag, { sensitivity: "base" });
       options.sort((a, b) => order.compare(a.label, b.label));
     } catch {
       options.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
     }
     return options;
-  }, [settings.translateTo]);
+  }, [settings.translateTo, w]);
+
+  /* The languages the interface itself speaks, each written in its own — a
+   * reader looking for their language is looking for the word they call it by,
+   * not for what English calls it. The fourth option follows the system, and it
+   * is the one thing in the set that has to be said in the language the reader
+   * is presently being spoken to in. */
+  const langOptions = useMemo<Option<Lang | null>[]>(
+    () => [
+      ...LANGS.map((one) => ({ value: one.key as Lang | null, label: one.endonym })),
+      { value: null, label: t("settings.lang.system") },
+    ],
+    [t],
+  );
 
   const stockItems = useMemo<SpecimenItem<Stock>[]>(
     () =>
-      STOCKS.map((stock) =>
-        stock.key === "auto"
-          ? {
-              ...stock,
-              note: `follows the system, which is ${
-                STOCKS.find((one) => one.key === system)?.name.toLowerCase() ?? system
-              } just now`,
-            }
-          : { ...stock },
-      ),
-    [system],
+      STOCKS.map((stock) => ({
+        key: stock.key,
+        name: t(`stock.${stock.key}`),
+        note:
+          stock.key === "auto"
+            ? t("settings.paper.automatic", { stock: t(`stock.${system}`) })
+            : t(`stock.${stock.key}.note`),
+      })),
+    [system, t],
+  );
+
+  const faceItems = useMemo<SpecimenItem<Face>[]>(
+    () =>
+      FACES.map((face) => ({
+        key: face.key,
+        // A face's name is the founder's and is the same in every language; the
+        // line under it is not.
+        name: face.name,
+        note: t(`face.${face.key}.note`),
+      })),
+    [t],
+  );
+
+  const inkOptions = useMemo<Option<MarkerInk>[]>(
+    () => INKS.map((ink) => ({ value: ink.key, label: t(`ink.${ink.key}`) })),
+    [t],
   );
 
   const readAloud = () => {
@@ -668,13 +708,20 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     "--paragraph-indent": settings.paragraphSpace === 0 ? "calc(var(--baseline) * 2)" : "0",
   } as CSSProperties;
 
-  /** The three lines of a specimen: the stock's ink, its mark, its muted ink. */
+  /** The three lines of a specimen: the stock's ink, its mark, its muted ink.
+   * Kept short enough to sit on one line at the size prose is set in. */
+  const specimenLines = [
+    t("settings.specimen.first"),
+    t("settings.specimen.second"),
+    t("settings.specimen.third"),
+  ];
+
   const lines = (mark: (line: string) => ReactNode, muted?: CSSProperties) =>
-    SPECIMEN_LINES.map((line, index) => (
+    specimenLines.map((line, index) => (
       <span
         className="specimen__line"
-        key={line}
-        style={index === SPECIMEN_LINES.length - 1 ? muted : undefined}
+        key={index}
+        style={index === specimenLines.length - 1 ? muted : undefined}
       >
         {index === SPECIMEN_MARKED ? mark(line) : line}
       </span>
@@ -699,7 +746,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
         className="settings__sheet"
         role="dialog"
         aria-modal="true"
-        aria-label="Settings"
+        aria-label={t("nav.settings")}
         tabIndex={-1}
         ref={sheet}
         // The page behind binds the arrow keys, the space bar and Command-K.
@@ -707,9 +754,9 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
         onKeyDown={(event) => event.stopPropagation()}
       >
         <div className="settings__head">
-          <h1 className="furniture settings__title">settings</h1>
+          <h1 className="furniture settings__title">{t("settings.title")}</h1>
           <Button tone="quiet" onClick={leave}>
-            Close
+            {t("action.close")}
           </Button>
         </div>
 
@@ -718,9 +765,9 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           * choice among several. DESIGN §6b. */}
         <div className="settings__tabs">
           <Choice<Tab>
-            label="Groups of settings"
+            label={t("settings.groups")}
             value={tab}
-            options={TABS}
+            options={chipsOf(w, TABS)}
             onChange={setTab}
           />
         </div>
@@ -734,8 +781,8 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
             <p className="settings__paragraph" key={`${index}:${paragraph.slice(0, 24)}`}>
               {index === 0 && !proof.own ? (
                 <>
-                  {PROOF_OPENING}
-                  <span className="settings__mark">{PROOF_MARKED}</span>.
+                  {t("settings.proof.opening")}
+                  <span className="settings__mark">{t("settings.proof.marked")}</span>.
                 </>
               ) : (
                 paragraph
@@ -744,10 +791,10 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           ))}
         </div>
 
-        <div className="settings__panel" role="group" aria-label={TAB_NAMES[tab]}>
+        <div className="settings__panel" role="group" aria-label={t(TAB_NAMES[tab])}>
           {tab === "paper" && (
             <SpecimenGroup<Stock>
-              label="Paper stock"
+              label={t("settings.paperStock")}
               className="specimens"
               items={stockItems}
               value={settings.stock}
@@ -791,72 +838,71 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           {tab === "type" && (
             <>
               <SpecimenGroup<Face>
-                label="Reading face"
+                label={t("settings.readingFace")}
                 className="specimens specimens--faces"
-                items={FACES}
+                items={faceItems}
                 value={settings.face}
                 onChange={(face) => update({ face })}
                 styleFor={(item) => ({ fontFamily: tokens.faces[item.key] })}
                 render={() => (
                   <span className="specimen__block specimen__block--face">
                     <span className="specimen__line">
-                      {FACE_LINE_OPENING}
-                      <span className="settings__mark">{FACE_LINE_MARKED}</span>
-                      {FACE_LINE_CLOSING}
+                      {t("settings.faceLine.opening")}
+                      <span className="settings__mark">{t("settings.faceLine.marked")}</span>
+                      {t("settings.faceLine.closing")}
                     </span>
                   </span>
                 )}
               />
               <Group>
-                <Setting label="Size" note="the size prose is set at">
+                <Setting label={t("settings.size")} note={t("settings.size.note")}>
                   <Stepper
-                    label="Size"
+                    label={t("settings.size")}
                     value={settings.size}
                     min={SIZE.min}
                     max={SIZE.max}
                     step={SIZE.step}
-                    unit="px"
-                    less="Smaller"
-                    more="Larger"
-                    describe={(value) => `${value} pixels`}
+                    unit={t("unit.px")}
+                    less={t("action.smaller")}
+                    more={t("action.larger")}
+                    format={(value) => w.number(value)}
+                    describe={(value) => t("unit.pixels", { count: value })}
                     onChange={(size) => update({ size })}
                   />
                 </Setting>
-                <Setting label="Measure" note="how wide the column of text runs">
+                <Setting label={t("settings.measure")} note={t("settings.measure.note")}>
                   <Stepper
-                    label="Measure"
+                    label={t("settings.measure")}
                     value={settings.measure}
                     min={MEASURE.min}
                     max={MEASURE.max}
                     step={MEASURE.step}
-                    less="Narrower"
-                    more="Wider"
-                    describe={(value) => `${value} characters`}
+                    less={t("action.narrower")}
+                    more={t("action.wider")}
+                    format={(value) => w.number(value)}
+                    describe={(value) => t("unit.characters", { count: value })}
                     onChange={(measure) => update({ measure })}
                   />
                 </Setting>
-                <Setting
-                  label="Leading"
-                  note="the distance between lines, as a multiple of the size"
-                >
+                <Setting label={t("settings.leading")} note={t("settings.leading.note")}>
                   <Stepper
-                    label="Leading"
+                    label={t("settings.leading")}
                     value={settings.leading}
                     min={LEADING.min}
                     max={LEADING.max}
                     step={LEADING.step}
-                    less="Tighter"
-                    more="Looser"
-                    format={(value) => value.toFixed(2)}
-                    describe={(value) => `${value.toFixed(2)} times the size`}
+                    less={t("action.tighter")}
+                    more={t("action.looser")}
+                    format={(value) => decimals(w, value)}
+                    describe={(value) => t("unit.timesTheSize", { times: decimals(w, value) })}
                     onChange={(leading) => update({ leading })}
                   />
                 </Setting>
                 <Pick<number>
-                  label="Space between paragraphs"
-                  note="a book indents or it spaces; it never does both"
+                  label={t("settings.paragraphSpace")}
+                  note={t("settings.paragraphSpace.note")}
                   value={settings.paragraphSpace}
-                  options={PARAGRAPH_SPACES}
+                  options={chipsOf(w, PARAGRAPH_SPACES)}
                   onChange={(paragraphSpace) => update({ paragraphSpace })}
                 />
               </Group>
@@ -864,20 +910,20 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           )}
 
           {tab === "setting" && (
-            <Group note="Both are shown in the proof above as they are set.">
-              <Setting label="Justified" note="flush at both edges, or ragged at the right">
+            <Group note={t("settings.setting.note")}>
+              <Setting label={t("settings.justified")} note={t("settings.justified.note")}>
                 <Toggle
-                  label="Justified"
+                  label={t("settings.justified")}
                   checked={settings.justified}
-                  words={["ragged right", "flush both edges"]}
+                  words={[t("settings.justified.ragged"), t("settings.justified.flush")]}
                   onChange={(justified) => update({ justified })}
                 />
               </Setting>
-              <Setting label="Hyphenated" note="in the language of the book, not always English">
+              <Setting label={t("settings.hyphenated")} note={t("settings.hyphenated.note")}>
                 <Toggle
-                  label="Hyphenated"
+                  label={t("settings.hyphenated")}
                   checked={settings.hyphenate}
-                  words={["whole words", "broken with a hyphen"]}
+                  words={[t("settings.hyphenated.whole"), t("settings.hyphenated.broken")]}
                   onChange={(hyphenate) => update({ hyphenate })}
                 />
               </Setting>
@@ -887,70 +933,73 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           {tab === "reading" && (
             <Group>
               <Pick<Flow>
-                label="Flow"
-                note="turned in pages, or one running column"
+                label={t("settings.flow")}
+                note={t("settings.flow.note")}
                 value={settings.flow}
-                options={FLOWS}
+                options={chipsOf(w, FLOWS)}
                 onChange={(flow) => update({ flow })}
               />
-              <Setting
-                label="Spread"
-                note="two pages and a gutter, on a window wide enough to hold them"
-              >
+              <Setting label={t("settings.spread")} note={t("settings.spread.note")}>
                 <Toggle
-                  label="Spread"
+                  label={t("settings.spread")}
                   checked={settings.spread}
-                  words={["one page", "two pages"]}
+                  words={[t("settings.spread.one"), t("settings.spread.two")]}
                   onChange={(spread) => update({ spread })}
                 />
               </Setting>
-              <Setting
-                label="Contents"
-                note="the chapters and their folios, along the edge of the page"
-              >
+              <Setting label={t("contents.name")} note={t("settings.contents.note")}>
                 <Toggle
-                  label="Contents"
+                  label={t("contents.name")}
                   checked={settings.contents}
-                  words={["put away", "along the edge"]}
+                  words={[t("settings.contents.away"), t("settings.contents.edge")]}
                   onChange={(contents) => update({ contents })}
                 />
               </Setting>
               <Pick<NotesPlacement>
-                label="Notes"
-                note="where your own marks are shown"
+                label={t("settings.notes")}
+                note={t("settings.notes.note")}
                 value={settings.notes}
-                options={NOTES}
+                options={chipsOf(w, NOTES)}
                 onChange={(notes) => update({ notes })}
               />
-              <Setting label="Click to turn the page">
+              <Setting label={t("settings.clickToTurn")}>
                 <Toggle
-                  label="Click to turn the page"
+                  label={t("settings.clickToTurn")}
                   checked={settings.clickToTurn}
-                  words={["never", "the outer thirds"]}
+                  words={[t("settings.never"), t("settings.clickToTurn.thirds")]}
                   onChange={(clickToTurn) => update({ clickToTurn })}
                 />
               </Setting>
-              <Setting label="Hide the running head and folio">
+              <Setting label={t("settings.hideChrome")}>
                 <Toggle
-                  label="Hide the running head and folio"
+                  label={t("settings.hideChrome")}
                   checked={settings.hideChrome}
-                  words={["never", "while reading"]}
+                  words={[t("settings.never"), t("settings.hideChrome.reading")]}
                   onChange={(hideChrome) => update({ hideChrome })}
                 />
               </Setting>
               <Pick<MarkerInk>
-                label="Marking ink"
-                note="the ink a new mark is made in; the proof above shows it"
+                label={t("settings.ink")}
+                note={t("settings.ink.note")}
                 value={settings.ink}
-                options={MARKER_INKS}
+                options={inkOptions}
                 onChange={(ink) => update({ ink })}
               />
               <Pick<string>
-                label="Translate into"
-                note="the language a passage is put into when one is asked for"
+                label={t("settings.translateTo")}
+                note={t("settings.translateTo.note")}
                 value={settings.translateTo}
                 options={languageOptions}
                 onChange={(translateTo) => update({ translateTo })}
+              />
+              {/* The language the interface itself speaks. Changing it re-writes
+                * every word on this sheet and on the page behind it at once. */}
+              <Pick<Lang | null>
+                label={t("settings.lang")}
+                note={t("settings.lang.note")}
+                value={settings.lang}
+                options={langOptions}
+                onChange={(lang) => update({ lang })}
               />
             </Group>
           )}
@@ -968,105 +1017,106 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
             * sheet is for; the studio decides one book at a time. */}
           {tab === "speech" && (
             <>
-              <Group title="While you read along">
-                <Setting
-                  label="Rate"
-                  note="how fast this Mac speaks, in words a minute"
-                >
+              <Group title={t("settings.speech.readAlong")}>
+                <Setting label={t("settings.rate")} note={t("settings.rate.note")}>
                   <Stepper
-                    label="Rate"
+                    label={t("settings.rate")}
                     value={settings.speechRate}
                     min={SPEECH_RATE.min}
                     max={SPEECH_RATE.max}
                     step={SPEECH_RATE.step}
-                    less="Slower"
-                    more="Faster"
-                    describe={(value) => `${value} words a minute`}
+                    less={t("action.slower")}
+                    more={t("action.faster")}
+                    format={(value) => w.number(value)}
+                    describe={(value) => t("unit.wordsAMinute", { count: value })}
                     onChange={(speechRate) => update({ speechRate })}
                   />
                 </Setting>
                 <Pick<string | null>
-                  label="Speaking voice"
-                  note={
+                  label={t("settings.speakingVoice")}
+                  note={t(
                     voices.length > 0
-                      ? "the voices this Mac has for these languages"
-                      : "this Mac lists no voices"
-                  }
+                      ? "settings.speakingVoice.some"
+                      : "settings.speakingVoice.none",
+                  )}
                   value={settings.speechVoice}
                   options={voiceOptions}
                   onChange={(speechVoice) => update({ speechVoice })}
                 />
-                <Setting label="Hear the paragraph above">
+                <Setting label={t("settings.hearParagraph")}>
                   <Button tone="secondary" onClick={readAloud}>
-                    {speaking ? "Stop" : "Read it aloud"}
+                    {t(speaking ? "action.stop" : "settings.readItAloud")}
                   </Button>
                 </Setting>
               </Group>
 
-              <Group title="A book rendered whole">
+              <Group title={t("settings.speech.rendered")}>
                 <Pick<string | null>
-                  label="Narration voice"
-                  note={
+                  label={t("settings.narrationVoice")}
+                  note={t(
                     rendering.length > 0
-                      ? "the voice a whole book is rendered in; the studio is where one is fetched"
-                      : "no voice can render a book yet; the studio is where one is fetched"
-                  }
+                      ? "settings.narrationVoice.some"
+                      : "settings.narrationVoice.none",
+                  )}
                   value={settings.voice}
                   options={renderingOptions}
                   onChange={(voice) => update({ voice })}
                 />
                 <Pick<FootnoteSpeech>
-                  label="Footnotes"
-                  note="what the author's notes do to a reading aloud"
+                  label={t("settings.footnotes")}
+                  note={t("settings.footnotes.note")}
                   value={settings.footnoteSpeech}
-                  options={FOOTNOTES}
+                  options={chipsOf(w, FOOTNOTES)}
                   onChange={(footnoteSpeech) => update({ footnoteSpeech })}
                 />
                 <Setting
-                  label="After a sentence"
-                  note="the breath between one sentence and the next, in milliseconds"
+                  label={t("settings.pauseSentence")}
+                  note={t("settings.pauseSentence.note")}
                 >
                   <Stepper
-                    label="After a sentence"
+                    label={t("settings.pauseSentence")}
                     value={settings.pauseSentence}
                     min={PAUSE_SENTENCE.min}
                     max={PAUSE_SENTENCE.max}
                     step={PAUSE_SENTENCE.step}
-                    less="Shorter"
-                    more="Longer"
-                    format={silence}
-                    describe={spokenSilence}
+                    less={t("action.shorter")}
+                    more={t("action.longer")}
+                    format={(value) => silence(w, value)}
+                    describe={(value) => spokenSilence(w, value)}
                     onChange={(pauseSentence) => update({ pauseSentence })}
                   />
                 </Setting>
-                <Setting label="After a paragraph" note="in milliseconds">
+                <Setting
+                  label={t("settings.pauseParagraph")}
+                  note={t("settings.pauseParagraph.note")}
+                >
                   <Stepper
-                    label="After a paragraph"
+                    label={t("settings.pauseParagraph")}
                     value={settings.pauseParagraph}
                     min={PAUSE_PARAGRAPH.min}
                     max={PAUSE_PARAGRAPH.max}
                     step={PAUSE_PARAGRAPH.step}
-                    less="Shorter"
-                    more="Longer"
-                    format={silence}
-                    describe={spokenSilence}
+                    less={t("action.shorter")}
+                    more={t("action.longer")}
+                    format={(value) => silence(w, value)}
+                    describe={(value) => spokenSilence(w, value)}
                     onChange={(pauseParagraph) => update({ pauseParagraph })}
                   />
                 </Setting>
                 <Setting
-                  label="After a section"
-                  note="and before and after a heading, and at a scene break"
+                  label={t("settings.pauseSection")}
+                  note={t("settings.pauseSection.note")}
                 >
                   <Stepper
-                    label="After a section"
+                    label={t("settings.pauseSection")}
                     value={settings.pauseSection}
                     min={PAUSE_SECTION.min}
                     max={PAUSE_SECTION.max}
                     step={PAUSE_SECTION.step}
-                    less="Shorter"
-                    more="Longer"
-                    format={silence}
-                    describe={spokenSilence}
+                    less={t("action.shorter")}
+                    more={t("action.longer")}
+                    format={(value) => silence(w, value)}
+                    describe={(value) => spokenSilence(w, value)}
                     onChange={(pauseSection) => update({ pauseSection })}
                   />
                 </Setting>
@@ -1075,21 +1125,32 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           )}
         </div>
 
-        <p className="settings__foot">
-          Every setting here holds for every book in the library, and is kept with it.
-        </p>
+        <p className="settings__foot">{t("settings.foot")}</p>
       </section>
     </div>
   );
 }
 
-/** A language by name, in the reader's own language. The tag itself where the
- * system will not name it — better a code than a blank. */
-function nameOfLanguage(tag: string): string {
+/** A language by name, in the language the interface is speaking. The tag
+ * itself where the system will not name it — better a code than a blank. */
+function nameOfLanguage(w: Words, tag: string): string {
   try {
-    return new Intl.DisplayNames(undefined, { type: "language" }).of(tag) ?? tag;
+    return new Intl.DisplayNames(w.tag, { type: "language" }).of(tag) ?? tag;
   } catch {
     return tag;
+  }
+}
+
+/** A figure to two places, with the language's own decimal mark: 1.63 in
+ * English, 1,63 in German and Russian. */
+function decimals(w: Words, value: number): string {
+  try {
+    return new Intl.NumberFormat(w.tag, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(value);
+  } catch {
+    return value.toFixed(2);
   }
 }
 

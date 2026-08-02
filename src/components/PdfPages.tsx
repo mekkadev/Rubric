@@ -27,6 +27,7 @@ import {
   type RefObject,
 } from "react";
 import { useShell } from "../App";
+import { useLang } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import {
   decodeBase64,
@@ -84,6 +85,8 @@ export function PdfPages({
   controls = true,
 }: PdfPagesProps) {
   const { settings } = useShell();
+  const words = useLang();
+  const { t } = words;
   const [phase, setPhase] = useState<Phase>("loading");
   const [file, setFile] = useState<PdfFile | null>(null);
   const [refused, setRefused] = useState(false);
@@ -490,24 +493,24 @@ export function PdfPages({
       onKeyDown={onKeyDown}
     >
       <div className="pdf__frame" ref={frameRef}>
-        {phase === "loading" && <p className="pdf__notice">Opening the file.</p>}
-        {phase === "missing" && <p className="pdf__notice">This book has no stored file.</p>}
-        {phase === "failed" && <p className="pdf__notice">The file did not open.</p>}
+        {phase === "loading" && <p className="pdf__notice">{t("pdf.opening")}</p>}
+        {phase === "missing" && <p className="pdf__notice">{t("book.noStoredFile")}</p>}
+        {phase === "failed" && <p className="pdf__notice">{t("pdf.failed")}</p>}
 
         {phase === "locked" && (
           <form className="pdf__locked" onSubmit={unlock}>
             <Field
               className="pdf__password"
-              label="Password"
+              label={t("pdf.password")}
               type="password"
-              hint="This file is locked."
-              error={refused ? "That password did not open it." : undefined}
+              hint={t("pdf.locked")}
+              error={refused ? t("pdf.wrongPassword") : undefined}
               value={password}
               autoFocus
               onChange={(event) => setPassword(event.target.value)}
             />
             <Button tone="primary" type="submit">
-              Open it
+              {t("pdf.unlock")}
             </Button>
           </form>
         )}
@@ -538,6 +541,7 @@ export function PdfPages({
                 size={sizeOf(at)}
                 top={scroll ? topOf(at) : 0}
                 shown={scroll || at === index}
+                torn={t("pdf.pageFailed", { page: at + 1 })}
                 onSize={onSize}
               />
             ))}
@@ -553,30 +557,34 @@ export function PdfPages({
               onClick={() => turn(-1)}
               disabled={phase !== "ready" || index <= 0}
             >
-              Previous page
+              {t("action.previousPage")}
             </Button>
             <Button
               tone="quiet"
               onClick={() => turn(1)}
               disabled={phase !== "ready" || index >= pages - 1}
             >
-              Next page
+              {t("action.nextPage")}
             </Button>
           </span>
 
+          {/* The one place in the product where a sentence is set around a
+            * field, so its two halves are two keys rather than one. */}
           <span className="pdf__place">
-            Page{" "}
+            {t("page.before")}{" "}
             <input
               className="ui-field__input pdf__number tnum"
               value={typed}
               inputMode="numeric"
-              aria-label="Page number"
+              aria-label={t("page.number")}
               disabled={phase !== "ready"}
               onChange={(event) => setTyped(event.target.value.replace(/[^\d]/g, ""))}
               onKeyDown={jump}
               onBlur={() => setTyped(`${index + 1}`)}
             />{" "}
-            of <span className="tnum">{pages || "—"}</span>
+            <span className="tnum">
+              {t("page.after", { pages: pages ? words.number(pages) : "—" })}
+            </span>
           </span>
 
           {/* Not a Stepper: the zoom doubles rather than counts, so a step of
@@ -588,18 +596,18 @@ export function PdfPages({
               onClick={() => setZoomAt(zoom / ZOOM_STEP)}
               disabled={zoom <= ZOOM_MIN}
             >
-              Smaller
+              {t("action.smaller")}
             </Button>
-            <span className="pdf__zoom tnum">{Math.round(zoom * 100)}%</span>
+            <span className="pdf__zoom tnum">{words.percent(zoom)}</span>
             <Button
               tone="quiet"
               onClick={() => setZoomAt(zoom * ZOOM_STEP)}
               disabled={zoom >= ZOOM_MAX}
             >
-              Larger
+              {t("action.larger")}
             </Button>
             <Button tone="quiet" onClick={() => setZoom(1)} disabled={zoom === 1}>
-              Fit width
+              {t("pdf.fitWidth")}
             </Button>
           </span>
         </div>
@@ -619,10 +627,13 @@ interface SheetProps {
   size: PageSize;
   top: number;
   shown: boolean;
+  /** What is set where the page will not draw. Handed down already written:
+   * one sheet of a five-hundred-page scan has no business holding the hook. */
+  torn: string;
   onSize: (index: number, size: PageSize) => void;
 }
 
-function Sheet({ file, index, scale, ground, dark, size, top, shown, onSize }: SheetProps) {
+function Sheet({ file, index, scale, ground, dark, size, top, shown, torn, onSize }: SheetProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
   const [failed, setFailed] = useState(false);
@@ -669,7 +680,7 @@ function Sheet({ file, index, scale, ground, dark, size, top, shown, onSize }: S
     >
       <canvas className="pdf__canvas" ref={canvasRef} data-invert={dark ? "true" : "false"} />
       <div className="pdf__text" ref={textRef} />
-      {failed && <p className="pdf__torn">Page {index + 1} did not draw.</p>}
+      {failed && <p className="pdf__torn">{torn}</p>}
     </div>
   );
 }

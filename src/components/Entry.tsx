@@ -20,6 +20,8 @@
  * carries two controls: one to run it again, one to take the line away. */
 
 import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useLang } from "../hooks/useLang";
+import { lengthWord } from "./Shelf";
 import { Button, Row } from "./ui";
 import type { Format } from "../types";
 
@@ -60,48 +62,9 @@ export interface EntryProps {
   onDismiss?: () => void;
 }
 
-/** The word for a format, as the catalogue sets it. */
-const FORMAT_WORD: Record<Format, string> = {
-  epub: "epub",
-  fb2: "fb2",
-  mobi: "mobi",
-  azw3: "azw3",
-  pdf: "pdf",
-  txt: "text",
-  html: "html",
-  markdown: "markdown",
-  cbz: "comics",
-  unknown: "file",
-};
-
-/* English averages this many characters to the word, counting the space after
- * it. The engine stores characters, and a length in words is what a reader can
- * actually weigh. */
-const CHARS_PER_WORD = 5.6;
-
-const decimal = new Intl.NumberFormat();
-
-/** Rounded to a figure the estimate can honestly carry. */
-function length(chars: number | null | undefined): string {
-  if (typeof chars !== "number" || chars <= 0) return "";
-  const words = chars / CHARS_PER_WORD;
-  const rounded =
-    words >= 10_000
-      ? Math.round(words / 1_000) * 1_000
-      : words >= 1_000
-        ? Math.round(words / 100) * 100
-        : Math.max(10, Math.round(words / 10) * 10);
-  return `${decimal.format(rounded)} words`;
-}
-
-/** A book read to the end says so; one never opened says nothing at all. */
-function progress(percent: number | null): string {
-  if (percent === null) return "";
-  const share = Math.round(Math.min(1, Math.max(0, percent)) * 100);
-  return share >= 100 ? "finished" : `${share}%`;
-}
-
 export function Entry(props: EntryProps) {
+  const words = useLang();
+  const { t } = words;
   const { state } = props;
   const ready = state.kind === "ready";
 
@@ -119,10 +82,18 @@ export function Entry(props: EntryProps) {
    * not it has anything to say: they are set to a fixed width so that they line
    * up down the page, and a missing one leaves its column rather than moving
    * the others along. */
-  const formatWord = ready && props.format ? FORMAT_WORD[props.format] : "";
-  const lengthWord = ready ? length(props.chars) : "";
-  const folioWord = ready ? progress(props.percent) : "";
-  const marked = Boolean(formatWord || lengthWord || folioWord);
+  const formatWord = ready && props.format ? t(`format.${props.format}`) : "";
+  const length = ready ? lengthWord(words, props.chars) : "";
+  /* A book read to the end says so; one never opened says nothing at all. The
+   * column is a bare share rather than the hero's "21% in", which has room for
+   * the preposition. */
+  const folioWord =
+    ready && props.percent !== null
+      ? props.percent >= 1
+        ? t("book.finished")
+        : words.percent(Math.max(0, props.percent))
+      : "";
+  const marked = Boolean(formatWord || length || folioWord);
 
   /* What stands beside the title: the author, or — while a book is arriving —
    * the short word for what is happening to it. A refusal is not put here; it
@@ -133,15 +104,19 @@ export function Entry(props: EntryProps) {
     state.kind === "failed" ? (
       <>
         <Button tone="quiet" onClick={props.onRetry}>
-          Try again
+          {t("action.tryAgain")}
         </Button>
         <Button tone="quiet" onClick={props.onDismiss}>
-          Take it off the list
+          {t("entry.dismiss")}
         </Button>
       </>
     ) : ready && props.onAudiobook ? (
-      <Button tone="quiet" onClick={props.onAudiobook} aria-label={`Audiobook of ${props.title}`}>
-        Audiobook
+      <Button
+        tone="quiet"
+        onClick={props.onAudiobook}
+        aria-label={t("entry.audiobookOf", { title: props.title })}
+      >
+        {t("action.audiobook")}
       </Button>
     ) : null;
 
@@ -183,7 +158,7 @@ export function Entry(props: EntryProps) {
           marked ? (
             <span className="entry-marks">
               <span className="entry-format furniture">{formatWord}</span>
-              <span className="entry-length tnum">{lengthWord}</span>
+              <span className="entry-length tnum">{length}</span>
               <span className="entry-folio tnum">{folioWord}</span>
             </span>
           ) : undefined
@@ -195,9 +170,9 @@ export function Entry(props: EntryProps) {
           said,
           state.kind === "failed" ? state.words : "",
           formatWord,
-          lengthWord,
+          length,
           folioWord,
-          props.chosen ? "chosen" : "",
+          props.chosen ? t("entry.chosen") : "",
         ]
           .filter(Boolean)
           .join(", ")}

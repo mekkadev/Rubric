@@ -8,6 +8,7 @@
  * is no keyboard shortcut to know. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLang } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import type { Bookmark } from "../types";
 import "../styles/notes.css";
@@ -27,6 +28,7 @@ interface Props {
 }
 
 export function Ribbon({ bookId, chapter, offset, extent, label, onChange }: Props) {
+  const { t } = useLang();
   const [kept, setKept] = useState<Bookmark[]>([]);
   const [busy, setBusy] = useState(false);
   const announce = useRef(onChange);
@@ -72,13 +74,15 @@ export function Ribbon({ bookId, chapter, offset, extent, label, onChange }: Pro
     }
   };
 
+  const says = here ? t("ribbon.remove") : t("ribbon.keep");
+
   return (
     <button
       className="ribbon"
       data-kept={here ? "true" : "false"}
       aria-pressed={Boolean(here)}
-      aria-label={here ? "Remove the bookmark" : "Keep this page"}
-      title={here ? "Remove the bookmark" : "Keep this page"}
+      aria-label={says}
+      title={says}
       onClick={() => void toggle()}
     >
       <span className="ribbon__band" />

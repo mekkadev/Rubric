@@ -16,45 +16,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
+import { useLang, useLangSetting } from "../hooks/useLang";
 import { api } from "../lib/ipc";
-import { messageFrom } from "../components/Import";
+import { saidFrom, say, type Said } from "../components/Import";
 import { Button, Row, Search } from "../components/ui";
-import type { Catalogue as Feed, CatalogueEntry, Format } from "../types";
+import type { Catalogue as Feed, CatalogueEntry } from "../types";
 import "../styles/catalogue.css";
 
-/* §, the mark for a further section. DESIGN §9: structural marks come from the
- * characters the family already sets, and there are no arrows. */
-const SECTION = "§";
-
-/** The right-hand column of a book row. Uppercased by the furniture style. */
-const FORMAT_WORD: Record<Format, string> = {
-  epub: "epub",
-  fb2: "fb2",
-  mobi: "mobi",
-  azw3: "azw3",
-  pdf: "pdf",
-  txt: "text",
-  html: "html",
-  markdown: "markdown",
-  cbz: "comics",
-  unknown: "file",
-};
-
-const LANDED = "in the library";
+const LANDED: Said = { key: "catalogue.landed" };
 
 /** Offered when nothing has been visited yet, because a bare text field on an
- * empty page teaches nobody where a catalogue address comes from. */
-const KNOWN: readonly { title: string; note: string; url: string }[] = [
-  {
-    title: "Standard Ebooks",
-    note: "Public-domain books, newly typeset and proofread.",
-    url: "https://standardebooks.org/feeds/opds",
-  },
-  {
-    title: "Project Gutenberg",
-    note: "The public-domain archive, scanned and transcribed since 1971.",
-    url: "https://m.gutenberg.org/ebooks.opds/",
-  },
+ * empty page teaches nobody where a catalogue address comes from. The names
+ * are the services' own and stand in the catalogue only so the line under each
+ * of them can be translated with it. */
+const KNOWN: readonly { key: string; url: string }[] = [
+  { key: "catalogue.known.standardEbooks", url: "https://standardebooks.org/feeds/opds" },
+  { key: "catalogue.known.gutenberg", url: "https://m.gutenberg.org/ebooks.opds/" },
 ];
 
 /** One place on the stack. `query` set means the level is a set of results, and
@@ -77,12 +54,12 @@ interface Row {
   /** What the mark means, for a reader who is listening rather than looking. */
   markWords: string;
   summary: string | null;
-  state: string | null;
+  state: Said | null;
   run: (() => void) | null;
 }
 
 interface Arrival {
-  words: string;
+  words: Said;
   failed: boolean;
 }
 
@@ -94,9 +71,9 @@ function hostOf(address: string): string {
   }
 }
 
-function fetchingWords(address: string): string {
+function fetchingWords(address: string): Said {
   const host = hostOf(address);
-  return host === address ? "fetching" : `fetching from ${host}`;
+  return host === address ? { key: "fetch.working" } : { key: "fetch.fromHost", params: { host } };
 }
 
 /* Calibre prints its address as a host and a port, and that is what a reader
@@ -109,14 +86,17 @@ function asAddress(typed: string): string {
 const domId = (key: string) => `catalogue-${key}`;
 
 export function Catalogue({ onLeave }: { onLeave?: () => void }) {
-  const { go } = useShell();
+  const { go, settings } = useShell();
+  /* The interface's language, settled by the page in front. See Index.tsx. */
+  useLangSetting(settings.lang);
+  const { t } = useLang();
   const [stack, setStack] = useState<Level[]>([]);
   const [feed, setFeed] = useState<Feed | null>(null);
   /** Pages fetched after the first, kept apart so the first is not refetched. */
   const [appended, setAppended] = useState<CatalogueEntry[]>([]);
   const [next, setNext] = useState<string | null>(null);
-  const [note, setNote] = useState("");
-  const [moreNote, setMoreNote] = useState("");
+  const [note, setNote] = useState<Said | null>(null);
+  const [moreNote, setMoreNote] = useState<Said | null>(null);
   /** A further page is being fetched, so the button that asked for it says so
    * instead of standing there as though nothing had happened. */
   const [fetchingMore, setFetchingMore] = useState(false);
@@ -157,11 +137,11 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
   useEffect(() => {
     setAppended([]);
     setNext(null);
-    setMoreNote("");
+    setMoreNote(null);
     setFetchingMore(false);
     if (!here) {
       setFeed(null);
-      setNote("");
+      setNote(null);
       return;
     }
     let live = true;
@@ -178,11 +158,11 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
         if (!live) return;
         setFeed(fetched);
         setNext(fetched.next);
-        setNote("");
+        setNote(null);
       })
       .catch((reason: unknown) => {
         if (!live) return;
-        setNote(messageFrom(reason));
+        setNote(saidFrom(reason));
       });
     return () => {
       live = false;
@@ -194,7 +174,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
     const address = next;
     setNext(null);
     setFetchingMore(true);
-    setMoreNote("");
+    setMoreNote(null);
     api()
       .then((engine) => engine.catalogue(address))
       .then((fetched) => {
@@ -206,7 +186,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
         // The page is still there to be asked for again.
         setNext(address);
         setFetchingMore(false);
-        setMoreNote(messageFrom(reason));
+        setMoreNote(saidFrom(reason));
       });
   }, [next]);
 
@@ -221,32 +201,36 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
       .catch((reason: unknown) => {
         // Refused, so the reader may ask again once the reason is dealt with.
         asking.current.delete(href);
-        setArrivals((held) => ({ ...held, [href]: { words: messageFrom(reason), failed: true } }));
+        setArrivals((held) => ({ ...held, [href]: { words: saidFrom(reason), failed: true } }));
       });
   }, []);
 
   const rows = useMemo<Row[]>(() => {
+    /* §, the mark for a further section. DESIGN §9: structural marks come from
+     * the characters the family already sets, and there are no arrows. */
+    const section = t("mark.section");
+
     if (!here) {
       const known: Row[] = KNOWN.map((entry) => ({
         key: `known-${entry.url}`,
-        title: entry.title,
+        title: t(entry.key),
         // The address, not a line about the collection: it is the thing the
         // Calibre row below asks the reader to recognise.
         aside: entry.url,
         plain: true,
-        mark: SECTION,
+        mark: section,
         word: false,
-        markWords: "a catalogue",
-        summary: entry.note,
+        markWords: t("catalogue.aCatalogue"),
+        summary: t(`${entry.key}.note`),
         state: null,
-        run: () => push({ url: entry.url, title: entry.title, query: null }),
+        run: () => push({ url: entry.url, title: t(entry.key), query: null }),
       }));
       return [
         ...known,
         {
           key: "calibre",
-          title: "A Calibre server",
-          aside: "its address ends in /opds — paste it above",
+          title: t("catalogue.calibre"),
+          aside: t("catalogue.calibre.note"),
           plain: true,
           mark: "",
           word: false,
@@ -262,7 +246,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
     return entries.map((entry, index) => {
       const arrival = arrivals[entry.href];
       const book = entry.kind === "book";
-      const mark = book ? FORMAT_WORD[entry.format ?? "unknown"] : SECTION;
+      const mark = book ? t(`format.${entry.format ?? "unknown"}`) : section;
       return {
         key: `entry-${index}-${entry.href}`,
         title: entry.title,
@@ -270,7 +254,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
         plain: false,
         mark,
         word: book,
-        markWords: book ? mark : "a catalogue",
+        markWords: book ? mark : t("catalogue.aCatalogue"),
         summary: entry.summary,
         state: arrival?.words ?? null,
         run: book
@@ -278,7 +262,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
           : () => push({ url: entry.href, title: entry.title, query: null }),
       };
     });
-  }, [here, feed, appended, arrivals, push, fetchBook]);
+  }, [here, feed, appended, arrivals, push, fetchBook, t]);
 
   const search = feed?.search ?? null;
   const revealed = hovered ?? selected;
@@ -338,7 +322,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
     const asked = typed.trim();
     if (asked.length === 0) return;
     if (here && search) {
-      const level = { url: search, title: `Search for ${asked}`, query: asked };
+      const level = { url: search, title: t("catalogue.searchFor", { query: asked }), query: asked };
       if (here.query === null) push(level);
       else replace(level);
       return;
@@ -347,50 +331,51 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
       const address = asAddress(asked);
       push({ url: address, title: hostOf(address), query: null });
     }
-  }, [typed, here, search, push, replace]);
+  }, [typed, here, search, push, replace, t]);
 
   const field = !here || search !== null;
   const emptied = here && feed !== null && rows.length === 0;
 
   const asks = !here
-    ? "Address of a catalogue"
+    ? t("catalogue.address")
     : here.query === null
-      ? `Search ${here.title}`
-      : "Search again";
-  const hint = !here
-    ? "Type an address and press Return."
-    : "Type a word and press Return.";
-  /* The word on the button beside the field, which is the same word for the
-   * keystroke that does the same thing. */
-  const does = !here ? "Open it" : "Search";
+      ? t("catalogue.searchIn", { catalogue: here.title })
+      : t("catalogue.searchAgain");
+  const hint = t(!here ? "catalogue.hintAddress" : "catalogue.hintWord");
+  /* The word on the button beside the field. English spells the two alike;
+   * `catalogue.open` follows an address and `action.search` runs a search, and
+   * a language that inflects a verb by its object cannot serve both from one
+   * string. */
+  const does = t(!here ? "catalogue.open" : "action.search");
 
   /* Where back is, named. One level in, back is the list of catalogues and not
    * the library — the button used to promise the library from there and take
    * the reader somewhere else. */
   const backWords =
     stack.length === 0
-      ? "Back to the library"
-      : stack.length === 1
-        ? "Back to the catalogues"
-        : `Back to ${backTo ?? "the catalogues"}`;
+      ? t("action.backToLibrary")
+      : stack.length === 1 || backTo === undefined
+        ? t("catalogue.backToCatalogues")
+        : t("catalogue.backTo", { where: backTo });
 
   return (
     <main className="catalogue">
       <div className="catalogue-head">
-        <span className="furniture">catalogues</span>
+        <span className="furniture">{t("catalogue.title")}</span>
         <Button tone="secondary" onClick={back}>
           {backWords}
         </Button>
       </div>
 
-      <h1 className="catalogue-name">{here?.title ?? "Catalogues"}</h1>
+      <h1 className="catalogue-name">{here?.title ?? t("nav.catalogues")}</h1>
 
       {field && (
         <div className="catalogue-search">
           <Search
             className="catalogue-field"
             aria-label={asks}
-            placeholder={!here ? "Paste a catalogue address" : asks}
+            placeholder={!here ? t("catalogue.addressPlaceholder") : asks}
+            clearLabel={t("ui.clear")}
             value={typed}
             spellCheck={false}
             autoComplete="off"
@@ -406,14 +391,14 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
 
       {/* One line, whatever it is carrying: what is being fetched, what went
         * wrong, or — when nothing is happening — how the field above works. */}
-      <p className="catalogue-note">{note || (field ? hint : "")}</p>
+      <p className="catalogue-note">{note ? say(t, note) : field ? hint : ""}</p>
 
-      {emptied && <p className="catalogue-empty">Nothing in this one.</p>}
+      {emptied && <p className="catalogue-empty">{t("catalogue.empty")}</p>}
 
       {/* Rows, not options of a listbox: a row here is a real target and the
         * keyboard walks the list from the handler above. */}
       {rows.length > 0 && (
-        <ol className="catalogue-list" aria-label={here?.title ?? "Catalogues"}>
+        <ol className="catalogue-list" aria-label={here?.title ?? t("nav.catalogues")}>
           {rows.map((row) => {
             const run = row.run;
             return (
@@ -434,7 +419,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
                       </span>
                     </span>
                   }
-                  note={row.state ?? undefined}
+                  note={row.state ? say(t, row.state) : undefined}
                   value={
                     row.mark ? (
                       <span className={row.word ? "catalogue-mark furniture" : "catalogue-mark"}>
@@ -467,14 +452,14 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
           <Button
             tone="secondary"
             busy={fetchingMore}
-            busyLabel="Fetching the next page"
+            busyLabel={t("catalogue.fetchingNextPage")}
             onClick={fetchMore}
           >
-            The next page
+            {t("catalogue.nextPage")}
           </Button>
         </div>
       )}
-      {moreNote && <p className="catalogue-note">{moreNote}</p>}
+      {moreNote && <p className="catalogue-note">{say(t, moreNote)}</p>}
     </main>
   );
 }

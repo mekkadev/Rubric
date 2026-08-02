@@ -4,7 +4,13 @@
  * A printed folio says where you are on the leaf. This one says where you are
  * in the chapter and in the book, because a chapter of a reflowed book has no
  * fixed number of pages and "147" on its own would mean nothing. Every figure
- * is tabular, so none of them shifts as it changes — DESIGN §4, §10.12. */
+ * is tabular, so none of them shifts as it changes — DESIGN §4, §10.12.
+ *
+ * Nothing here writes a figure into a sentence: the count of minutes chooses
+ * its own plural in the catalogue, and the page numbers and the share are
+ * formatted for the language before they reach it. */
+
+import { useLang, type Words } from "../hooks/useLang";
 
 export interface FolioProps {
   /** Page within the chapter, counted from one. */
@@ -18,23 +24,21 @@ export interface FolioProps {
 }
 
 export function Folio({ page, pages, percent, minutes }: FolioProps) {
-  const share = Math.round(Math.max(0, Math.min(1, percent)) * 100);
+  const words = useLang();
+  const share = Math.max(0, Math.min(1, percent));
   return (
     <footer className="folio">
-      <span>{remaining(minutes)}</span>
+      <span>{remaining(words, minutes)}</span>
       <span className="folio__number">
         <span className="folio__rule" aria-hidden="true" />
-        <span className="tnum">
-          {page} of {pages}
-        </span>
-        <span className="tnum">{share}%</span>
+        <span className="tnum">{words.t("reader.pageOf", { page, pages })}</span>
+        <span className="tnum">{words.percent(share)}</span>
       </span>
     </footer>
   );
 }
 
-function remaining(minutes: number): string {
-  if (minutes < 1) return "less than a minute left in this chapter";
-  if (minutes === 1) return "about a minute left in this chapter";
-  return `about ${minutes} minutes left in this chapter`;
+function remaining(w: Words, minutes: number): string {
+  if (minutes < 1) return w.t("reader.underAMinuteLeft");
+  return w.t("reader.minutesLeft", { count: minutes });
 }

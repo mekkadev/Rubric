@@ -7,6 +7,7 @@
  * state in memory for the length of a session. */
 
 import aliceRaw from "../../core/tests/fixtures/alice.txt?raw";
+import { ALICE_COVER, ONEGIN_COVER } from "./covers";
 import type { Api } from "./ipc";
 import type {
   Bookmark,
@@ -80,7 +81,7 @@ export function mockApi(): Api {
     char_count: chapters.reduce((n, c) => n + c.html.length, 0),
     added_at: 1_754_000_000,
     source: "gutenberg.org/ebooks/11",
-    has_cover: false,
+    has_cover: true,
     progress: { chapter: 2, offset: 400, percent: 0.21, updated_at: 1_754_090_000 },
   };
 
@@ -132,7 +133,8 @@ export function mockApi(): Api {
           authors: books.find((b) => b.id === id)!.authors,
           language: books.find((b) => b.id === id)!.language,
           publisher: null,
-          description: null,
+          description:
+          "Down a rabbit-hole and into a country where nothing keeps its size, its manners, or its mind.",
           published: "1865",
           identifier: null,
         },
@@ -150,7 +152,7 @@ export function mockApi(): Api {
       return manifest;
     },
     chapterHtml: async (_id, index) => chapters[index]?.html ?? "",
-    coverUrl: async () => null,
+    coverUrl: async (id) => (id === "onegin" ? ONEGIN_COVER : ALICE_COVER),
     setProgress: async (_id: string, _progress: Progress) => undefined,
     highlights: async (bookId) => highlights.filter((h) => h.book_id === bookId),
     addHighlight: async (h) => {

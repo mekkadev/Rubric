@@ -67,6 +67,7 @@ import { RunningHead } from "../components/RunningHead";
 import { Scroller } from "../components/Scroller";
 import { Selection } from "../components/Selection";
 import { useChapter } from "../hooks/useChapter";
+import { useLang, useLangSetting } from "../hooks/useLang";
 import {
   markNarrated,
   useNarration,
@@ -144,6 +145,9 @@ interface OpenNote {
 
 export function Reader({ bookId }: { bookId: string }) {
   const { go, settings, update } = useShell();
+  /* The interface's language, settled by the page in front. See Index.tsx. */
+  useLangSetting(settings.lang);
+  const { t } = useLang();
   const [manifest, setManifest] = useState<BookManifest | null>(null);
   const [chapter, setChapter] = useState(0);
   const [page, setPage] = useState(0);
@@ -874,7 +878,7 @@ export function Reader({ bookId }: { bookId: string }) {
         />
 
         {failed ? (
-          <p className="reader__notice">The chapter did not open.</p>
+          <p className="reader__notice">{t("reader.chapterFailed")}</p>
         ) : (
           <Surface
             ref={pager}

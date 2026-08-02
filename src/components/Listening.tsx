@@ -26,8 +26,9 @@
  * over a few seconds. It does not cut: being woken by a book stopping is worse
  * than not having set a sleep. */
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Speech } from "./Speech";
+import { useLang } from "../hooks/useLang";
 import { SLEEPS, type NarrationState } from "../hooks/useNarration";
 import type { SpeechState } from "../hooks/useSpeech";
 import { Button, Choice, Stepper } from "./ui";
@@ -40,13 +41,6 @@ import "../styles/listening.css";
  * is not speaking at. */
 const RATE = { min: 0.5, max: 3, step: 0.1 };
 
-/** The minutes a sleep may be set for, and the way out of setting one. Null is
- * no sleep at all, which is also what clears one already set. */
-const SLEEP_CHIPS: readonly { value: number | null; label: string }[] = [
-  ...SLEEPS.map((minutes) => ({ value: minutes as number | null, label: `${minutes} minutes` })),
-  { value: null, label: "Not at all" },
-];
-
 export interface ListeningProps {
   narration: NarrationState;
   /** The live system voice, for a book whose audio has not been rendered. Left
@@ -57,10 +51,24 @@ export interface ListeningProps {
 }
 
 export function Listening({ narration, speech, lang = null }: ListeningProps) {
+  const { t } = useLang();
   /** Whether the sleep is being chosen. It is a momentary thing and belongs to
    * this line, not to the reading. */
   const [choosing, setChoosing] = useState(false);
   const running = narration.rendered && narration.listening;
+
+  /** The minutes a sleep may be set for, and the way out of setting one. Null
+   * is no sleep at all, which is also what clears one already set. */
+  const sleepChips = useMemo<readonly { value: number | null; label: string }[]>(
+    () => [
+      ...SLEEPS.map((minutes) => ({
+        value: minutes as number | null,
+        label: t("listening.sleepMinutes", { count: minutes }),
+      })),
+      { value: null, label: t("listening.notAtAll") },
+    ],
+    [t],
+  );
 
   useEffect(() => {
     if (!running) setChoosing(false);
@@ -82,7 +90,7 @@ export function Listening({ narration, speech, lang = null }: ListeningProps) {
   };
 
   return (
-    <div className="listening" role="group" aria-label="Listening">
+    <div className="listening" role="group" aria-label={t("listening.label")}>
       <p className="listening__line" lang={lang ?? undefined}>
         {narration.sentence?.text ?? ""}
       </p>
@@ -94,10 +102,10 @@ export function Listening({ narration, speech, lang = null }: ListeningProps) {
               * and nothing has to be repeated on each of them. */}
             <Choice
               className="listening__sleep"
-              label="Sleep in"
+              label={t("listening.sleepIn")}
               showLabel
               value={narration.sleep}
-              options={SLEEP_CHIPS}
+              options={sleepChips}
               onChange={(minutes) => {
                 narration.sleepAfter(minutes);
                 setChoosing(false);
@@ -107,7 +115,7 @@ export function Listening({ narration, speech, lang = null }: ListeningProps) {
               * this to look at it should not have to re-set the sleep they
               * already have to get their directions back. */}
             <Button tone="quiet" onClick={() => setChoosing(false)}>
-              Done
+              {t("action.done")}
             </Button>
           </>
         ) : (
@@ -116,51 +124,46 @@ export function Listening({ narration, speech, lang = null }: ListeningProps) {
               tone="quiet"
               onClick={() => (narration.paused ? narration.resume() : narration.pause())}
             >
-              {narration.paused ? "Resume" : "Pause"}
+              {narration.paused ? t("action.resume") : t("action.pause")}
             </Button>
             {/* Whole sentences, which is what a listener loses and wants back —
               * and it is the same span the page is washing. */}
             <Button tone="quiet" onClick={() => narration.step(-1)}>
-              Back
+              {t("listening.back")}
             </Button>
             <Button tone="quiet" onClick={() => narration.step(1)}>
-              Forward
+              {t("listening.forward")}
             </Button>
             {/* The speed, between the two words that change it. It is the same
               * arrangement the line always had; what it lacked was the
               * boundary that says the figure can be pressed and dragged. */}
             <Stepper
               className="listening__speed"
-              label="Speed"
+              label={t("listening.speed")}
               value={narration.rate}
               min={RATE.min}
               max={RATE.max}
               step={RATE.step}
-              less="Slower"
-              more="Faster"
+              less={t("action.slower")}
+              more={t("action.faster")}
               format={(rate) => rate.toFixed(1)}
-              describe={(rate) => `${rate.toFixed(1)} times the voice's own pace`}
+              describe={(rate) => t("listening.speedSpoken", { rate: rate.toFixed(1) })}
               onChange={setRate}
             />
             <Button tone="quiet" onClick={() => setChoosing(true)}>
-              {narration.sleep === null ? (
-                "Sleep"
-              ) : (
-                <>
-                  Sleep in <span className="tnum">{narration.sleep}</span>{" "}
-                  {narration.sleep === 1 ? "minute" : "minutes"}
-                </>
-              )}
+              {narration.sleep === null
+                ? t("listening.sleep")
+                : t("listening.sleepSet", { count: narration.sleep })}
             </Button>
             {/* The reader turned a page themselves, so the page stopped
               * following. It comes back when they say so and not before. */}
             {!narration.following && (
               <Button tone="quiet" onClick={narration.follow}>
-                Follow
+                {t("listening.follow")}
               </Button>
             )}
             <Button tone="quiet" onClick={narration.stop}>
-              Stop
+              {t("action.stop")}
             </Button>
           </>
         )}

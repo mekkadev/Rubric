@@ -30,6 +30,7 @@ import {
   type SyntheticEvent,
 } from "react";
 import { useShell } from "../App";
+import { useLang, type Words } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import { Button, Toggle } from "./ui";
 import "../styles/images.css";
@@ -83,6 +84,8 @@ export function ImagePages({
   saveProgress = true,
 }: ImagePagesProps) {
   const { settings } = useShell();
+  const words = useLang();
+  const { t } = words;
   const [phase, setPhase] = useState<Phase>("loading");
   const [entries, setEntries] = useState<readonly PageEntry[]>([]);
   const [sheets, setSheets] = useState<ReadonlyMap<number, string>>(() => new Map());
@@ -459,10 +462,10 @@ export function ImagePages({
       )}
 
       <div className="comic__frame" ref={frameRef}>
-        {phase === "loading" && <p className="comic__notice">Opening the archive.</p>}
-        {phase === "missing" && <p className="comic__notice">This book has no stored file.</p>}
-        {phase === "failed" && <p className="comic__notice">The archive did not open.</p>}
-        {phase === "empty" && <p className="comic__notice">This archive holds no pages.</p>}
+        {phase === "loading" && <p className="comic__notice">{t("comic.opening")}</p>}
+        {phase === "missing" && <p className="comic__notice">{t("book.noStoredFile")}</p>}
+        {phase === "failed" && <p className="comic__notice">{t("comic.failed")}</p>}
+        {phase === "empty" && <p className="comic__notice">{t("comic.empty")}</p>}
 
         {phase === "ready" &&
           shown.map((at, side) => {
@@ -474,15 +477,15 @@ export function ImagePages({
                 key={at}
                 data-side={where}
                 src={url}
-                alt={`Page ${at + 1}`}
+                alt={t("comic.pageAlt", { page: at + 1 })}
                 draggable={false}
                 onLoad={onMeasure}
               />
             ) : (
               <p className="comic__notice" key={at}>
                 {brokenRef.current.has(at)
-                  ? `Page ${at + 1} did not unpack.`
-                  : `Unpacking page ${at + 1}.`}
+                  ? t("comic.pageFailed", { page: at + 1 })
+                  : t("comic.unpacking", { page: at + 1 })}
               </p>
             );
           })}
@@ -490,11 +493,13 @@ export function ImagePages({
 
       {furniture && (
         <footer className="comic__folio">
-          <span>{pagesLeft(remaining, span)}</span>
+          <span>{pagesLeft(words, remaining, span)}</span>
           <span className="comic__place">
             <span className="comic__rule" aria-hidden="true" />
             <span className="tnum">
-              {span > 1 ? `${left + 1}–${left + span}` : `${left + 1}`}
+              {span > 1
+                ? `${words.number(left + 1)}–${words.number(left + span)}`
+                : words.number(left + 1)}
             </span>
           </span>
         </footer>
@@ -508,38 +513,42 @@ export function ImagePages({
               onClick={() => turn(-1)}
               disabled={phase !== "ready" || left <= 0}
             >
-              Previous page
+              {t("action.previousPage")}
             </Button>
             <Button
               tone="quiet"
               onClick={() => turn(1)}
               disabled={phase !== "ready" || left + span >= count}
             >
-              Next page
+              {t("action.nextPage")}
             </Button>
           </span>
 
+          {/* The two halves of one line, because the field stands between
+            * them. Nothing else in the product is set this way. */}
           <span className="comic__of">
-            Page{" "}
+            {t("page.before")}{" "}
             <input
               className="ui-field__input comic__number tnum"
               value={typed}
               inputMode="numeric"
-              aria-label="Page number"
+              aria-label={t("page.number")}
               disabled={phase !== "ready"}
               onChange={(event) => setTyped(event.target.value.replace(/[^\d]/g, ""))}
               onKeyDown={jump}
               onBlur={() => setTyped(`${left + 1}`)}
             />{" "}
-            of <span className="tnum">{count || "—"}</span>
+            <span className="tnum">
+              {t("page.after", { pages: count ? words.number(count) : "—" })}
+            </span>
           </span>
 
           {/* The same setting as the reading page's spread, and it says the
             * same two words, so a reader who has met one has met both. */}
           <span className="comic__group">
             <Toggle
-              label="Spread"
-              words={["one page", "two pages"]}
+              label={t("settings.spread")}
+              words={[t("settings.spread.one"), t("settings.spread.two")]}
               checked={spread}
               disabled={phase !== "ready" || count < 2}
               onChange={setChosenSpread}
@@ -553,10 +562,9 @@ export function ImagePages({
 
 /** What the folio says is left, in pages rather than in minutes: nobody reads a
  * comic at a rate you can put a number on. */
-function pagesLeft(remaining: number, span: number): string {
-  if (remaining === 0) return span > 1 ? "the last pages" : "the last page";
-  if (remaining === 1) return "1 page left";
-  return `${remaining} pages left`;
+function pagesLeft(w: Words, remaining: number, span: number): string {
+  if (remaining === 0) return w.t(span > 1 ? "comic.lastPages" : "comic.lastPage");
+  return w.t("comic.pagesLeft", { count: remaining });
 }
 
 function releaseAll(held: Map<number, string>): void {

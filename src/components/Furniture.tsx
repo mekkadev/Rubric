@@ -29,6 +29,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { runCommand, useShell } from "../App";
+import { useLang } from "../hooks/useLang";
 import { Button, Toggle } from "./ui";
 
 /** How long the one-time line stays before it goes. Long enough to read
@@ -116,6 +117,7 @@ export function Furniture({
   children,
 }: FurnitureProps) {
   const { go, settings, update } = useShell();
+  const { t } = useLang();
   const [hint, setHint] = useState<"shown" | "gone">(() => (saidAlready() ? "gone" : "shown"));
 
   useEffect(() => {
@@ -129,17 +131,12 @@ export function Furniture({
     <div className="reader__foot">
       <style>{CSS}</style>
 
-      {hint === "shown" && (
-        <p className="strip__hint">
-          Turn the page by clicking its outer edge, or with the arrow keys.
-          Command-K finds a chapter, a passage or another book.
-        </p>
-      )}
+      {hint === "shown" && <p className="strip__hint">{t("furniture.hint")}</p>}
 
       {/* Two of these set the book out and the rest lead away from it, so the
         * strip is no longer only a way elsewhere — and the two kinds no longer
         * look alike. */}
-      <nav className="strip" aria-label="The foot of the page">
+      <nav className="strip" aria-label={t("furniture.label")}>
         {/* The contents stand along the leading edge or they are put away.
           * They are not a palette to search and not a page to travel to: a
           * book's contents page is simply there, and this is the reader's way
@@ -147,10 +144,10 @@ export function Furniture({
           * "on". DESIGN §5b, §6b. */}
         {reflowed && (
           <Toggle
-            label="Contents"
+            label={t("contents.name")}
             showLabel
             checked={settings.contents}
-            words={["put away", "standing"]}
+            words={[t("settings.contents.away"), t("furniture.contents.standing")]}
             onChange={(next) => update({ contents: next })}
           />
         )}
@@ -159,21 +156,21 @@ export function Furniture({
           * measure, and the measure is never squeezed to make one. */}
         {reflowed && (
           <Toggle
-            label="Spread"
+            label={t("settings.spread")}
             showLabel
             checked={settings.spread}
-            words={["one page", "two pages"]}
+            words={[t("settings.spread.one"), t("settings.spread.two")]}
             onChange={(next) => update({ spread: next })}
           />
         )}
         <Button tone="quiet" onClick={() => runCommand("marks")}>
-          Marks
+          {t("action.marks")}
         </Button>
         <Button tone="quiet" onClick={() => go({ kind: "settings", bookId })}>
-          Settings
+          {t("nav.settings")}
         </Button>
         <Button tone="quiet" onClick={() => go({ kind: "index" })}>
-          Library
+          {t("nav.library")}
         </Button>
         {/* Where this book is read aloud into a file of its own: which voice,
           * what it would cost, how far the rendering has got, and the two ways
@@ -181,7 +178,7 @@ export function Furniture({
           * we set — a scanned page has no words to hand a voice. */}
         {reflowed && (
           <Button tone="quiet" onClick={() => go({ kind: "studio", bookId, from: "reader" })}>
-            Audiobook
+            {t("action.audiobook")}
           </Button>
         )}
         {/* A voice the reader cannot see the start of does not exist. It is
@@ -189,7 +186,7 @@ export function Furniture({
           * book rather than leaving it. */}
         {onAloud && (
           <Button tone="quiet" onClick={onAloud}>
-            {aloud ? "Stop reading aloud" : "Read aloud"}
+            {aloud ? t("action.stopReadingAloud") : t("action.readAloud")}
           </Button>
         )}
       </nav>

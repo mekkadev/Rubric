@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShell } from "../App";
+import { useLang, useLangSetting, type Words } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import { Button } from "../components/ui";
 import type { LogSummary } from "../types";
@@ -27,54 +28,48 @@ const MIN_LENGTH = 10;
 
 /* The engine keeps the log in Unix days — whole days counted in UTC — so every
  * date here is formatted in UTC too. Formatting in the local zone would move a
- * day's reading onto the day before it for anyone west of Greenwich. */
-const dateShort = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-});
-const dateFull = new Intl.DateTimeFormat(undefined, {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-  timeZone: "UTC",
-});
-const dayAndMonth = new Intl.DateTimeFormat(undefined, {
-  day: "numeric",
-  month: "long",
-  timeZone: "UTC",
-});
-const monthOnly = new Intl.DateTimeFormat(undefined, { month: "long", timeZone: "UTC" });
-const monthAndYear = new Intl.DateTimeFormat(undefined, {
-  month: "long",
-  year: "numeric",
-  timeZone: "UTC",
-});
-const weekdayShort = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
+ * day's reading onto the day before it for anyone west of Greenwich.
+ *
+ * lib/i18n.ts's `date` and `month` are the helpers for a moment in time; these
+ * four are the same idea pinned to UTC and cut short — a weekday's abbreviation,
+ * a day without its year — which that file does not offer and which a chart
+ * ruled in weeks needs. They are built against the tag the interface is
+ * speaking, so they change with the language like everything else. */
+interface Dates {
+  short: Intl.DateTimeFormat;
+  full: Intl.DateTimeFormat;
+  dayAndMonth: Intl.DateTimeFormat;
+  /** A day, its month and its year. The month standing alone is this with the
+   * day struck out; see `withoutDay`. */
+  dayMonthAndYear: Intl.DateTimeFormat;
+  /** Monday to Sunday, named as the week's own column heads. */
+  weekdays: string[];
+}
 
-/** Unix day 4 was a Monday, so the week's names start there. */
-const WEEKDAYS = Array.from({ length: 7 }, (_, index) =>
-  weekdayShort.format(new Date((4 + index) * DAY_MS)),
-);
-
-const WORDS = [
-  "no",
-  "one",
-  "two",
-  "three",
-  "four",
-  "five",
-  "six",
-  "seven",
-  "eight",
-  "nine",
-  "ten",
-  "eleven",
-  "twelve",
-];
-
-/** Small counts are spelled, as they are in a book; larger ones are figures. */
-const spell = (n: number) => WORDS[n] ?? String(n);
+function datesIn(tag: string): Dates {
+  const utc = { timeZone: "UTC" } as const;
+  const weekdayShort = new Intl.DateTimeFormat(tag, { weekday: "short", ...utc });
+  return {
+    short: new Intl.DateTimeFormat(tag, { day: "numeric", month: "short", ...utc }),
+    full: new Intl.DateTimeFormat(tag, {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      ...utc,
+    }),
+    dayAndMonth: new Intl.DateTimeFormat(tag, { day: "numeric", month: "long", ...utc }),
+    dayMonthAndYear: new Intl.DateTimeFormat(tag, {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      ...utc,
+    }),
+    // Unix day 4 was a Monday, so the week's names start there.
+    weekdays: Array.from({ length: 7 }, (_, index) =>
+      weekdayShort.format(new Date((4 + index) * DAY_MS)),
+    ),
+  };
+}
 
 const date = (day: number) => new Date(day * DAY_MS);
 
@@ -83,26 +78,55 @@ const weekdayOf = (day: number) => (((day + 3) % 7) + 7) % 7;
 
 const weekStart = (day: number) => day - weekdayOf(day);
 
-function plainMinutes(minutes: number): string {
-  return minutes === 1 ? "a minute" : `${minutes} minutes`;
+/** Minutes, said the way a person says a length of time out loud. */
+const spoken = (w: Words, minutes: number) => w.duration(minutes * 60);
+
+/**
+ * A date with its day struck out, so that what is left is the month in the form
+ * a date puts it in.
+ *
+ * This exists for one word in one sentence. The log's opening says "since
+ * {when}", and in Russian «с» governs the genitive: «с 12 марта 2026 г.» is
+ * what Intl gives for a whole date and is right, but a month asked for on its
+ * own comes back nominative — «март 2026 г.» — and «с март 2026 г.» is the kind
+ * of mistake that tells a reader the application was written in another
+ * language. Asking for the whole date and dropping the day leaves «марта
+ * 2026 г.», which is the form the preposition wants. English and German spell
+ * the month the same either way, so nothing changes for them.
+ *
+ * The day's own separator goes with it — the space in "1 August", the ". " in
+ * "1. August" — and whatever punctuation is left standing at either end is
+ * trimmed. Russian's trailing "г." is not punctuation and stays.
+ */
+function withoutDay(format: Intl.DateTimeFormat, when: Date): string {
+  const parts = format.formatToParts(when);
+  const at = parts.findIndex((part) => part.type === "day");
+  if (at < 0) return parts.map((part) => part.value).join("");
+  const drop = new Set([at]);
+  // The literal that belonged to the day: the one after it, or the one before
+  // where the day came last.
+  if (parts[at + 1]?.type === "literal") drop.add(at + 1);
+  else if (parts[at - 1]?.type === "literal") drop.add(at - 1);
+  return parts
+    .filter((_, index) => !drop.has(index))
+    .map((part) => part.value)
+    .join("")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s.,]+/, "")
+    .replace(/[\s,]+$/, "");
 }
 
-function duration(minutes: number): string {
-  if (minutes < 60) return plainMinutes(minutes);
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  if (hours > 1) return `${hours} hours`;
-  return rest === 0 ? "an hour" : `an hour and ${plainMinutes(rest)}`;
-}
-
-function since(earliest: number, today: number): string {
+/** How far back the record goes, cut to what still tells the reader something:
+ * a month and its year across a year boundary, a day and its month inside the
+ * month itself, the month alone in between. */
+function since(dates: Dates, earliest: number, today: number): string {
   const first = date(earliest);
   const now = date(today);
   if (first.getUTCFullYear() !== now.getUTCFullYear()) {
-    return `since ${monthAndYear.format(first)}`;
+    return withoutDay(dates.dayMonthAndYear, first);
   }
-  if (first.getUTCMonth() === now.getUTCMonth()) return `since ${dayAndMonth.format(first)}`;
-  return `since ${monthOnly.format(first)}`;
+  if (first.getUTCMonth() === now.getUTCMonth()) return dates.dayAndMonth.format(first);
+  return withoutDay(dates.dayAndMonth, first);
 }
 
 interface Week {
@@ -170,20 +194,31 @@ function chartOf(days: LogSummary["days"], today: number): Chart | null {
   };
 }
 
-/** What the reader has done, in one sentence. */
-function opening(log: LogSummary, earliest: number, today: number): string {
-  const clauses = [`You have read for ${duration(log.total_minutes)} ${since(earliest, today)}`];
-  if (log.books_started === 1) clauses.push("in one book");
-  else if (log.books_started > 1) clauses.push(`across ${spell(log.books_started)} books`);
-  if (log.books_finished > 0) clauses.push(`and finished ${spell(log.books_finished)}`);
-  else if (log.books_started === 1) clauses.push("and not finished it yet");
-  else if (log.books_started > 1) clauses.push("and finished none of them yet");
-  return `${clauses.join(", ")}.`;
+/* What the reader has done.
+ *
+ * Two sentences rather than one built from clauses. English can hang "across
+ * four books, and finished one of them" off a comma; German puts the verb where
+ * German puts it and Russian declines the noun after the numeral, and neither
+ * survives being assembled here. Each shape the sentence takes is a whole key
+ * in the catalogue and chooses its own plural. */
+function opening(w: Words, dates: Dates, log: LogSummary, earliest: number, today: number): string {
+  const said = w.t("log.since", { when: since(dates, earliest, today) });
+  const duration = spoken(w, log.total_minutes);
+  if (log.books_started === 0) return w.t("log.totalOnly", { duration, since: said });
+
+  const total = w.t("log.total", { duration, since: said, count: log.books_started });
+  const rest =
+    log.books_finished > 0
+      ? w.t("log.finished", { count: log.books_finished })
+      : w.t(log.books_started === 1 ? "log.finishedNone.one" : "log.finishedNone.many");
+  return `${total} ${rest}`;
 }
 
-function cellLabel(day: number, minutes: number, today: number): string {
-  const when = day === today ? "Today" : dateFull.format(date(day));
-  return minutes > 0 ? `${when}, ${plainMinutes(minutes)}` : `${when}, no reading`;
+function cellLabel(w: Words, dates: Dates, day: number, minutes: number, today: number): string {
+  const when = day === today ? w.t("log.todayWord") : dates.full.format(date(day));
+  return minutes > 0
+    ? w.t("log.cell", { when, duration: spoken(w, minutes) })
+    : w.t("log.cellNone", { when });
 }
 
 export interface LogProps {
@@ -194,7 +229,12 @@ export interface LogProps {
 }
 
 export function Log({ bookId = null, onClose }: LogProps) {
-  const { go } = useShell();
+  const { go, settings } = useShell();
+  /* The interface's language, settled by the page in front. See Index.tsx. */
+  useLangSetting(settings.lang);
+  const w = useLang();
+  const { t } = w;
+  const dates = useMemo(() => datesIn(w.tag), [w.tag]);
   const [log, setLog] = useState<LogSummary | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -240,22 +280,20 @@ export function Log({ bookId = null, onClose }: LogProps) {
 
   const asides: string[] = [];
   if (log && chart) {
-    if (log.streak > 1) asides.push(`The longest unbroken run is ${spell(log.streak)} days.`);
+    if (log.streak > 1) asides.push(t("log.streak", { count: log.streak }));
     if (chart.todayMinutes > 0) {
-      asides.push(`Today you have read for ${plainMinutes(chart.todayMinutes)}.`);
+      asides.push(t("log.today", { duration: spoken(w, chart.todayMinutes) }));
     } else if (chart.todayShown) {
-      asides.push("Nothing read today yet.");
+      asides.push(t("log.todayNone"));
     }
   }
 
   const caption = chart
     ? [
-        "Each line is a week, Monday to Sunday.",
-        `The longest day here is ${plainMinutes(chart.longest)}, and runs the full width of its column.`,
-        chart.todayMinutes > 0 ? "Today is the red rule." : null,
-        chart.capped
-          ? `Only the last ${MAX_WEEKS} weeks are drawn; the sentence above counts every one.`
-          : null,
+        t("log.caption.weeks"),
+        t("log.caption.longest", { duration: spoken(w, chart.longest) }),
+        chart.todayMinutes > 0 ? t("log.caption.today") : null,
+        chart.capped ? t("log.caption.capped", { count: MAX_WEEKS }) : null,
       ]
         .filter((line): line is string => line !== null)
         .join(" ")
@@ -266,23 +304,19 @@ export function Log({ bookId = null, onClose }: LogProps) {
       {/* Nothing on this page can be pressed except the way out, so the way
         * out is the one control, and it names where it leads. */}
       <div className="log__head">
-        <h1 className="furniture log__title">reading log</h1>
+        <h1 className="furniture log__title">{t("log.title")}</h1>
         <Button tone="secondary" onClick={leave}>
-          {bookId ? "Back to the book" : "Back to the library"}
+          {t(bookId ? "action.backToBook" : "action.backToLibrary")}
         </Button>
       </div>
 
-      {failed && <p className="log__prose">The log could not be read.</p>}
+      {failed && <p className="log__prose">{t("log.failed")}</p>}
 
-      {log && !chart && (
-        <p className="log__prose">
-          Nothing recorded yet. Reading is counted while a book is open.
-        </p>
-      )}
+      {log && !chart && <p className="log__prose">{t("log.none")}</p>}
 
       {log && chart && (
         <>
-          <p className="log__prose">{opening(log, chart.earliest, today)}</p>
+          <p className="log__prose">{opening(w, dates, log, chart.earliest, today)}</p>
           {asides.length > 0 && <p className="log__aside">{asides.join(" ")}</p>}
 
           <table className="log__weeks">
@@ -295,15 +329,15 @@ export function Log({ bookId = null, onClose }: LogProps) {
             <thead>
               <tr>
                 <th scope="col" className="furniture log__corner">
-                  week
+                  {t("log.column.week")}
                 </th>
-                {WEEKDAYS.map((name, index) => (
+                {dates.weekdays.map((name, index) => (
                   <th key={index} scope="col" className="furniture log__weekday">
                     {name}
                   </th>
                 ))}
                 <th scope="col" className="furniture log__unit">
-                  minutes
+                  {t("log.column.minutes")}
                 </th>
               </tr>
             </thead>
@@ -311,10 +345,14 @@ export function Log({ bookId = null, onClose }: LogProps) {
               {chart.weeks.map((week) => (
                 <tr key={week.start}>
                   <th scope="row" className="log__label">
-                    {dateShort.format(date(week.start))}
+                    {dates.short.format(date(week.start))}
                   </th>
                   {week.days.map(({ day, minutes }) => (
-                    <td key={day} className="log__day" aria-label={cellLabel(day, minutes, today)}>
+                    <td
+                      key={day}
+                      className="log__day"
+                      aria-label={cellLabel(w, dates, day, minutes, today)}
+                    >
                       {minutes > 0 && (
                         <span
                           className="log__rule"
@@ -326,7 +364,7 @@ export function Log({ bookId = null, onClose }: LogProps) {
                       )}
                     </td>
                   ))}
-                  <td className="log__total">{week.total > 0 ? week.total : ""}</td>
+                  <td className="log__total">{week.total > 0 ? w.number(week.total) : ""}</td>
                 </tr>
               ))}
             </tbody>

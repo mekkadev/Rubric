@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onCommand, useShell } from "../App";
+import { useLang } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import { jumpTo } from "../lib/jump";
 import { STOCKS } from "../types";
@@ -86,6 +87,7 @@ type Scope = "all" | "contents";
 
 export function Palette() {
   const { view, go, settings, update } = useShell();
+  const { t } = useLang();
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState<Scope>("all");
   const [reading, setReading] = useState<string | null>(null);
@@ -244,13 +246,13 @@ export function Palette() {
     const chapters: Row[] =
       bookId && manifest
         ? manifest.chapter_titles.flatMap((title, index) => {
-            const words = title ?? `Chapter ${index + 1}`;
+            const words = title ?? t("book.chapterNumber", { number: index + 1 });
             if (!has(words)) return [];
             return [
               {
                 key: `chapter-${index}`,
                 words,
-                aside: "chapter",
+                aside: t("palette.kind.chapter"),
                 excerpt: null,
                 run: () => goToPlace(bookId, index, 0),
               },
@@ -262,13 +264,15 @@ export function Palette() {
 
     const places: Row[] = bookId
       ? kept.flatMap((bookmark) => {
-          const words = bookmark.label.trim() || `Chapter ${bookmark.chapter + 1}`;
+          const words =
+            bookmark.label.trim() ||
+            t("book.chapterNumber", { number: bookmark.chapter + 1 });
           if (!has(words)) return [];
           return [
             {
               key: `bookmark-${bookmark.id}`,
               words,
-              aside: "a place kept",
+              aside: t("palette.kind.placeKept"),
               excerpt: null,
               run: () => goToPlace(bookId, bookmark.chapter, bookmark.offset),
             },
@@ -307,40 +311,43 @@ export function Palette() {
       }
     };
 
-    command("settings", "", () => {
+    command(t("settings.title"), "", () => {
       dismiss();
       go({ kind: "settings", bookId });
     });
-    command("the reading log", "", () => {
+    command(t("palette.command.log"), "", () => {
       dismiss();
       go({ kind: "log", bookId });
     });
-    command("catalogues", "", () => {
+    command(t("catalogue.title"), "", () => {
       dismiss();
       go({ kind: "catalogue" });
     });
-    command("the colophon", "", () => {
+    command(t("palette.command.colophon"), "", () => {
       dismiss();
       go({ kind: "colophon", bookId });
     });
     if (bookId) {
-      command("quotations", "", () => {
+      command(t("quotations.title"), "", () => {
         dismiss();
         setReading(bookId);
       });
     }
     if (view.kind !== "index") {
-      command("the index", "", () => {
+      command(t("palette.command.index"), "", () => {
         dismiss();
         go({ kind: "index" });
       });
     }
-    // Every paper by name, so a reader who knows the one they want does not
-    // have to walk the settings screen to reach it.
+    /* Every paper by name, so a reader who knows the one they want does not
+     * have to walk the settings screen to reach it. The names stand as the
+     * catalogue sets them rather than being lowercased into the run of
+     * commands: a language that capitalises its nouns does not stop doing so
+     * because a list around it is set in lower case. */
     for (const stock of STOCKS) {
       command(
-        stock.name.toLowerCase(),
-        stock.key === settings.stock ? "paper stock, in use" : "paper stock",
+        t(`stock.${stock.key}`),
+        stock.key === settings.stock ? t("palette.stockInUse") : t("palette.stock"),
         () => {
           update({ stock: stock.key });
           dismiss();
@@ -363,6 +370,7 @@ export function Palette() {
     go,
     update,
     goToPlace,
+    t,
   ]);
 
   const active = rows.length === 0 ? -1 : Math.min(at, rows.length - 1);
@@ -414,10 +422,8 @@ export function Palette() {
         value={query}
         spellCheck={false}
         autoComplete="off"
-        placeholder={scope === "contents" ? "Contents" : "Find a chapter, a passage, a book"}
-        aria-label={
-          scope === "contents" ? "Find a chapter" : "Find a chapter, a passage, a book"
-        }
+        placeholder={scope === "contents" ? t("contents.name") : t("palette.find")}
+        aria-label={scope === "contents" ? t("palette.findChapter") : t("palette.find")}
         role="combobox"
         aria-expanded={rows.length > 0}
         aria-controls="palette-rows"
@@ -444,7 +450,12 @@ export function Palette() {
       />
 
       {rows.length > 0 && (
-        <div id="palette-rows" className="palette__rows" role="listbox" aria-label="Matches">
+        <div
+          id="palette-rows"
+          className="palette__rows"
+          role="listbox"
+          aria-label={t("palette.matches")}
+        >
           {rows.map((row, index) => (
             <Row
               key={row.key}

@@ -15,28 +15,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useShell } from "../App";
+import { useLang, type Words } from "../hooks/useLang";
 import { api } from "../lib/ipc";
 import type { Translation as Translated } from "../types";
 import { Button } from "./ui";
 import "../styles/selection.css";
 
-/** Where a key goes. The interface never asks for one: a sheet laid over a book
- * is no place to paste a credential, and the engine is what talks to the
- * service. If the engine names it differently, this sentence changes with
- * it. */
-const KEY_LOCATION =
-  "A key for a translation service is kept with the library, as translate_key.";
+/* Three sentences of ours live in the catalogue: where a key goes
+ * (`translation.keyLocation`), what is said when the service answers with
+ * nothing (`translation.nothing`), and what is said when a rejection carries no
+ * sentence of its own (`translation.refused`). The engine's own refusals are
+ * shown as they came. */
 
-/** Said when the service answers with nothing at all. */
-const NOTHING = "The service answered with nothing.";
-
-/** Said when a rejection carries no sentence of its own. */
-const REFUSED = "The passage was not translated.";
+type Failure = { key: string } | { engine: string };
 
 type State =
   | { kind: "working" }
   | { kind: "done"; result: Translated }
-  | { kind: "failed"; sentence: string };
+  | { kind: "failed"; sentence: Failure };
 
 export interface TranslationProps {
   /** The passage as it stands, in the book's own language. */
@@ -46,7 +42,10 @@ export interface TranslationProps {
 
 export function Translation({ text, onClose }: TranslationProps) {
   const { settings } = useShell();
+  const words = useLang();
+  const { t } = words;
   const to = settings.translateTo;
+  const into = nameOfLanguage(words, to);
   const [state, setState] = useState<State>({ kind: "working" });
   const sheetRef = useRef<HTMLDivElement | null>(null);
 
@@ -58,7 +57,7 @@ export function Translation({ text, onClose }: TranslationProps) {
       .then((result) => {
         if (!live) return;
         if (result.text.trim() === "") {
-          setState({ kind: "failed", sentence: NOTHING });
+          setState({ kind: "failed", sentence: { key: "translation.nothing" } });
           return;
         }
         setState({ kind: "done", result });
@@ -117,15 +116,17 @@ export function Translation({ text, onClose }: TranslationProps) {
         ref={sheetRef}
         tabIndex={-1}
         role="dialog"
-        aria-label={`Into ${nameOfLanguage(to)}`}
+        aria-label={t("translation.into", { language: into })}
       >
         <div className="translation__head">
-          <span className="translation__title furniture">Into {nameOfLanguage(to)}</span>
+          <span className="translation__title furniture">
+            {t("translation.into", { language: into })}
+          </span>
           {/* The way off the sheet, and the only thing on it that can be
             * pressed. A word with nothing round it was not enough to say so.
             * DESIGN §6b. */}
           <Button tone="quiet" onClick={onClose}>
-            Close
+            {t("action.close")}
           </Button>
         </div>
 
@@ -133,7 +134,9 @@ export function Translation({ text, onClose }: TranslationProps) {
 
         <div className="translation__result">
           {state.kind === "working" && (
-            <p className="translation__note">Asking for the passage in {nameOfLanguage(to)}.</p>
+            <p className="translation__note">
+              {t("translation.asking", { language: into })}
+            </p>
           )}
 
           {state.kind === "done" && (
@@ -141,14 +144,16 @@ export function Translation({ text, onClose }: TranslationProps) {
               <p className="translation__text" lang={to}>
                 {state.result.text}
               </p>
-              <p className="translation__service">{serviceLine(state.result)}</p>
+              <p className="translation__service">{serviceLine(words, state.result)}</p>
             </>
           )}
 
           {state.kind === "failed" && (
             <>
-              <p className="translation__text">{state.sentence}</p>
-              <p className="translation__service">{KEY_LOCATION}</p>
+              <p className="translation__text">
+                {"engine" in state.sentence ? state.sentence.engine : t(state.sentence.key)}
+              </p>
+              <p className="translation__service">{t("translation.keyLocation")}</p>
             </>
           )}
         </div>
@@ -158,26 +163,27 @@ export function Translation({ text, onClose }: TranslationProps) {
 }
 
 /** Who translated it, said plainly, and where it was translated from when the
- * service reported that too. */
-function serviceLine(result: Translated): string {
-  const from = result.from ? nameOfLanguage(result.from) : null;
+ * service reported that too. Two shapes, two whole keys: a language name at the
+ * head of a clause is not a language name in the middle of one. */
+function serviceLine(w: Words, result: Translated): string {
+  const from = result.from ? nameOfLanguage(w, result.from) : null;
   return from
-    ? `From ${from}, by ${result.service}.`
-    : `By ${result.service}.`;
+    ? w.t("translation.fromByService", { language: from, service: result.service })
+    : w.t("translation.byService", { service: result.service });
 }
 
 /** The engine's own sentence. It is written to be read, so it is shown as it
  * came; anything else that reaches here is not, and is replaced. */
-function sentenceOf(error: unknown): string {
+function sentenceOf(error: unknown): Failure {
   const raw =
     error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const sentence = raw.trim();
-  return sentence === "" ? REFUSED : sentence;
+  return sentence === "" ? { key: "translation.refused" } : { engine: sentence };
 }
 
-function nameOfLanguage(tag: string): string {
+function nameOfLanguage(w: Words, tag: string): string {
   try {
-    return new Intl.DisplayNames(undefined, { type: "language" }).of(tag) ?? tag;
+    return new Intl.DisplayNames(w.tag, { type: "language" }).of(tag) ?? tag;
   } catch {
     return tag;
   }
