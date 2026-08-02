@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/ipc";
-import type { Highlight } from "../types";
+import type { Highlight, MarkerInk } from "../types";
 
 export interface ChapterState {
   html: string;
@@ -59,11 +59,11 @@ export function useChapter(bookId: string | null, chapter: number): ChapterState
   }, [bookId, chapter]);
 
   const mark = useCallback(
-    (start: number, end: number, text: string) => {
+    (start: number, end: number, text: string, ink: MarkerInk = "rubric") => {
       if (!bookId || end <= start) return;
       void api()
         .then((engine) =>
-          engine.addHighlight({ book_id: bookId, chapter, start, end, text, note: null }),
+          engine.addHighlight({ book_id: bookId, chapter, start, end, text, note: null, ink }),
         )
         .then((made) => setMarks((current) => inChapter([...current, made], chapter)))
         .catch(() => undefined);

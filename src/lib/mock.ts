@@ -108,6 +108,7 @@ export function mockApi(): Api {
       end: 64,
       text: "Alice was beginning to get very tired of sitting by her sister",
       note: "The whole book is in this sentence.",
+      ink: "rubric",
       created_at: 1_754_100_000,
     },
   ];
@@ -153,7 +154,11 @@ export function mockApi(): Api {
     setProgress: async (_id: string, _progress: Progress) => undefined,
     highlights: async (bookId) => highlights.filter((h) => h.book_id === bookId),
     addHighlight: async (h) => {
-      const made: Highlight = { ...h, id: `h${highlights.length + 1}`, created_at: Date.now() / 1000 };
+      const made: Highlight = {
+        ...h,
+        id: `h${highlights.length + 1}`,
+        created_at: Date.now() / 1000,
+      };
       highlights.push(made);
       return made;
     },
@@ -247,5 +252,16 @@ export function mockApi(): Api {
       next: null,
     }),
     lookUp: async () => undefined,
+    setInk: async (id, ink) => {
+      const found = highlights.find((h) => h.id === id);
+      if (found) found.ink = ink;
+    },
+    translate: async (text, to) => ({
+      original: text,
+      from: "en",
+      to,
+      text: `[${to}] ${text}`,
+      service: "the fixture, which does not translate",
+    }),
   };
 }

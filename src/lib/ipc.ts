@@ -12,10 +12,12 @@ import type {
   Catalogue,
   Highlight,
   LogSummary,
+  MarkerInk,
   Progress,
   RawDocument,
   SearchHit,
   Settings,
+  Translation,
 } from "../types";
 
 export interface Api {
@@ -68,6 +70,13 @@ export interface Api {
 
   /** Hand a word to the system dictionary. macOS shows its own panel. */
   lookUp(word: string): Promise<void>;
+
+  /** Change the ink an existing mark is made in. */
+  setInk(highlightId: string, ink: MarkerInk): Promise<void>;
+
+  /** Translate a passage. Rejects with a plain sentence when no service is
+   * configured — never with a silent empty string. */
+  translate(text: string, to: string): Promise<Translation>;
 }
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -121,6 +130,8 @@ async function tauriApi(): Promise<Api> {
     catalogue: (url) => invoke("catalogue", { url }),
     catalogueSearch: (url, query) => invoke("catalogue_search", { url, query }),
     lookUp: (word) => invoke("look_up", { word }),
+    setInk: (highlightId, ink) => invoke("set_ink", { highlightId, ink }),
+    translate: (text, to) => invoke("translate", { text, to }),
   };
 }
 

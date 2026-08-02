@@ -24,9 +24,10 @@ antecedent is a component we do not need.
 | App convention | What we build instead | Antecedent |
 | --- | --- | --- |
 | Cover grid of cards | Typeset index, rules between entries | Publisher's catalogue |
-| Sidebar navigation | Running head + folio | Book page furniture |
+| Sidebar file tree | Contents, set as a book's contents page | Contents page |
 | Notes panel / drawer | Marginalia in the outer margin | Annotated codex |
-| Settings dialog | Colophon | Colophon |
+| Settings dialog | A sheet laid on the page | Tipped-in plate |
+| Single scrolling column | A spread: two pages and a gutter | An open book |
 | Progress bar | Folio + hairline rule | Page number |
 | Toast notifications | Nothing. The page just changes. | — |
 
@@ -35,8 +36,18 @@ antecedent is a component we do not need.
 ## 2. Character
 
 Quiet, dense, confident. Closer to a well-set hardback than to a productivity
-tool. The chrome is willing to disappear entirely — during reading, the only
-things on screen are the text, the folio, and the reader's own marks.
+tool.
+
+The first version of this document said the chrome should disappear entirely.
+That was tested and it failed: a reader who cannot see the way to the contents,
+the settings or the next page concludes the application has none. Revised, and
+the revision is the rule now — **the apparatus of a book is visible, because in
+a book it always is.** A codex shows you its contents page, its running heads,
+its folios, its ribbon and its margins at every moment. It hides nothing and it
+is not cluttered. That, not asceticism, is the standard.
+
+What disappears is only what a book does not have: nothing pulses, nothing
+floats, nothing announces itself.
 
 Bold direction over hedged minimalism: this is not "clean and minimal," it is
 *typographic*. Hairline rules, real optical alignment, and a single saturated
@@ -81,9 +92,26 @@ Three themes. Each is a paper stock, not a "mode".
 --rubric       #E8654A
 ```
 
+### Marker inks
+
+A scribe kept more than one ink. The reader may mark in four, and they are the
+four a rubricator actually had — named for the pigment, not for a hex code:
+
+```
+--ink-rubric    the vermilion above, and the default
+--ink-ochre     #B8860B light / #D9A441 dark
+--ink-verdigris #2F6B4F light / #4E9B77 dark
+--ink-azure     #2A4B8D light / #5B84D6 dark
+```
+
+They exist so a reader can separate an argument from a fact from a doubt, which
+is what people actually use colours for. They are applied as a wash behind the
+text at the same low opacity, never as text colour, and the interface itself
+still uses none of them.
+
 ### The rubric rule
 
-`--rubric` is the only saturated colour in the product. It marks **the reader's
+`--rubric` is the only saturated colour the *interface* may reach for. It marks **the reader's
 own traces and nothing else**: highlights, the current reading position, the
 bookmark, the note anchor in the margin.
 
@@ -186,12 +214,34 @@ numbered reference marks in the text; they do not become a sidebar or a modal.
 
 ---
 
+## 5b. The spread and the contents
+
+A book open on a desk is two pages, not one. Above a threshold width the
+reading view sets a **spread**: two columns, each with its own folio, divided
+by a **gutter** — and the gutter is real, not a gap. Inner margins are narrower
+than outer ones, so the type crowds the binding exactly as it does in print,
+and a hairline marks the fold. Below the threshold it is a single page. A turn
+moves two pages at once.
+
+The **contents** stand permanently along the leading edge: the cover, the title,
+the author, then the chapters, each with its folio and a leader of dots, the
+chapter in hand marked with the rubric. It is a contents page, so it is set in
+the reading face at index size — not a file tree, not a list of rows with
+disclosure arrows. It can be put away; it is shown by default, because a book's
+contents are not a secret.
+
+---
+
 ## 6. Surfaces
 
 - **No cards.** Nothing is a rounded rectangle with padding and a shadow.
+- **Sheets, not dialogs.** A panel that covers part of the page — settings, the
+  palette, a note — is a sheet of the same paper laid on top: opaque, square
+  cornered, one hairline at its edge, no shadow, no blur, no translucency. It
+  is on the page, not floating above it.
 - **No shadows.** Separation is achieved with hairline rules and whitespace.
-  The single exception is the book cover on hover, which casts a real object
-  shadow because it is a real object.
+  The single exception is the book cover, which casts a real object shadow
+  because it is a real object.
 - **Container nesting depth: 2 maximum.** Page → region. That is all.
 - Corner radius: `0` everywhere, except the application window itself (handled
   by macOS) and cover images (`2px`, matching a trimmed board).
@@ -266,6 +316,9 @@ Run against every screen before it is considered done. Any `yes` is a defect.
 10. Does any string begin with "Welcome" or contain a marketing adjective?
 11. Is a box shadow used on anything that is not a book cover?
 12. Do numbers shift horizontally when they change?
+13. Is any panel translucent, blurred, rounded, or drawn as a floating card?
+14. Is a marker ink used for anything the reader did not choose it for?
+15. Does the spread lack a real gutter — two columns merely side by side?
 
 ---
 
@@ -281,3 +334,11 @@ Recorded so they are not re-proposed:
   reading; fatiguing at book length.
 - **Cover-forward grid library.** Handsome for twelve books, unusable at two
   hundred, and identical to every media app ever shipped.
+- **The chrome that disappears entirely.** Built, shipped, and rejected in use:
+  with no visible contents, settings or page affordance, the application read
+  as unfinished, and every feature behind a keyboard shortcut counted as
+  missing. Restraint is not the same as hiding.
+- **Icon toolbars over the page.** The obvious way to make the apparatus
+  visible, and the reason every reader looks alike. Rubric names its actions in
+  words; a word is unambiguous, translatable, and searchable, and no one has to
+  learn what a particular glyph meant to a particular designer.

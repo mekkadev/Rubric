@@ -62,6 +62,17 @@ export interface BookManifest {
   progress: Progress | null;
 }
 
+/** The inks a reader may mark in. A scribe kept more than one; see DESIGN §3.
+ * The interface never uses any of them for itself. */
+export type MarkerInk = "rubric" | "ochre" | "verdigris" | "azure";
+
+export const INKS: readonly { key: MarkerInk; name: string }[] = [
+  { key: "rubric", name: "Vermilion" },
+  { key: "ochre", name: "Ochre" },
+  { key: "verdigris", name: "Verdigris" },
+  { key: "azure", name: "Azure" },
+];
+
 export interface Highlight {
   id: string;
   book_id: string;
@@ -70,6 +81,7 @@ export interface Highlight {
   end: number;
   text: string;
   note: string | null;
+  ink: MarkerInk;
   created_at: number;
 }
 
@@ -154,6 +166,14 @@ export interface Settings {
   speechRate: number;
   /** Voice identifier from the system, or null for its default. */
   speechVoice: string | null;
+  /** Two pages and a gutter when the window is wide enough for them. */
+  spread: boolean;
+  /** The contents stand along the leading edge. */
+  contents: boolean;
+  /** The ink a new mark is made in. */
+  ink: MarkerInk;
+  /** Language translations are asked for, as a BCP-47 tag. */
+  translateTo: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -171,6 +191,10 @@ export const DEFAULT_SETTINGS: Settings = {
   hideChrome: true,
   speechRate: 190,
   speechVoice: null,
+  spread: true,
+  contents: true,
+  ink: "rubric",
+  translateTo: "en",
 };
 
 /** A place kept, as distinct from a passage marked. In the interface this is a
@@ -222,4 +246,15 @@ export interface Catalogue {
 export interface RawDocument {
   mime: string;
   base64: string;
+}
+
+/** A passage and what another language makes of it. */
+export interface Translation {
+  original: string;
+  /** Detected source language, when the service reports one. */
+  from: string | null;
+  to: string;
+  text: string;
+  /** Who translated it, stated plainly under the result. */
+  service: string;
 }
