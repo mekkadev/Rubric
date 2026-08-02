@@ -16,7 +16,24 @@
  * Everything else on this page is apparatus: the ribbon at the head, the
  * marginalia and the author's footnotes in the outer margin, the line of
  * directions while a voice is reading aloud, and at the foot the strip of words
- * that leads out of the book. */
+ * that leads out of the book.
+ *
+ * There are two voices, and the page treats them as one thing. A book the
+ * studio has already rendered is listened to: whole chapters of audio with a
+ * table of timings, which is why it can be stepped by sentences, slept to and
+ * followed exactly. A book that has not been rendered — or a chapter of it that
+ * has not — is read by the system synthesiser as it goes. READ ALOUD starts
+ * whichever of the two this chapter has, and the sentence being spoken is
+ * washed in the text either way.
+ *
+ * The two voices count characters differently, and the page is where that is
+ * settled. Every offset on this page — the anchor, a selection, a mark — is an
+ * offset into the chapter's text nodes as the reading surfaces concatenate
+ * them. The engine's timings are offsets into the same chapter by
+ * core/src/sanitize.rs::text_of, which collapses runs of whitespace, so the two
+ * drift apart by the number of collapsed characters before a position. `offsets`
+ * below translates in both directions; nothing hands a position from one voice
+ * to the other without going through it. */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { onCommand, useShell } from "../App";
@@ -24,6 +41,7 @@ import { api } from "../lib/ipc";
 import { onJump } from "../lib/jump";
 import { Contents } from "../components/Contents";
 import { Folio } from "../components/Folio";
+import { Listening } from "../components/Listening";
 import {
   Footnote,
   forgetNotes,
@@ -48,8 +66,12 @@ import { Ribbon } from "../components/Ribbon";
 import { RunningHead } from "../components/RunningHead";
 import { Scroller } from "../components/Scroller";
 import { Selection } from "../components/Selection";
-import { Speech } from "../components/Speech";
 import { useChapter } from "../hooks/useChapter";
+import {
+  markNarrated,
+  useNarration,
+  type NarrationState,
+} from "../hooks/useNarration";
 import { markSpoken, useSpeech } from "../hooks/useSpeech";
 import type { Bookmark, BookManifest, Format, Highlight, MarkerInk } from "../types";
 import "../styles/reader.css";
@@ -152,6 +174,11 @@ export function Reader({ bookId }: { bookId: string }) {
   const anchorRef = useRef(0);
   const manifestRef = useRef<BookManifest | null>(null);
   const savedAt = useRef(0);
+  /* The rendered voice, held so that the turning, the foot strip and the
+   * selection line can all reach the current one without being rebuilt every
+   * time it reports a new position — which, while a book is being listened to,
+   * is four times a second. */
+  const narrationRef = useRef<NarrationState | null>(null);
 
   const format = manifest?.format ?? null;
   const fixed = format !== null && FIXED.includes(format);
@@ -206,6 +233,13 @@ export function Reader({ bookId }: { bookId: string }) {
     setPage(target);
   }, []);
 
+  /* The reader moved the page themselves. While a rendered voice is reading,
+   * the page follows it; a hand on the page is the reader saying they want it,
+   * and it stops following until they ask for it back. It is called from the
+   * hand-driven turns only — never from the turn the voice itself causes, or
+   * the page would take itself away from the voice on the first sentence. */
+  const byHand = useCallback(() => narrationRef.current?.unfollow(), []);
+
   const stepChapter = useCallback((delta: number) => {
     const next = chapterRef.current + delta;
     if (next < 0 || next >= chaptersRef.current) return;
@@ -218,12 +252,13 @@ export function Reader({ bookId }: { bookId: string }) {
 
   const turn = useCallback(
     (delta: number) => {
+      byHand();
       const next = pageRef.current + delta;
       if (next < 0) return stepChapter(-1);
       if (next >= pagesRef.current) return stepChapter(1);
       goToPage(next);
     },
-    [goToPage, stepChapter],
+    [byHand, goToPage, stepChapter],
   );
 
   // A jump from the palette or the quotations, arriving while this page is
@@ -234,6 +269,7 @@ export function Reader({ bookId }: { bookId: string }) {
     () =>
       onJump((jump) => {
         if (jump.bookId !== bookId) return;
+        byHand();
         const target = Math.max(0, Math.min(jump.chapter, chaptersRef.current - 1));
         anchorRef.current = jump.offset;
         if (target !== chapterRef.current) {
@@ -244,7 +280,7 @@ export function Reader({ bookId }: { bookId: string }) {
         const at = pager.current?.pageForOffset(jump.offset) ?? 0;
         goToPage(Math.max(0, Math.min(at, pagesRef.current - 1)));
       }),
-    [bookId, goToPage],
+    [bookId, byHand, goToPage],
   );
 
   const onLayout = useCallback(
@@ -364,6 +400,35 @@ export function Reader({ bookId }: { bookId: string }) {
   const speechRef = useRef(speech);
   speechRef.current = speech;
 
+  /* The two coordinates this page has to hold at once. Rebuilt with the
+   * chapter, and read through a ref by the handlers the rendered voice calls. */
+  const offsets = useMemo(() => offsetsOf(loading ? "" : html), [html, loading]);
+  const offsetsRef = useRef<Offsets | null>(offsets);
+  offsetsRef.current = offsets;
+
+  /* The rendered voice. It is asked for on every chapter of every book: the
+   * answer is what says whether this chapter has audio, and a chapter that has
+   * none simply falls back to the live one. A book still being rendered has
+   * some chapters and not others, which is why this is per chapter and not per
+   * book. */
+  const narration = useNarration({
+    bookId: manifest && !fixed ? bookId : null,
+    chapter,
+    chapters: chaptersRef.current,
+    html: loading ? "" : html,
+    onChapter: (next) => {
+      anchorRef.current = 0;
+      chapterRef.current = next;
+      setChapter(next);
+    },
+    onOffset: (spoken) => {
+      const at = pager.current?.pageForOffset(toPage(offsetsRef.current, spoken)) ?? 0;
+      goToPage(Math.max(0, Math.min(at, pagesRef.current - 1)));
+    },
+  });
+
+  narrationRef.current = narration;
+
   /** Take the offer: the passage becomes one of the reader's marks, in the ink
    * the offer was pressed in. A mark replaces the selection it was made from,
    * so the selection goes with it. */
@@ -390,28 +455,63 @@ export function Reader({ bookId }: { bookId: string }) {
 
   const dismiss = useCallback(() => setOffer(null), []);
 
-  const aloud = useCallback(() => {
+  /** Whichever voice this chapter has: the rendered one where the studio has
+   * made it, and the system's own where it has not. One word starts and stops
+   * both, because to a reader they are the same errand. */
+  const readAloud = useCallback((from: number) => {
+    const listen = narrationRef.current;
     const voice = speechRef.current;
-    if (voice.speaking) voice.stop();
-    else voice.start(anchorRef.current);
+    if (listen?.listening) {
+      listen.stop();
+      return;
+    }
+    if (voice.speaking) {
+      voice.stop();
+      return;
+    }
+    if (listen?.rendered) listen.start(toSpoken(offsetsRef.current, from));
+    else if (voice.available) voice.start(from);
   }, []);
 
+  const aloud = useCallback(() => readAloud(anchorRef.current), [readAloud]);
+
   /** Read aloud from the passage in hand rather than from the top of the page:
-   * the reader pointed at where they wanted the voice to begin. */
+   * the reader pointed at where they wanted the voice to begin. A rendered book
+   * is seeked to that sentence; an unrendered one is spoken from it. */
   const speakFrom = useCallback((taken: Selected) => {
-    speechRef.current.start(taken.start);
+    const listen = narrationRef.current;
+    const voice = speechRef.current;
+    // Whichever one is asked for, the other stops. Two voices reading the same
+    // book at once out of the same machine is the worst thing this can do, and
+    // it is one line to make impossible.
+    if (listen?.rendered) {
+      if (voice.speaking) voice.stop();
+      listen.start(toSpoken(offsetsRef.current, taken.start));
+      return;
+    }
+    if (listen?.listening) listen.stop();
+    voice.start(taken.start);
   }, []);
 
   // What the menu bar asks for that only this page can do.
   useEffect(() => onCommand((command) => command === "speech" && aloud()), [aloud]);
 
-  // The sentence being spoken is washed in the text itself, through the custom
-  // highlight registry — no node is touched, so the offsets everything on this
-  // page is measured in cannot move under it.
+  /* The sentence being spoken is washed in the text itself, through the custom
+   * highlight registry — no node is touched, so the offsets everything on this
+   * page is measured in cannot move under it.
+   *
+   * The two voices paint the same registry entry, so they cannot both mark the
+   * page, and each is asked in its own coordinate: the rendered voice's span is
+   * an offset into the collapsed text and is washed by `markNarrated`, the live
+   * voice's into the surface's own and by `markSpoken`. Where nothing is
+   * speaking, `markSpoken` with no sentence is what takes the wash off. */
+  const listening = narration.rendered && narration.listening;
+
   useEffect(() => {
     const flow = rootRef.current?.querySelector<HTMLElement>(".reader__flow") ?? null;
-    markSpoken(flow, speech.sentence);
-  }, [speech.sentence]);
+    if (listening) markNarrated(flow, narration.sentence);
+    else markSpoken(flow, speech.sentence);
+  }, [listening, narration.sentence, speech.sentence]);
 
   useEffect(() => () => markSpoken(null, null), []);
 
@@ -443,9 +543,11 @@ export function Reader({ bookId }: { bookId: string }) {
           turn(event.shiftKey ? -1 : 1);
           break;
         case "Home":
+          byHand();
           goToPage(0);
           break;
         case "End":
+          byHand();
           goToPage(Math.max(0, pagesRef.current - 1));
           break;
         default:
@@ -455,7 +557,7 @@ export function Reader({ bookId }: { bookId: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [turn, goToPage, go, fixed]);
+  }, [turn, byHand, goToPage, go, fixed]);
 
   // Everything that is not the keyboard: two fingers across the trackpad, a
   // mouse wheel, and the back and forward buttons on the side of a mouse.
@@ -801,9 +903,19 @@ export function Reader({ bookId }: { bookId: string }) {
 
         {/* The notes row holds one thing at a time: the voice's line while it
           * is reading, otherwise the apparatus for a page with no margin to
-          * set it in. */}
-        {speech.speaking ? (
-          <Speech speech={speech} lang={manifest?.meta.language ?? null} />
+          * set it in.
+          *
+          * One component draws both voices. Given a rendered reading it sets
+          * its own line — the sentence, and the words that pause it, step it,
+          * slow it and sleep to it; given none it stands aside for the live
+          * voice's shorter line, which is the fallback stated in its own
+          * documentation. */}
+        {listening || speech.speaking ? (
+          <Listening
+            narration={narration}
+            speech={speech.available ? speech : undefined}
+            lang={manifest?.meta.language ?? null}
+          />
         ) : (
           !inMargin &&
           marginalia.length > 0 && <Marginalia notes={marginalia} collapsed onNote={annotate} />
@@ -815,8 +927,8 @@ export function Reader({ bookId }: { bookId: string }) {
 
         <Furniture
           bookId={bookId}
-          aloud={speech.available ? speech.speaking : undefined}
-          onAloud={speech.available ? aloud : undefined}
+          aloud={narration.listening || speech.speaking}
+          onAloud={narration.rendered || speech.available ? aloud : undefined}
         >
           <Folio
             page={page + 1}
@@ -834,7 +946,7 @@ export function Reader({ bookId }: { bookId: string }) {
             selected={offer}
             onMark={keep}
             onNote={inMargin ? keepAndWrite : undefined}
-            onSpeak={speech.available ? speakFrom : undefined}
+            onSpeak={narration.rendered || speech.available ? speakFrom : undefined}
             onDismiss={dismiss}
           />
         )}
@@ -960,6 +1072,157 @@ function textOf(html: string): string {
   } catch {
     return "";
   }
+}
+
+/* ---- The two coordinates ------------------------------------------------- */
+
+/* A position in a chapter is a character offset, and the product counts those
+ * characters two ways.
+ *
+ * The reading surfaces — and therefore the anchor, every mark, every place kept
+ * and every selection — count the chapter's text nodes as they stand, whitespace
+ * and all: `Paginator.buildMap` concatenates them and measures against that
+ * string. The engine counts by `core/src/sanitize.rs::text_of`, which collapses
+ * every run of ASCII whitespace to one space and treats a block boundary as
+ * whitespace; the narration's timings, and so the sentence the rendered voice
+ * is speaking, are written in that one.
+ *
+ * The two agree at the start of a chapter and drift apart by one character for
+ * every whitespace character the collapse threw away — which in a chapter set
+ * with indented markup is hundreds, so a position handed across untranslated
+ * lands paragraphs from where it was meant to. This is the translation, built
+ * once per chapter by walking the chapter's own markup the way each of them
+ * walks it.
+ *
+ * It is done here, on the page that holds both voices, because this is the only
+ * place a position crosses between them. Neither counting is wrong and neither
+ * is going to change: the surfaces need node offsets to put a range on the
+ * screen, and the engine needs a coordinate that does not depend on how the
+ * publisher indented their HTML. */
+interface Offsets {
+  /** For each surface offset, the engine offset at the same place. */
+  spoken: number[];
+  /** For each engine offset, the surface offset at the same place. */
+  page: number[];
+}
+
+/** Elements whose contents `text_of` does not count as the book's text. Mirrors
+ * the list in core/src/sanitize.rs, as src/hooks/useNarration.ts mirrors it. */
+const UNSPOKEN = new Set([
+  "SCRIPT", "STYLE", "HEAD", "TITLE", "TEMPLATE", "NOSCRIPT", "SVG", "MATH", "CANVAS",
+  "SELECT", "TEXTAREA", "BUTTON",
+]);
+
+/** The block elements whose edges count as whitespace. Same list, same source. */
+const BLOCKS = new Set([
+  "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BR", "CAPTION", "COL", "COLGROUP", "DD",
+  "DETAILS", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3",
+  "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION",
+  "SUMMARY", "TABLE", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR",
+]);
+
+/** ASCII whitespace, which is what the collapse eats. U+00A0 is a character and
+ * survives, so this is an explicit set rather than \s. */
+const ASCII_SPACE = new Set([" ", "\t", "\n", "\r", "\f"]);
+
+interface Walked {
+  spoken: number[];
+  page: number[];
+  /** Characters emitted in the engine's coordinate so far. */
+  out: number;
+  /** A collapsed run of whitespace is owed a single space before the next
+   * character, exactly as `text_of` owes it. */
+  pending: boolean;
+}
+
+/** The translation for a chapter, or null where there is no chapter yet. */
+function offsetsOf(html: string): Offsets | null {
+  if (!html || typeof document === "undefined") return null;
+  try {
+    const inert = document.implementation.createHTMLDocument("");
+    inert.body.innerHTML = html;
+    const walked: Walked = { spoken: [], page: [], out: 0, pending: false };
+    walkOffsets(inert.body, walked);
+    // One past the end of each, so an offset at the very end of a chapter — a
+    // page anchor clamped there by a backward step — still translates.
+    walked.spoken.push(walked.out);
+    walked.page.push(walked.spoken.length - 1);
+    return { spoken: walked.spoken, page: walked.page };
+  } catch {
+    return null;
+  }
+}
+
+function walkOffsets(node: Node, walked: Walked): void {
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const data = (child as Text).data;
+      for (let i = 0; i < data.length; i++) {
+        const character = data[i] ?? "";
+        if (ASCII_SPACE.has(character)) {
+          // Thrown away by the collapse: it stands at whatever the engine has
+          // reached, so a position on it reads as the next spoken character.
+          walked.spoken.push(walked.out);
+          if (walked.out > 0) walked.pending = true;
+          continue;
+        }
+        if (walked.pending && walked.out > 0) {
+          // The one space the collapse puts back belongs to no character of the
+          // markup; it is answered by the character that follows it.
+          walked.page.push(walked.spoken.length);
+          walked.out += 1;
+        }
+        walked.pending = false;
+        walked.page.push(walked.spoken.length);
+        walked.spoken.push(walked.out);
+        walked.out += 1;
+      }
+      continue;
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    const element = child as Element;
+    const tag = element.tagName.toUpperCase();
+    if (UNSPOKEN.has(tag)) {
+      // Not the book's text to the engine, but still characters the surfaces
+      // count, so the walk goes on and every one of them maps to this point.
+      countSkipped(element, walked);
+      walked.pending = true;
+      continue;
+    }
+    if (BLOCKS.has(tag)) walked.pending = true;
+    walkOffsets(element, walked);
+    if (BLOCKS.has(tag)) walked.pending = true;
+  }
+}
+
+/** Characters inside an element the engine does not read. They exist in the
+ * surface's coordinate, so they take a place in the table; they all answer to
+ * the engine position the element stands at. */
+function countSkipped(node: Node, walked: Walked): void {
+  for (let child = node.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const length = (child as Text).data.length;
+      for (let i = 0; i < length; i++) walked.spoken.push(walked.out);
+      continue;
+    }
+    if (child.nodeType === Node.ELEMENT_NODE) countSkipped(child, walked);
+  }
+}
+
+/** A surface offset in the engine's coordinate. */
+function toSpoken(offsets: Offsets | null, offset: number): number {
+  const table = offsets?.spoken;
+  if (!table || table.length === 0) return offset;
+  const at = Math.max(0, Math.min(Math.round(offset), table.length - 1));
+  return table[at] ?? 0;
+}
+
+/** An engine offset in the surface's coordinate. */
+function toPage(offsets: Offsets | null, offset: number): number {
+  const table = offsets?.page;
+  if (!table || table.length === 0) return offset;
+  const at = Math.max(0, Math.min(Math.round(offset), table.length - 1));
+  return table[at] ?? 0;
 }
 
 /** The first words of a page, which is what a place kept there is called. */

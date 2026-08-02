@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The reading window: the core APIs the interface is built on, the file panel it opens to add a book, and the two window commands a hidden title bar needs — dragging the window by its own header, and naming it after the book being read.",
+  "description": "The reading window: the core APIs the interface is built on, the file panel it opens to add a book, and the two window commands a hidden title bar needs — dragging the window by its own header, and naming it after the book being read. Narration adds nothing here: every narration command is one of Rubric's own, which needs no permission, and a rendered chapter is served over Rubric's own audio scheme rather than read off disk, so neither the file system nor the asset protocol is opened to the page.",
   "windows": ["main"],
   "permissions": [
     "core:default",

@@ -34,10 +34,12 @@ import {
   STOCKS,
   type Face,
   type Flow,
+  type FootnoteSpeech,
   type MarkerInk,
   type NotesPlacement,
   type ResolvedStock,
   type Stock,
+  type Voice,
 } from "../types";
 import "../styles/settings.css";
 
@@ -78,6 +80,23 @@ const SIZE = { min: 15, max: 28, step: 1 };
 const MEASURE = { min: 48, max: 86, step: 1 };
 const LEADING = { min: 1.35, max: 2.0, step: 0.05 };
 const SPEECH_RATE = { min: 120, max: 320, step: 10 };
+
+/* The three silences, in milliseconds, held to the ranges the engine holds them
+ * to — src-tauri/src/commands.rs clamps a stored document to exactly these, so
+ * a value this sheet offers is a value that survives being written down.
+ *
+ * They are the difference between a robot and a reader. A synthesiser given two
+ * sentences with nothing between them runs them together, and no voice, however
+ * good, recovers from that. */
+const PAUSE_SENTENCE = { min: 0, max: 3_000, step: 50 };
+const PAUSE_PARAGRAPH = { min: 0, max: 5_000, step: 50 };
+const PAUSE_SECTION = { min: 0, max: 10_000, step: 100 };
+
+const FOOTNOTES: readonly { value: FootnoteSpeech; label: string }[] = [
+  { value: "skip", label: "left out" },
+  { value: "after", label: "read after the paragraph" },
+  { value: "inline", label: "read where the mark stands" },
+];
 
 const PARAGRAPH_SPACES: readonly { value: number; label: string }[] = [
   { value: 0, label: "none, indented instead" },
@@ -414,6 +433,49 @@ function useVoices(languages: readonly string[]): SpeechSynthesisVoice[] {
   }, [all, wanted]);
 }
 
+/** Every voice the engine can render a whole book with: the ones on this Mac,
+ * the ones it would fetch first, and the ones a service key has been kept for.
+ *
+ * Asked once, when the sheet is opened. The sheet only chooses among what is
+ * already there — fetching a voice, or keeping a key for one, is the studio's
+ * business, because both take a decision the reader has to be shown the size
+ * and the cost of. */
+function useNarrationVoices(): Voice[] {
+  const [voices, setVoices] = useState<Voice[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    void api()
+      .then((engine) => engine.voices())
+      .then((found) => {
+        if (live) setVoices(found);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  return voices;
+}
+
+const figures = new Intl.NumberFormat();
+
+/** A silence, as a row shows it. Milliseconds throughout rather than seconds
+ * past a thousand: one unit does not shimmer as the value crosses it. */
+function silence(value: number): string {
+  const whole = Math.max(0, Math.round(value));
+  return whole === 0 ? "none" : `${figures.format(whole)} milliseconds`;
+}
+
+/** A voice by name, and what it wants before it can speak. A voice that has to
+ * be fetched still stands in the list: it is a voice this machine can have,
+ * and hiding it is how a reader concludes there are none. */
+function voiceName(voice: Voice): string {
+  if (voice.download && !voice.download.installed) return `${voice.name}, to fetch`;
+  return voice.name;
+}
+
 interface Proof {
   /** The paragraphs to set, in the order they are on the page. */
   paragraphs: string[];
@@ -569,6 +631,28 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
       .filter((tag, index, list) => tag.length > 0 && list.indexOf(tag) === index);
   }, [language, proof]);
   const voices = useVoices(languages);
+  const rendering = useNarrationVoices();
+
+  /* The voice a whole book is rendered in, which is a different question from
+   * the voice this Mac speaks with as the reader follows along: one is a file
+   * made once and kept, the other is the synthesiser in the webview. They are
+   * two settings in types.ts for that reason and two rows here. */
+  const renderingOptions = useMemo(() => {
+    const options: { value: string | null; label: string }[] = [
+      // Short enough to stand in the value column without wrapping; a value
+      // that breaks over two right-aligned lines rags down the middle of the
+      // sheet. What it is best *for* is the language, which the note says.
+      { value: null, label: "the best for the book" },
+      ...rendering.map((voice) => ({ value: voice.id, label: voiceName(voice) })),
+    ];
+    // A voice chosen on another machine, or one whose key has since been taken
+    // away, still shows as the one in use rather than reading as the default.
+    const chosen = settings.voice;
+    if (chosen && !options.some((option) => option.value === chosen)) {
+      options.push({ value: chosen, label: chosen });
+    }
+    return options;
+  }, [rendering, settings.voice]);
 
   const voiceOptions = useMemo(() => {
     const options = [
@@ -981,11 +1065,23 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
             </div>
           )}
 
+          {/* Two voices and the preparation they share.
+            *
+            * The first three rows are the synthesiser in the window, which
+            * speaks a book as the reader follows it. The rest belong to a book
+            * rendered to audio in the studio: which voice it is read in, and
+            * how the text is prepared for it — what a footnote does to a
+            * reading, and the three silences.
+            *
+            * The silences are here rather than in the studio because they are
+            * the reader's own ear and hold for every book, which is what this
+            * sheet is for; the studio decides one book at a time. */}
           {tab === "speech" && (
             <div className="controls">
               <Control
                 kind="number"
                 label="Rate"
+                note="how fast this Mac speaks while you read along"
                 value={settings.speechRate}
                 min={SPEECH_RATE.min}
                 max={SPEECH_RATE.max}
@@ -995,7 +1091,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
               />
               <Control<string | null>
                 kind="choice"
-                label="Voice"
+                label="Speaking voice"
                 note={
                   voices.length > 0
                     ? "the voices this Mac has for these languages"
@@ -1009,6 +1105,58 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
                 <span className="control__label">Hear the paragraph above</span>
                 <span className="control__value">{speaking ? "stop" : "read it aloud"}</span>
               </button>
+              <Control<string | null>
+                kind="choice"
+                label="Narration voice"
+                note={
+                  rendering.length > 0
+                    ? "the voice a whole book is rendered in, in its own language; the studio is where one is fetched"
+                    : "no voice can render a book yet; the studio is where one is fetched"
+                }
+                value={settings.voice}
+                options={renderingOptions}
+                onChange={(voice) => update({ voice })}
+              />
+              <Control<FootnoteSpeech>
+                kind="choice"
+                label="Footnotes"
+                note="what the author's notes do to a reading aloud"
+                value={settings.footnoteSpeech}
+                options={FOOTNOTES}
+                onChange={(footnoteSpeech) => update({ footnoteSpeech })}
+              />
+              <Control
+                kind="number"
+                label="After a sentence"
+                note="the breath between one sentence and the next"
+                value={settings.pauseSentence}
+                min={PAUSE_SENTENCE.min}
+                max={PAUSE_SENTENCE.max}
+                step={PAUSE_SENTENCE.step}
+                format={silence}
+                onChange={(pauseSentence) => update({ pauseSentence })}
+              />
+              <Control
+                kind="number"
+                label="After a paragraph"
+                value={settings.pauseParagraph}
+                min={PAUSE_PARAGRAPH.min}
+                max={PAUSE_PARAGRAPH.max}
+                step={PAUSE_PARAGRAPH.step}
+                format={silence}
+                onChange={(pauseParagraph) => update({ pauseParagraph })}
+              />
+              <Control
+                kind="number"
+                label="After a section"
+                note="and before and after a heading, and at a scene break"
+                value={settings.pauseSection}
+                min={PAUSE_SECTION.min}
+                max={PAUSE_SECTION.max}
+                step={PAUSE_SECTION.step}
+                format={silence}
+                onChange={(pauseSection) => update({ pauseSection })}
+              />
             </div>
           )}
         </div>

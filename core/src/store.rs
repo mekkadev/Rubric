@@ -8,6 +8,8 @@ use crate::model::{
     BookManifest, BookMeta, BookSummary, Bookmark, Format, Highlight, LogDay, LogSummary,
     MarkerInk, ParsedBook, Progress, SearchHit, TocEntry,
 };
+use crate::narrate::studio::{NarrationState, NarrationStatus, Timing};
+use crate::narrate::voice::Pcm;
 use crate::sanitize::{rewrite_refs, text_of};
 use crate::{Error, Result};
 use base64::Engine;
@@ -116,6 +118,54 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
+-- One chapter read aloud. `samples` is signed 16-bit mono, little-endian, at
+-- `rate` — the one audio format that crosses any boundary in this crate. Kept
+-- inside the library file rather than beside it, so a reader's audiobook copies
+-- to another machine with their books and is deleted with them.
+CREATE TABLE IF NOT EXISTS narration (
+    book_id     TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    chapter     INTEGER NOT NULL,
+    voice       TEXT NOT NULL,
+    samples     BLOB NOT NULL,
+    rate        INTEGER NOT NULL,
+    seconds     REAL NOT NULL,
+    rendered_at INTEGER NOT NULL,
+    PRIMARY KEY (book_id, chapter)
+);
+
+-- Where every spoken span sits, in both coordinates at once: "start" and "end"
+-- are characters into the chapter's visible text, `at` and `seconds` are into
+-- its audio. This table is what lets the page follow the voice and the voice
+-- resume from where the eye stopped.
+CREATE TABLE IF NOT EXISTS narration_timing (
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    chapter INTEGER NOT NULL,
+    idx     INTEGER NOT NULL,
+    "start" INTEGER NOT NULL,
+    "end"   INTEGER NOT NULL,
+    at      REAL NOT NULL,
+    seconds REAL NOT NULL,
+    PRIMARY KEY (book_id, chapter, idx)
+);
+
+CREATE TABLE IF NOT EXISTS narration_state (
+    book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+    state   TEXT NOT NULL,
+    voice   TEXT,
+    done    INTEGER NOT NULL,
+    total   INTEGER NOT NULL,
+    seconds REAL NOT NULL,
+    message TEXT
+);
+
+-- Keys for services the reader signed up to. Kept apart from `settings`
+-- because settings are handed to the interface whole and these never are: they
+-- are written by name, read by name, and no method in this file lists them.
+CREATE TABLE IF NOT EXISTS secrets (
+    name  TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS chapter_search
     USING fts5(text, content='', tokenize='unicode61 remove_diacritics 2');
 
@@ -153,7 +203,7 @@ const ADDED_COLUMNS: [(&str, &str, &str); 1] = [(
 /// `IF NOT EXISTS`, so a library file written by an earlier version opens,
 /// gains the new tables, and keeps everything it already held; anything that
 /// cannot be expressed that way is in [`ADDED_COLUMNS`].
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 /// Progress at or past which a book counts as finished in the reading log.
 /// Books end in acknowledgements and indexes that nobody reads to the last
@@ -186,6 +236,18 @@ type Hit = (i64, String, String, usize, Option<String>, String);
 /// An open library.
 pub struct Library {
     conn: rusqlite::Connection,
+}
+
+/// What is known about a rendered chapter without its samples: the row in
+/// `narration` with the audio left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rendered {
+    /// The voice that read it, so a book asked for in another voice is known to
+    /// need rendering again.
+    pub voice: String,
+    pub rate: u32,
+    pub seconds: f64,
+    pub rendered_at: i64,
 }
 
 impl Library {
@@ -407,6 +469,21 @@ impl Library {
             };
             Some(resolved.unwrap_or_else(|| reference.to_string()))
         }))
+    }
+
+    /// One chapter's HTML exactly as it was stored, with its `res:` references
+    /// left alone.
+    ///
+    /// [`Library::chapter_html`] is for the reading page and inlines every
+    /// image the chapter names, which for a plate-heavy book is megabytes of
+    /// base64. Narration reads the words and never looks at the pictures, so it
+    /// asks for this instead.
+    pub fn chapter_source(&self, id: &str, index: usize) -> Result<String> {
+        self.conn
+            .prepare_cached("SELECT html FROM chapters WHERE book_id = ?1 AND idx = ?2")?
+            .query_row(params![id, index as i64], |row| row.get(0))
+            .optional()?
+            .ok_or(Error::NoSuchBook)
     }
 
     /// Cover image as `(mime, bytes)`.
@@ -773,6 +850,292 @@ impl Library {
         Ok(())
     }
 
+    /* ---- Narration ------------------------------------------------------ */
+
+    /// What is known about a rendered chapter without reading its audio back:
+    /// which voice made it, at what rate, how long it is. Every question the
+    /// studio asks before deciding whether to render a chapter again is
+    /// answered from here, so a resumed book does not pull megabytes of samples
+    /// off disk to look at them.
+    pub fn narration(&self, book_id: &str, chapter: usize) -> Result<Option<Rendered>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT voice, rate, seconds, rendered_at FROM narration \
+                 WHERE book_id = ?1 AND chapter = ?2",
+            )?
+            .query_row(params![book_id, chapter as i64], |row| {
+                Ok(Rendered {
+                    voice: row.get(0)?,
+                    rate: rate_of(row.get(1)?),
+                    seconds: row.get(2)?,
+                    rendered_at: row.get(3)?,
+                })
+            })
+            .optional()?)
+    }
+
+    /// One chapter's audio, or `None` when this chapter has not been rendered.
+    /// What `audioUrl` is served from.
+    pub fn audio(&self, book_id: &str, chapter: usize) -> Result<Option<Pcm>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT samples, rate FROM narration WHERE book_id = ?1 AND chapter = ?2",
+            )?
+            .query_row(params![book_id, chapter as i64], |row| {
+                Ok(Pcm {
+                    samples: samples_from_blob(&row.get::<_, Vec<u8>>(0)?),
+                    rate: rate_of(row.get(1)?),
+                })
+            })
+            .optional()?)
+    }
+
+    /// Keep a chapter's audio, replacing whatever was there. Replacing rather
+    /// than refusing: a chapter re-read in another voice is the same chapter.
+    pub fn set_audio(
+        &mut self,
+        book_id: &str,
+        chapter: usize,
+        voice: &str,
+        audio: &Pcm,
+    ) -> Result<()> {
+        if !self.exists(book_id)? {
+            return Err(Error::NoSuchBook);
+        }
+        self.conn
+            .prepare_cached(
+                "INSERT INTO narration (book_id, chapter, voice, samples, rate, seconds, \
+                 rendered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                 ON CONFLICT(book_id, chapter) DO UPDATE SET voice = excluded.voice, \
+                 samples = excluded.samples, rate = excluded.rate, seconds = excluded.seconds, \
+                 rendered_at = excluded.rendered_at",
+            )?
+            .execute(params![
+                book_id,
+                chapter as i64,
+                voice,
+                samples_to_blob(&audio.samples),
+                i64::from(audio.rate),
+                audio.seconds(),
+                now_secs(),
+            ])?;
+        Ok(())
+    }
+
+    /// Which chapters of a book have audio, in reading order.
+    pub fn narrated_chapters(&self, book_id: &str) -> Result<Vec<usize>> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT chapter FROM narration WHERE book_id = ?1 ORDER BY chapter")?;
+        let rows = stmt.query_map(params![book_id], |row| Ok(count(row.get(0)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The rate this book's audio is already at, if any of it is. A book
+    /// resumed after a voice was swapped is joined at the rate it started at,
+    /// rather than changing pitch half way through.
+    pub fn narration_rate(&self, book_id: &str) -> Result<Option<u32>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT rate FROM narration WHERE book_id = ?1 ORDER BY chapter LIMIT 1",
+            )?
+            .query_row(params![book_id], |row| Ok(rate_of(row.get(0)?)))
+            .optional()?)
+    }
+
+    /// Where every spoken span of a chapter sits, in the order it is spoken.
+    pub fn timings(&self, book_id: &str, chapter: usize) -> Result<Vec<Timing>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT \"start\", \"end\", at, seconds FROM narration_timing \
+             WHERE book_id = ?1 AND chapter = ?2 ORDER BY idx",
+        )?;
+        let rows = stmt.query_map(params![book_id, chapter as i64], |row| {
+            Ok(Timing {
+                start: count(row.get(0)?),
+                end: count(row.get(1)?),
+                at: row.get(2)?,
+                seconds: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Keep a chapter's timings, replacing whatever was there. Written as one
+    /// unit with the audio they address: a chapter whose timings belonged to an
+    /// earlier rendering would put the highlight in the wrong place for the
+    /// whole chapter.
+    pub fn set_timings(&mut self, book_id: &str, chapter: usize, timings: &[Timing]) -> Result<()> {
+        if !self.exists(book_id)? {
+            return Err(Error::NoSuchBook);
+        }
+        let tx = self.conn.transaction()?;
+        {
+            tx.prepare_cached("DELETE FROM narration_timing WHERE book_id = ?1 AND chapter = ?2")?
+                .execute(params![book_id, chapter as i64])?;
+            let mut stmt = tx.prepare_cached(
+                "INSERT INTO narration_timing (book_id, chapter, idx, \"start\", \"end\", at, \
+                 seconds) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for (index, timing) in timings.iter().enumerate() {
+                stmt.execute(params![
+                    book_id,
+                    chapter as i64,
+                    index as i64,
+                    timing.start as i64,
+                    timing.end as i64,
+                    timing.at,
+                    timing.seconds,
+                ])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// How far a book's narration has got. A book that has never been narrated
+    /// answers [`NarrationState::None`] with its chapter count, which is what
+    /// the interface needs to offer to render it.
+    pub fn narration_status(&self, book_id: &str) -> Result<NarrationStatus> {
+        let total: usize = count(
+            self.conn
+                .prepare_cached("SELECT chapter_count FROM books WHERE id = ?1")?
+                .query_row(params![book_id], |row| row.get(0))
+                .optional()?
+                .ok_or(Error::NoSuchBook)?,
+        );
+        let held = self
+            .conn
+            .prepare_cached(
+                "SELECT state, voice, done, total, seconds, message FROM narration_state \
+                 WHERE book_id = ?1",
+            )?
+            .query_row(params![book_id], |row| {
+                Ok(NarrationStatus {
+                    book_id: book_id.to_string(),
+                    state: state_from_row(row.get(0)?),
+                    voice: row.get(1)?,
+                    done: count(row.get(2)?),
+                    total: count(row.get(3)?),
+                    seconds: row.get(4)?,
+                    message: row.get(5)?,
+                })
+            })
+            .optional()?;
+
+        Ok(held.unwrap_or(NarrationStatus {
+            book_id: book_id.to_string(),
+            state: NarrationState::None,
+            done: 0,
+            total,
+            seconds: 0.0,
+            voice: None,
+            message: None,
+        }))
+    }
+
+    /// Record how far the narration has got. Called after every chapter, which
+    /// is what the interface is watching.
+    pub fn set_narration_status(&mut self, status: &NarrationStatus) -> Result<()> {
+        if !self.exists(&status.book_id)? {
+            return Err(Error::NoSuchBook);
+        }
+        self.conn
+            .prepare_cached(
+                "INSERT INTO narration_state (book_id, state, voice, done, total, seconds, \
+                 message) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                 ON CONFLICT(book_id) DO UPDATE SET state = excluded.state, \
+                 voice = excluded.voice, done = excluded.done, total = excluded.total, \
+                 seconds = excluded.seconds, message = excluded.message",
+            )?
+            .execute(params![
+                status.book_id,
+                state_name(status.state),
+                status.voice,
+                status.done as i64,
+                status.total as i64,
+                status.seconds,
+                status.message,
+            ])?;
+        Ok(())
+    }
+
+    /// Throw a book's narration away: every chapter of audio, every timing, and
+    /// the record of how far it got.
+    pub fn clear_narration(&mut self, book_id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for sql in [
+            "DELETE FROM narration WHERE book_id = ?1",
+            "DELETE FROM narration_timing WHERE book_id = ?1",
+            "DELETE FROM narration_state WHERE book_id = ?1",
+        ] {
+            tx.prepare_cached(sql)?.execute(params![book_id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The same for one chapter, which is what a chapter with nothing left to
+    /// say needs when the book is rendered again under different settings.
+    pub fn clear_narration_chapter(&mut self, book_id: &str, chapter: usize) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        for sql in [
+            "DELETE FROM narration WHERE book_id = ?1 AND chapter = ?2",
+            "DELETE FROM narration_timing WHERE book_id = ?1 AND chapter = ?2",
+        ] {
+            tx.prepare_cached(sql)?
+                .execute(params![book_id, chapter as i64])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /* ---- Secrets -------------------------------------------------------- */
+
+    /// Keep a key for a service the reader signed up to.
+    ///
+    /// There is deliberately no method that lists these and no method that
+    /// returns them all: a key is read by the one engine that needs it, by
+    /// name. Nothing that crosses to the interface carries a value from this
+    /// table — [`Library::has_secret`] answers whether one is set, which is the
+    /// only thing a settings sheet has any business knowing.
+    pub fn set_secret(&mut self, name: &str, value: &str) -> Result<()> {
+        self.conn
+            .prepare_cached(
+                "INSERT INTO secrets (name, value) VALUES (?1, ?2) \
+                 ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+            )?
+            .execute(params![name, value])?;
+        Ok(())
+    }
+
+    /// Whether a key is set. The answer the interface is given.
+    pub fn has_secret(&self, name: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT 1 FROM secrets WHERE name = ?1")?
+            .exists(params![name])?)
+    }
+
+    /// The key itself, for the engine that is about to use it.
+    pub fn secret(&self, name: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT value FROM secrets WHERE name = ?1")?
+            .query_row(params![name], |row| row.get(0))
+            .optional()?)
+    }
+
+    /// Forget a key, for a reader who has stopped paying for the service.
+    pub fn remove_secret(&mut self, name: &str) -> Result<()> {
+        self.conn
+            .prepare_cached("DELETE FROM secrets WHERE name = ?1")?
+            .execute(params![name])?;
+        Ok(())
+    }
+
     fn exists(&self, id: &str) -> Result<bool> {
         Ok(self
             .conn
@@ -980,6 +1343,46 @@ fn ink_from_row(name: Option<String>) -> MarkerInk {
         serde_json::from_value(serde_json::Value::String(name)).unwrap_or(MarkerInk::Rubric)
     })
     .unwrap_or_default()
+}
+
+/// The narration state's wire name, taken from its own serialisation so the
+/// library file and the interface never disagree about what "rendering" is
+/// called.
+fn state_name(state: NarrationState) -> String {
+    match serde_json::to_value(state) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => "none".to_string(),
+    }
+}
+
+/// A state as the file holds it. A name this version does not know means no
+/// narration rather than an error: a library written by a later version has to
+/// open, and the worst that follows is an offer to render the book again.
+fn state_from_row(name: String) -> NarrationState {
+    serde_json::from_value(serde_json::Value::String(name)).unwrap_or(NarrationState::None)
+}
+
+/// A sample rate as the file holds it. Negative or absurd is no rate at all,
+/// which [`Pcm`] already treats as a duration of zero rather than a division.
+fn rate_of(value: i64) -> u32 {
+    u32::try_from(value).unwrap_or_default()
+}
+
+/// Samples to the blob the file holds: signed 16-bit, little-endian.
+fn samples_to_blob(samples: &[i16]) -> Vec<u8> {
+    let mut blob = Vec::with_capacity(samples.len() * 2);
+    for sample in samples {
+        blob.extend_from_slice(&sample.to_le_bytes());
+    }
+    blob
+}
+
+/// And back. An odd trailing byte is a truncated write, not half a sample, so
+/// it is dropped rather than read as one.
+fn samples_from_blob(blob: &[u8]) -> Vec<i16> {
+    blob.chunks_exact(2)
+        .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+        .collect()
 }
 
 /// Add any column in [`ADDED_COLUMNS`] the file does not have yet.
@@ -1994,7 +2397,9 @@ mod tests {
             library
                 .conn
                 .execute_batch(
-                    "DROP TABLE bookmarks; DROP TABLE documents; DROP TABLE reading_log;",
+                    "DROP TABLE bookmarks; DROP TABLE documents; DROP TABLE reading_log; \
+                     DROP TABLE narration; DROP TABLE narration_timing; \
+                     DROP TABLE narration_state; DROP TABLE secrets;",
                 )
                 .expect("tables drop");
             library
@@ -2027,6 +2432,19 @@ mod tests {
         library.log_reading(&id, 120).expect("log");
         assert_eq!(library.reading_log().expect("log").total_minutes, 2);
         assert!(library.document(&id).expect("document").is_none());
+
+        // The narration tables are new in this version, and the book that was
+        // in the file before they existed can be read aloud into them.
+        assert_eq!(
+            library.narration_status(&id).expect("status").state,
+            NarrationState::None
+        );
+        library
+            .set_audio(&id, 0, "neural:test", &tone_pcm())
+            .expect("audio");
+        assert!(library.audio(&id, 0).expect("audio").is_some());
+        library.set_secret("openai", "sk-test").expect("key");
+        assert!(library.has_secret("openai").expect("key"));
 
         drop(library);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2142,6 +2560,321 @@ mod tests {
             library.search("record", None).expect("search").len(),
             MAX_HITS
         );
+    }
+
+    /// A short piece of audio with the awkward values in it: full scale both
+    /// ways, zero, and something negative that a byte-order mistake would
+    /// mangle.
+    fn tone_pcm() -> Pcm {
+        Pcm {
+            samples: vec![0, 1, -1, i16::MAX, i16::MIN, 4_321, -4_321],
+            rate: 24_000,
+        }
+    }
+
+    fn timings() -> Vec<Timing> {
+        vec![
+            Timing {
+                start: 0,
+                end: 24,
+                at: 0.0,
+                seconds: 1.5,
+            },
+            Timing {
+                start: 24,
+                end: 61,
+                at: 1.75,
+                seconds: 2.25,
+            },
+        ]
+    }
+
+    fn rows(library: &Library, table: &str, book_id: &str) -> i64 {
+        library
+            .conn
+            .query_row(
+                &format!("SELECT count(*) FROM {table} WHERE book_id = ?1"),
+                params![book_id],
+                |row| row.get(0),
+            )
+            .expect("count")
+    }
+
+    #[test]
+    fn a_chapter_of_audio_and_its_timings_come_back_sample_for_sample() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+
+        assert!(library.audio(&id, 0).expect("audio").is_none());
+        assert!(library.narration(&id, 0).expect("row").is_none());
+        assert!(library.timings(&id, 0).expect("timings").is_empty());
+        assert!(library.narration_rate(&id).expect("rate").is_none());
+
+        let audio = tone_pcm();
+        library
+            .set_audio(&id, 0, "neural:irina", &audio)
+            .expect("audio");
+        library.set_timings(&id, 0, &timings()).expect("timings");
+
+        let read = library
+            .audio(&id, 0)
+            .expect("audio")
+            .expect("a rendered chapter");
+        assert_eq!(read.samples, audio.samples, "little-endian, both ways");
+        assert_eq!(read.rate, 24_000);
+
+        let row = library.narration(&id, 0).expect("row").expect("a row");
+        assert_eq!(row.voice, "neural:irina");
+        assert_eq!(row.rate, 24_000);
+        assert!((row.seconds - audio.seconds()).abs() < f64::EPSILON);
+        assert!(row.rendered_at > 0);
+        assert_eq!(library.narration_rate(&id).expect("rate"), Some(24_000));
+        assert_eq!(library.timings(&id, 0).expect("timings"), timings());
+        assert_eq!(library.narrated_chapters(&id).expect("chapters"), vec![0]);
+
+        // A chapter read again in another voice replaces the first reading
+        // rather than sitting beside it, timings and all.
+        library
+            .set_audio(&id, 0, "cloud:openai:alloy", &Pcm::silence(100, 16_000))
+            .expect("audio");
+        library.set_timings(&id, 0, &timings()[..1]).expect("cut");
+        assert_eq!(
+            library
+                .narration(&id, 0)
+                .expect("row")
+                .expect("a row")
+                .voice,
+            "cloud:openai:alloy"
+        );
+        assert_eq!(library.timings(&id, 0).expect("timings").len(), 1);
+        assert_eq!(rows(&library, "narration", &id), 1);
+        assert_eq!(rows(&library, "narration_timing", &id), 1);
+
+        assert!(matches!(
+            library.set_audio("nope", 0, "neural:irina", &audio),
+            Err(Error::NoSuchBook)
+        ));
+        assert!(matches!(
+            library.set_timings("nope", 0, &timings()),
+            Err(Error::NoSuchBook)
+        ));
+        assert!(library.audio("nope", 0).expect("audio").is_none());
+    }
+
+    #[test]
+    fn how_far_the_narration_got_is_kept_and_cleared() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+
+        let fresh = library.narration_status(&id).expect("status");
+        assert_eq!(fresh.state, NarrationState::None);
+        assert_eq!(fresh.book_id, id);
+        assert_eq!(fresh.total, 2, "the book's own chapter count");
+        assert_eq!(fresh.done, 0);
+        assert!(fresh.voice.is_none() && fresh.message.is_none());
+
+        let rendering = NarrationStatus {
+            book_id: id.clone(),
+            state: NarrationState::Rendering,
+            done: 1,
+            total: 2,
+            seconds: 61.5,
+            voice: Some("neural:irina".to_string()),
+            message: None,
+        };
+        library.set_narration_status(&rendering).expect("status");
+        assert_eq!(library.narration_status(&id).expect("status"), rendering);
+
+        let failed = NarrationStatus {
+            state: NarrationState::Failed,
+            message: Some("the voice could not be reached".to_string()),
+            ..rendering.clone()
+        };
+        library.set_narration_status(&failed).expect("status");
+        assert_eq!(library.narration_status(&id).expect("status"), failed);
+        assert_eq!(
+            rows(&library, "narration_state", &id),
+            1,
+            "one row, updated"
+        );
+
+        library
+            .set_audio(&id, 0, "neural:irina", &tone_pcm())
+            .expect("audio");
+        library.set_timings(&id, 0, &timings()).expect("timings");
+        library
+            .set_audio(&id, 1, "neural:irina", &tone_pcm())
+            .expect("audio");
+
+        library.clear_narration(&id).expect("cleared");
+        assert_eq!(rows(&library, "narration", &id), 0);
+        assert_eq!(rows(&library, "narration_timing", &id), 0);
+        assert_eq!(rows(&library, "narration_state", &id), 0);
+        assert_eq!(
+            library.narration_status(&id).expect("status").state,
+            NarrationState::None
+        );
+
+        // One chapter at a time, for a chapter that has stopped having anything
+        // to say.
+        library
+            .set_audio(&id, 0, "neural:irina", &tone_pcm())
+            .expect("audio");
+        library.set_timings(&id, 0, &timings()).expect("timings");
+        library
+            .set_audio(&id, 1, "neural:irina", &tone_pcm())
+            .expect("audio");
+        library.clear_narration_chapter(&id, 0).expect("cleared");
+        assert_eq!(library.narrated_chapters(&id).expect("chapters"), vec![1]);
+        assert!(library.timings(&id, 0).expect("timings").is_empty());
+
+        assert!(matches!(
+            library.narration_status("nope"),
+            Err(Error::NoSuchBook)
+        ));
+        assert!(matches!(
+            library.set_narration_status(&NarrationStatus {
+                book_id: "nope".to_string(),
+                ..rendering
+            }),
+            Err(Error::NoSuchBook)
+        ));
+    }
+
+    /// A state written by a version that knows more of them than this one reads
+    /// as no narration, rather than refusing to open the library.
+    #[test]
+    fn an_unknown_narration_state_is_no_narration() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+        library
+            .set_narration_status(&NarrationStatus {
+                book_id: id.clone(),
+                state: NarrationState::Ready,
+                done: 2,
+                total: 2,
+                seconds: 120.0,
+                voice: Some("neural:irina".to_string()),
+                message: None,
+            })
+            .expect("status");
+        library
+            .conn
+            .execute("UPDATE narration_state SET state = 'mastering'", [])
+            .expect("a later version wrote here");
+        assert_eq!(
+            library.narration_status(&id).expect("status").state,
+            NarrationState::None
+        );
+    }
+
+    #[test]
+    fn removing_a_book_takes_its_narration_with_it() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+        library
+            .set_audio(&id, 0, "neural:irina", &tone_pcm())
+            .expect("audio");
+        library.set_timings(&id, 0, &timings()).expect("timings");
+        library
+            .set_narration_status(&NarrationStatus {
+                book_id: id.clone(),
+                state: NarrationState::Ready,
+                done: 2,
+                total: 2,
+                seconds: 120.0,
+                voice: Some("neural:irina".to_string()),
+                message: None,
+            })
+            .expect("status");
+        library.set_secret("openai", "sk-test").expect("key");
+
+        library.remove(&id).expect("remove");
+        for table in ["narration", "narration_timing", "narration_state"] {
+            assert_eq!(rows(&library, table, &id), 0, "{table} was left behind");
+        }
+        assert!(
+            library.has_secret("openai").expect("key"),
+            "a key belongs to the reader, not to a book"
+        );
+    }
+
+    #[test]
+    fn a_key_is_kept_by_name_and_never_handed_out_in_a_list() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        assert!(!library.has_secret("openai").expect("key"));
+        assert!(library.secret("openai").expect("key").is_none());
+
+        library.set_secret("openai", "sk-first").expect("key");
+        library.set_secret("deepl", "dl-first").expect("key");
+        assert!(library.has_secret("openai").expect("key"));
+        assert_eq!(
+            library.secret("openai").expect("key").as_deref(),
+            Some("sk-first")
+        );
+
+        library.set_secret("openai", "sk-second").expect("key");
+        assert_eq!(
+            library.secret("openai").expect("key").as_deref(),
+            Some("sk-second"),
+            "a key is replaced, not doubled"
+        );
+
+        // Nothing that goes to the interface carries a key. The settings table
+        // is the only thing handed over whole, and the keys are not in it.
+        assert!(library.setting("openai").expect("setting").is_none());
+        library.set_setting("stock", "night").expect("set");
+        let visible: Vec<String> = library
+            .conn
+            .prepare("SELECT key || '=' || value FROM settings")
+            .expect("settings")
+            .query_map([], |row| row.get(0))
+            .expect("settings")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("settings");
+        assert_eq!(visible, vec!["stock=night".to_string()]);
+        assert!(visible.iter().all(|row| !row.contains("sk-")));
+
+        library.remove_secret("openai").expect("forgotten");
+        assert!(!library.has_secret("openai").expect("key"));
+        assert!(library.secret("openai").expect("key").is_none());
+        assert!(library.has_secret("deepl").expect("key"), "one at a time");
+    }
+
+    #[test]
+    fn narration_reads_the_chapter_without_its_pictures() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let mut parsed = sample();
+        parsed.chapters[0].html = "<p>A plate.</p><img src=\"res:plate.png\" alt=\"\">".to_string();
+        parsed.resources = vec![Resource {
+            name: "plate.png".to_string(),
+            mime: "image/png".to_string(),
+            data: vec![0x89, b'P', b'N', b'G', 1, 2, 3, 4],
+        }];
+        let id = library.insert(&parsed, "alice.epub", b"").expect("insert");
+
+        let source = library.chapter_source(&id, 0).expect("chapter");
+        assert!(source.contains("res:plate.png"));
+        assert!(
+            !source.contains("data:"),
+            "no image is decoded to read words"
+        );
+        assert!(library
+            .chapter_html(&id, 0)
+            .expect("chapter")
+            .contains("data:image/png;base64,"));
+        assert!(matches!(
+            library.chapter_source(&id, 99),
+            Err(Error::NoSuchBook)
+        ));
     }
 
     #[test]

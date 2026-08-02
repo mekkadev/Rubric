@@ -272,15 +272,28 @@ export function mockApi(): Api {
     ],
     installVoice: async () => undefined,
     narrate: async () => undefined,
-    narrationStatus: async (bookId) => ({
-      book_id: bookId,
-      state: "none" as const,
-      done: 0,
-      total: chapters.length,
-      seconds: 0,
-      voice: null,
-      message: null,
-    }),
+    // The first book is narrated and the second is not, so both states of the
+    // studio and of a library row can be seen without a Mac.
+    narrationStatus: async (bookId) =>
+      bookId === "alice"
+        ? {
+            book_id: bookId,
+            state: "ready" as const,
+            done: chapters.length,
+            total: chapters.length,
+            seconds: 3_650,
+            voice: "kokoro-en",
+            message: null,
+          }
+        : {
+            book_id: bookId,
+            state: "none" as const,
+            done: 0,
+            total: 8,
+            seconds: 0,
+            voice: null,
+            message: null,
+          },
     cancelNarration: async () => undefined,
     clearNarration: async () => undefined,
     audioUrl: async () => null,

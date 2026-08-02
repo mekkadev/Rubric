@@ -14,6 +14,11 @@
 //! | `rubric://opened` | the book's id | a book was opened from the Finder |
 //! | `rubric://open-failed` | a sentence | that book could not be added |
 //!
+//! One thing reaches the interface that is not an event and not a command: a
+//! rendered chapter, over the `rubric-audio` scheme registered below. It is
+//! served rather than sent because a chapter is tens of megabytes and a player
+//! wants to seek within it; see [`commands::AUDIO_SCHEME`].
+//!
 //! The ids carried by `rubric://menu` are exactly the `id` fields of the menu
 //! tables below: `about`, `settings`, `add-book`, `add-from-address`,
 //! `open-catalogue`, `stock:<name>` for each of the nine stocks in
@@ -21,9 +26,11 @@
 //! `contents`, `library`, `marks`, `reading-log`, `find`, `palette`,
 //! `speech`.
 
+mod audio;
 mod commands;
 
 use commands::Engine;
+use rubric_core::narrate::neural::VOICES_FOLDER;
 use rubric_core::store::Library;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -84,24 +91,40 @@ pub fn run() {
             commands::set_settings,
             commands::set_ink,
             commands::translate,
+            commands::voices,
+            commands::install_voice,
+            commands::narrate,
+            commands::narration_status,
+            commands::cancel_narration,
+            commands::clear_narration,
+            commands::audio_url,
+            commands::timings,
+            commands::export_audiobook,
+            commands::set_secret,
+            commands::has_secret,
         ])
+        // A chapter of audio is tens of megabytes. It is served, not sent: the
+        // player is handed an address and asks for the parts of it it needs.
+        // See [`commands::AUDIO_SCHEME`].
+        .register_asynchronous_uri_scheme_protocol(
+            commands::AUDIO_SCHEME,
+            |context, request, responder| {
+                commands::serve_audio(context.app_handle(), request, responder);
+            },
+        )
         .setup(|app| {
             let dir = rubric_dir(app.handle())?;
             std::fs::create_dir_all(&dir)?;
-            app.manage(Engine::new(Library::open(&dir.join("library.sqlite"))?));
+            let file = dir.join("library.sqlite");
+            app.manage(Engine::new(
+                Library::open(&file)?,
+                file,
+                dir.join(VOICES_FOLDER),
+            ));
 
             if let Some(window) = app.get_webview_window("main") {
                 restore(app.handle(), &window);
-                let handle = app.handle().clone();
-                window.on_window_event(move |event| match event {
-                    // Closing is the last chance to write, so it waits for the
-                    // library if an import is holding it.
-                    WindowEvent::CloseRequested { .. } => remember(&handle, Patience::Wait),
-                    // Losing focus is only an opportunity, taken if the library
-                    // happens to be free. Nothing here may make a window pause.
-                    WindowEvent::Focused(false) => remember(&handle, Patience::Skip),
-                    _ => {}
-                });
+                watch(app.handle(), &window);
                 // Configured hidden so the restored geometry is in place before
                 // the window is ever drawn.
                 window.show()?;
@@ -112,6 +135,17 @@ pub fn run() {
 
     match app {
         Ok(app) => app.run(|handle, event| match &event {
+            // Closing the last window is a request to exit, and it is refused
+            // while a book is still being read aloud: a rendering runs for
+            // hours, and a reader who puts the window away has not asked for it
+            // to stop. The application stays in the Dock, and clicking it there
+            // brings the window back. Quitting outright still quits.
+            RunEvent::ExitRequested {
+                api, code: None, ..
+            } if rendering(handle) => {
+                remember(handle, Patience::Wait);
+                api.prevent_exit();
+            }
             RunEvent::ExitRequested { .. } | RunEvent::Exit => remember(handle, Patience::Wait),
             #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
             RunEvent::Opened { urls } => take_in(handle, urls),
@@ -137,6 +171,12 @@ pub fn run() {
 /// word they recognise.
 fn rubric_dir<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<PathBuf> {
     Ok(app.path().data_dir()?.join("Rubric"))
+}
+
+/// Whether any book is being read aloud this instant.
+fn rendering(app: &AppHandle) -> bool {
+    app.try_state::<Engine>()
+        .is_some_and(|engine| engine.rendering())
 }
 
 /// One line of a menu: an item, or the rule between two groups.
@@ -225,13 +265,13 @@ const GO: &[Line] = &[
     line("palette", "Palette", "CmdOrCtrl+K"),
 ];
 
-/// One item, because the interface knows whether it is speaking and the shell
-/// does not.
-const SPEECH: &[Line] = &[line(
-    "speech",
-    "Start or Stop Speaking",
-    "CmdOrCtrl+Shift+S",
-)];
+/// Speaking is one item, because the interface knows whether it is speaking
+/// and the shell does not. The studio is the other: it is where a book is
+/// turned into an audiobook, and a reader looking for that looks in a menu.
+const SPEECH: &[Line] = &[
+    line("speech", "Start or Stop Speaking", "CmdOrCtrl+Shift+S"),
+    line("audiobook", "Audiobook…", ""),
+];
 
 /// Every menu Rubric owns, so an id can be recognised on its way back.
 const MENUS: &[&[Line]] = &[APP, FILE, VIEW, GO, SPEECH];
@@ -349,11 +389,47 @@ fn take_in(app: &AppHandle, urls: &[tauri::Url]) {
     });
 }
 
+/// Watch a window for the two moments worth writing the geometry down at.
+fn watch(app: &AppHandle, window: &WebviewWindow) {
+    let handle = app.clone();
+    window.on_window_event(move |event| match event {
+        // Closing is the last chance to write, so it waits for the library if
+        // an import is holding it.
+        WindowEvent::CloseRequested { .. } => remember(&handle, Patience::Wait),
+        // Losing focus is only an opportunity, taken if the library happens to
+        // be free. Nothing here may make a window pause.
+        WindowEvent::Focused(false) => remember(&handle, Patience::Skip),
+        _ => {}
+    });
+}
+
+/// The reader clicked the icon in the Dock with no window on screen.
+///
+/// Normally that means the window is only hidden. It can also mean there is no
+/// window at all: closing the last one while a book is being read aloud keeps
+/// the application running, and then this is the way back in. The window is
+/// built again from the same configuration the first one came from, so it is
+/// the same window in every respect the reader can see.
 #[cfg(target_os = "macos")]
 fn show_again(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.set_focus();
+        return;
+    }
+    let Some(config) = app.config().app.windows.first().cloned() else {
+        return;
+    };
+    let built = tauri::WebviewWindowBuilder::from_config(app, &config).and_then(|window| {
+        let window = window.build()?;
+        restore(app, &window);
+        watch(app, &window);
+        window.show()?;
+        window.set_focus()?;
+        Ok(())
+    });
+    if let Err(error) = built {
+        eprintln!("{error}");
     }
 }
 

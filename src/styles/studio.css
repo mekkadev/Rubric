@@ -1,0 +1,231 @@
+/* The studio.
+ *
+ * A page of the book's apparatus: a column of prose with rules of type under
+ * it, set the way a publisher's list is set — a word at the left, what it costs
+ * or what it needs at the right, and a hairline between one entry and the next.
+ * No cards, no panels, no boxes around anything, and nothing that would be a
+ * control on any other screen: a voice is chosen by its name, a rendering is
+ * begun by a word, and an audiobook leaves by one of two words.
+ *
+ * Every vertical dimension is a multiple of --baseline, which is half the
+ * reading leading and moves when the reader changes it. */
+
+.studio {
+  --gutter: calc(var(--baseline) * 2);
+
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: grid;
+  grid-template-columns:
+    minmax(var(--gutter), 1fr)
+    minmax(0, 34rem)
+    minmax(var(--gutter), 1fr);
+  align-content: start;
+  padding-block: var(--page-inset-top) var(--page-inset-bottom);
+  text-wrap: pretty;
+
+  /* Word counts, sizes, prices, durations and chapter numbers, all of which
+   * change under the reader while they watch. DESIGN §4, §10.12. */
+  font-variant-numeric: tabular-nums;
+}
+
+.studio > * {
+  grid-column: 2;
+}
+
+.studio__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  min-height: var(--baseline);
+}
+
+.studio__title {
+  margin: 0;
+}
+
+.studio__exit:hover {
+  color: var(--ink);
+}
+
+/* ---- Prose -------------------------------------------------------------- */
+
+/* The sentence that says what will happen, and the line that says where the
+ * rendering has got to. Both are prose, set in the reading face, because both
+ * are statements about the book rather than labels on a machine. */
+.studio__prose {
+  margin: calc(var(--baseline) * 3) 0 0;
+  font-family: var(--family-reading);
+  font-size: var(--size-body);
+  line-height: calc(var(--baseline) * 2);
+  hanging-punctuation: first last;
+}
+
+.studio__aside {
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+}
+
+/* The same voice, standing on its own as a paragraph: the cost estimate, the
+ * space a discard frees, the path an audiobook was written to. */
+.studio__aside--block {
+  display: block;
+  margin: var(--baseline) 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* Why a voice cannot be used, what a service still wants, what went wrong.
+ * Smaller than the aside and set tight under whatever it explains, so it reads
+ * as a footnote to that line and not as a line of its own. */
+.studio__reason {
+  margin: 0;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  padding-block: calc(var(--baseline) * 0.5);
+  color: var(--ink-muted);
+}
+
+/* ---- The groups --------------------------------------------------------- */
+
+/* A heading over a run of entries, set as page furniture and ruled under, the
+ * way a section of a catalogue is headed. One baseline of type and one of air,
+ * so the heading and its rule take two whole baselines like every other line
+ * on the page. */
+.studio__group {
+  margin: calc(var(--baseline) * 3) 0 0;
+  padding-bottom: var(--baseline);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* One entry: a voice, or one of the two ways out. Ruled off from the next as
+ * entries in a printed list are, and the rule under the last of them closes
+ * the run — a printed list is closed at its foot, not left hanging. */
+.studio__row {
+  margin: 0;
+  padding-block: calc(var(--baseline) * 0.5);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* One service, and its voices under it. The only region on the page: the page
+ * is the container, this is the region, and nothing nests inside it.
+ * DESIGN §6. */
+.studio__desk {
+  padding-block: var(--baseline);
+  border-bottom: 1px solid var(--rule);
+}
+
+/* The line an entry is set on: the name at the left, what it needs or costs at
+ * the right, and the word that acts after it. */
+.studio__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 1.5);
+  margin: 0;
+  min-height: calc(var(--baseline) * 2);
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+}
+
+.studio__line .studio__aside {
+  text-align: end;
+}
+
+/* A voice is chosen by its name. Ruled under when it is the one in hand, as a
+ * catalogue rules the entry it is describing — never coloured: the vermilion
+ * belongs to the reader's own marks in the text. DESIGN §3. */
+.studio__name {
+  font: inherit;
+  color: var(--ink);
+  border-bottom: 1px solid transparent;
+  text-align: start;
+}
+
+button.studio__name:hover {
+  border-bottom-color: var(--rule);
+}
+
+button.studio__name[aria-pressed="true"] {
+  border-bottom-color: var(--ink);
+}
+
+/* A voice that cannot read this book, and a service's own name: neither is
+ * something to press. */
+.studio__name--away {
+  color: var(--ink-muted);
+}
+
+/* ---- Words that act ----------------------------------------------------- */
+
+/* Begin, cancel, carry on, fetch, keep, throw the audio away, an M4B. Every
+ * action on this page is a word with a hairline under it; there is not a
+ * button drawn anywhere. DESIGN §9. */
+.studio__word {
+  font: inherit;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink);
+  border-bottom: 1px solid var(--rule);
+  white-space: nowrap;
+}
+
+.studio__word:hover {
+  border-bottom-color: var(--ink);
+}
+
+.studio__word:disabled {
+  color: var(--ink-muted);
+  border-bottom-color: transparent;
+}
+
+.studio__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 2);
+  margin: var(--baseline) 0 0;
+  min-height: calc(var(--baseline) * 2);
+}
+
+/* ---- A key -------------------------------------------------------------- */
+
+/* A field and a word, on one line of the same rhythm as everything else. The
+ * key is written and never read back: the field is emptied the moment it is
+ * kept, and the line above says only whether one is there. */
+.studio__keying {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 1.5);
+  min-height: calc(var(--baseline) * 2);
+}
+
+/* A line and a half of type over half a baseline of air: the rule under the
+ * field lands on the grid rather than half a line off it. */
+.studio__field {
+  flex: 1 1 auto;
+  font: inherit;
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 1.5);
+  color: var(--ink);
+  background: none;
+  appearance: none;
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  padding: 0 0 calc(var(--baseline) * 0.5);
+  min-width: 0;
+}
+
+.studio__field::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+
+.studio__field:focus,
+.studio__field:focus-visible {
+  outline: none;
+  border-bottom-color: var(--ink);
+}

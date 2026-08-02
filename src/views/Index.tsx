@@ -13,12 +13,19 @@
  * A shell that routes the doors itself passes `onDoor`. Without one the index
  * shows the other pages in place, so the doors work whatever the shell knows.
  * The settings are the exception, because they are not a page: they are a sheet
- * laid over whatever is in front, and the shell is what lays it. */
+ * laid over whatever is in front, and the shell is what lays it.
+ *
+ * A book that has been read aloud says so under its own line, in the furniture
+ * the rest of the apparatus is set in: how long the audiobook runs, or how far
+ * a rendering still under way has got. It is the same second line a publisher's
+ * catalogue gives an entry for its binding and its price — part of the entry,
+ * ruled under with it rather than from it — and the word at its end is the way
+ * into the studio for that book. */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
-import { api } from "../lib/ipc";
-import type { BookSummary } from "../types";
+import { api, type Api } from "../lib/ipc";
+import type { BookSummary, NarrationStatus } from "../types";
 import { Entry } from "../components/Entry";
 import { Import, messageFrom, useImport, type PendingImport } from "../components/Import";
 import { Quotations, type QuotationChapter } from "../components/Quotations";
@@ -120,6 +127,122 @@ type Row =
 
 const domId = (key: string) => `entry-${key}`;
 
+/* ---- What a book has been read aloud into ------------------------------- */
+
+/** How often a rendering still under way is asked where it has got to. Only
+ * the books actually rendering are asked, and only while any of them is: a
+ * library sitting still asks nothing at all. */
+const NARRATION_POLL = 4_000;
+
+const UNFINISHED: readonly NarrationStatus["state"][] = ["queued", "rendering"];
+
+const busy = (status: NarrationStatus) => UNFINISHED.includes(status.state);
+
+/** The audiobook's length, said the way a duration is said everywhere else in
+ * the product: whole units, no decimals, no colons. */
+function running(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  if (whole < 60) return "under a minute";
+  const minutes = Math.round(whole / 60);
+  if (minutes < 60) return minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const hoursWords = hours === 1 ? "1 hour" : `${hours} hours`;
+  if (rest === 0) return hoursWords;
+  return `${hoursWords} ${rest === 1 ? "1 minute" : `${rest} minutes`}`;
+}
+
+/** What a book's narration has come to, in one line of furniture. Empty for a
+ * book nothing has been asked of, which is most of a library. */
+function narration(status: NarrationStatus | undefined): string {
+  if (!status) return "";
+  switch (status.state) {
+    case "ready":
+      return `${running(status.seconds)} read aloud`;
+    case "rendering":
+      return `being read aloud, chapter ${status.done + 1} of ${Math.max(1, status.total)}`;
+    case "queued":
+      return "waiting to be read aloud";
+    case "failed":
+      // The sentence itself is in the studio, where there is room to set it and
+      // a word to try again beside it.
+      return "the reading aloud stopped";
+    case "none":
+      return "";
+  }
+}
+
+/* The second line of an entry, and the rule that makes it part of the entry
+ * rather than a line under it. A book's row already carries a hairline; the
+ * hairline moves below the pair, so the reader sees one entry of two lines and
+ * not two entries.
+ *
+ * These rules are here rather than in src/styles/index.css because this file is
+ * the only thing that sets this line. Every value is a token, every vertical
+ * dimension a whole baseline. */
+const AUDIO_CSS = `
+.index-list .entry:has(+ .index-audio) {
+  border-bottom: none;
+}
+
+.index-audio {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 calc(var(--baseline) * 2);
+  padding-bottom: var(--baseline);
+  border-bottom: 1px solid var(--rule);
+  line-height: var(--baseline);
+}
+
+/* The pair is one entry, so what marks the first line marks the second. */
+.entry:hover + .index-audio {
+  background: var(--surface);
+}
+
+.entry[data-chosen] + .index-audio {
+  background: var(--ink-faint);
+}
+
+.index-audio__word:hover {
+  color: var(--ink);
+}
+`;
+
+/** The second line of an entry: what this book has been read aloud into, and
+ * the way into the studio where that is decided.
+ *
+ * The statement is there only when there is one — most of a library has never
+ * been read aloud and has nothing to say about it. The word is always there,
+ * because a book that has never been read aloud is exactly the book whose
+ * reader is looking for the way to have it read. */
+function Audiobook({
+  status,
+  onOpen,
+}: {
+  status: NarrationStatus | undefined;
+  onOpen: () => void;
+}) {
+  const said = narration(status);
+  return (
+    <li className="index-audio" role="presentation">
+      {said && <span className="furniture index-audio__words tnum">{said}</span>}
+      <button
+        type="button"
+        className="furniture index-audio__word"
+        onClick={(event) => {
+          // The entry above answers a click by opening the book. This word is
+          // about the book without being the book.
+          event.stopPropagation();
+          onOpen();
+        }}
+      >
+        Audiobook
+      </button>
+    </li>
+  );
+}
+
 export function Index({ onDoor }: IndexProps) {
   const { go } = useShell();
   const [books, setBooks] = useState<BookSummary[]>([]);
@@ -135,6 +258,8 @@ export function Index({ onDoor }: IndexProps) {
   const [covers, setCovers] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");
   const [room, setRoom] = useState<Door | null>(null);
+  /** What each book has been read aloud into, by book id. */
+  const [narrations, setNarrations] = useState<Record<string, NarrationStatus>>({});
   const asked = useRef<Set<string>>(new Set());
   const field = useRef<HTMLInputElement | null>(null);
   const mounted = useRef(true);
@@ -170,6 +295,63 @@ export function Index({ onDoor }: IndexProps) {
   }, []);
 
   const desk = useImport(keep);
+
+  /* What each book has been read aloud into. Asked once for the whole library
+   * when the list arrives — it is one stored row a book and the answer is what
+   * decides whether the entry has a second line at all. A refusal leaves the
+   * book with no line, which is what a book with no audiobook has too. */
+  useEffect(() => {
+    if (books.length === 0) return;
+    let live = true;
+    const ids = books.map((book) => book.id);
+    void api()
+      .then((engine) => Promise.all(ids.map((id) => askNarration(engine, id))))
+      .then((found) => {
+        if (!live) return;
+        setNarrations(Object.fromEntries(found.flatMap((one) => (one ? [one] : []))));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [books]);
+
+  const rendering = useMemo(
+    () =>
+      Object.values(narrations)
+        .filter(busy)
+        .map((status) => status.book_id),
+    [narrations],
+  );
+
+  /* A book still being rendered is asked again while it is, and nothing else
+   * is. A line that says chapter 5 of 12 for an hour is a lie about work that
+   * is still happening, and asking the whole library on a beat to avoid it
+   * would be worse. */
+  const renderingKey = rendering.join(" ");
+
+  useEffect(() => {
+    const ids = renderingKey.split(" ").filter(Boolean);
+    if (ids.length === 0) return;
+    let live = true;
+    const ask = () => {
+      void api()
+        .then((engine) => Promise.all(ids.map((id) => askNarration(engine, id))))
+        .then((found) => {
+          if (!live) return;
+          setNarrations((held) => ({
+            ...held,
+            ...Object.fromEntries(found.flatMap((one) => (one ? [one] : []))),
+          }));
+        })
+        .catch(() => undefined);
+    };
+    const timer = window.setInterval(ask, NARRATION_POLL);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+    };
+  }, [renderingKey]);
 
   const needle = useMemo(() => fold(filter.trim()), [filter]);
 
@@ -454,6 +636,8 @@ export function Index({ onDoor }: IndexProps) {
 
   return (
     <main className="index">
+      <style>{AUDIO_CSS}</style>
+
       <div className="index-head">
         <span className="furniture">the library</span>
         {books.length > 0 && (
@@ -539,21 +723,28 @@ export function Index({ onDoor }: IndexProps) {
                 {row.words}
               </li>
             ) : row.kind === "book" ? (
-              <Entry
-                key={row.key}
-                domId={domId(row.key)}
-                title={row.book.title}
-                authors={row.book.authors}
-                format={row.book.format}
-                chars={row.book.char_count}
-                percent={row.book.progress?.percent ?? null}
-                state={{ kind: "ready" }}
-                chosen={chosen.includes(row.key)}
-                current={cursor === row.key}
-                cover={revealed === row.key ? covers[row.book.id] ?? null : null}
-                onChoose={(mods) => choose(row.key, mods)}
-                onHover={(over) => setHovered(over ? row.key : null)}
-              />
+              <Fragment key={row.key}>
+                <Entry
+                  domId={domId(row.key)}
+                  title={row.book.title}
+                  authors={row.book.authors}
+                  format={row.book.format}
+                  chars={row.book.char_count}
+                  percent={row.book.progress?.percent ?? null}
+                  state={{ kind: "ready" }}
+                  chosen={chosen.includes(row.key)}
+                  current={cursor === row.key}
+                  cover={revealed === row.key ? covers[row.book.id] ?? null : null}
+                  onChoose={(mods) => choose(row.key, mods)}
+                  onHover={(over) => setHovered(over ? row.key : null)}
+                />
+                <Audiobook
+                  status={narrations[row.book.id]}
+                  onOpen={() =>
+                    go({ kind: "studio", bookId: row.book.id, from: "library" })
+                  }
+                />
+              </Fragment>
             ) : (
               <Entry
                 key={row.key}
@@ -627,6 +818,23 @@ export function Index({ onDoor }: IndexProps) {
       )}
     </main>
   );
+}
+
+/** One book's narration, or nothing where the book has none and nothing where
+ * the engine would not say. A library of two hundred books asks two hundred
+ * times, and every one of them is a single stored row; a refusal is not worth
+ * telling the reader about, because a book with no audiobook and a book the
+ * engine would not answer for read the same on the page. */
+async function askNarration(
+  engine: Api,
+  id: string,
+): Promise<readonly [string, NarrationStatus] | null> {
+  try {
+    const status = await engine.narrationStatus(id);
+    return status.state === "none" ? null : ([id, status] as const);
+  } catch {
+    return null;
+  }
 }
 
 /* ---- The rooms the index hosts when no shell claims them ---------------- */

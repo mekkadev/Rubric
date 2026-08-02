@@ -1,8 +1,9 @@
 /* The spine: which view is on screen, and the settings every view reads.
  *
  * There is no router. A reading application has a small, fixed set of places —
- * the index, a book, the colophon, the settings, the catalogues and the
- * reading log — and a hand-written union is clearer than a dependency.
+ * the index, a book, the colophon, the settings, the catalogues, the reading
+ * log and the studio a book is read aloud in — and a hand-written union is
+ * clearer than a dependency.
  *
  * Two other things live here because nothing else is above every view. The
  * first is the reader's typography, which is written onto the document element
@@ -28,6 +29,7 @@ import { Colophon } from "./views/Colophon";
 import { Settings as SettingsPage } from "./views/Settings";
 import { Catalogue } from "./views/Catalogue";
 import { Log } from "./views/Log";
+import { Studio } from "./views/Studio";
 import { Palette } from "./components/Palette";
 
 /* The places there are, and one thing that is not a place.
@@ -47,7 +49,14 @@ export type View =
   | { kind: "colophon"; bookId: string | null }
   | { kind: "settings"; bookId: string | null }
   | { kind: "catalogue" }
-  | { kind: "log"; bookId: string | null };
+  | { kind: "log"; bookId: string | null }
+  /* The studio is a page of one book's apparatus, so it is a place and not a
+   * sheet: making an audiobook takes hours, and a reader must be able to leave
+   * it and come back. `from` is only the way out — which page the word at the
+   * top of it leads back to — because a book reached from the library should
+   * return there and one reached from the reading page should return to the
+   * page it was left open at. */
+  | { kind: "studio"; bookId: string; from?: "reader" | "library" };
 
 /** The settings sheet, over whichever view is in front, and the book it is
  * setting where there is one. */
@@ -290,6 +299,14 @@ export function App() {
       case "reading-log":
         go({ kind: "log", bookId });
         return;
+      /* The studio, for the book in hand. It belongs to one book — what is
+       * being rendered is that book's own text — so with no book open there is
+       * nothing for the item to act on and it does nothing, exactly as Marks
+       * does. The word at the foot of the reading page and the word on the
+       * library row are the other two ways in. */
+      case "audiobook":
+        if (bookId) go({ kind: "studio", bookId, from: "reader" });
+        return;
       /* Two ways the book is set out, and both are settings rather than
        * errands: the menu item is a toggle, as the word at the foot of the
        * page is. Neither carries a check mark — the shell would have to be
@@ -372,6 +389,7 @@ export function App() {
       {view.kind === "colophon" && <Colophon bookId={view.bookId} />}
       {view.kind === "catalogue" && <Catalogue />}
       {view.kind === "log" && <Log bookId={view.bookId} />}
+      {view.kind === "studio" && <Studio bookId={view.bookId} from={view.from ?? "reader"} />}
       {/* The settings, laid on the page above rather than in place of it. */}
       {sheet && <SettingsPage bookId={sheet.bookId} onClose={close} />}
       {/* Over whichever page is showing. Draws nothing until it is asked for. */}

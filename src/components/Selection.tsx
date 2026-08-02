@@ -17,6 +17,13 @@
  * capture phase, so the page does not also turn when LOOK UP is pressed — `l`
  * is a page forward everywhere else.
  *
+ * READ ALOUD is the one word here that does not act on the passage but starts
+ * something with it. It begins the reading at the passage rather than at the
+ * top of the page, in whichever voice the book has: a rendered audiobook is
+ * seeked to that sentence, and a book with no audio is spoken from it. The
+ * reader pointed at a place; the difference between the two voices is not
+ * theirs to care about and this line does not mention it.
+ *
  * The whole line is a sheet by DESIGN §6: the same paper, opaque, square, one
  * hairline, no shadow. */
 
@@ -64,8 +71,16 @@ export interface SelectionProps {
   onMark: (selected: Selected, ink: MarkerInk) => void;
   /** Keep it and open its note for writing. Falls back to marking. */
   onNote?: (selected: Selected, ink: MarkerInk) => void;
-  /** Begin reading aloud at the passage. Left out where the machine has no
-   * voice, and then the line does not offer it. */
+  /** Begin reading aloud at the passage.
+   *
+   * Which voice that is belongs to the page and not to this line: a book the
+   * studio has rendered is seeked to the passage in its own audio, and one that
+   * has not been is spoken from the passage by the system synthesiser. Either
+   * way the reader pointed at a place and the reading begins there, which is
+   * the whole of what READ ALOUD promises here.
+   *
+   * Left out where the book has neither — no rendered audio and no voice on the
+   * machine — and then the line does not offer the word. */
   onSpeak?: (selected: Selected) => void;
   /** The offer is done with: the passage stands, or it does not, but this line
    * is no longer on the page. */

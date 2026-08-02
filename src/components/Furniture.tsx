@@ -5,8 +5,9 @@
  * that: words at the foot of the page, always drawn. Two of them set the book
  * out: whether its contents stand along the leading edge, and whether it is
  * open at one page or at two. The rest lead away from it — to the reader's own
- * marks, to the settings, back to the library — and the last one starts a
- * voice. Nothing here is behind a keystroke.
+ * marks, to the settings, to the studio where the book is read aloud into a
+ * file of its own, back to the library — and the last one starts a voice.
+ * Nothing here is behind a keystroke.
  *
  * The two that set the book out say so: the word is in ink while the thing is
  * on and in the muted ink of the furniture while it is off, which is how the
@@ -190,6 +191,19 @@ export function Furniture({
         >
           Library
         </button>
+        {/* Where this book is read aloud into a file of its own: which voice,
+          * what it would cost, how far the rendering has got, and the two ways
+          * the audiobook leaves the application. It is only offered for a book
+          * we set — a scanned page has no words to hand a voice. */}
+        {reflowed && (
+          <button
+            type="button"
+            className="furniture strip__word"
+            onClick={() => go({ kind: "studio", bookId, from: "reader" })}
+          >
+            Audiobook
+          </button>
+        )}
         {/* A voice the reader cannot see the start of does not exist. It is
           * last because it is the only word here that does something to the
           * book rather than leaving it. */}

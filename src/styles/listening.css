@@ -1,0 +1,96 @@
+/* Listening to a book that has been rendered: the wash on the sentence being
+ * spoken, and the line of directions at the foot of the page.
+ *
+ * The line sits in the notes row of the reading page, above the folio, and is
+ * drawn only while a reading is under way. It does not withdraw with the rest
+ * of the furniture when a hand goes still: a listener's hand is always still,
+ * and this is the only way to stop.
+ *
+ * It is the same line the live voice draws, with three more words on it, so it
+ * is set to the same measures — every vertical dimension a multiple of
+ * --baseline, every colour a token, nothing rounded, nothing raised, no rule
+ * but the hairline that separates it from the text. */
+
+/* The sentence at the left, the words at the right, and on a window too narrow
+ * to hold both the sentence gives up its line and the words keep theirs. The
+ * row wraps by a whole baseline, so what falls to the second line still sits on
+ * the grid. */
+.listening {
+  grid-area: notes;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--baseline) calc(var(--baseline) * 2);
+  margin-top: calc(var(--baseline) * 2);
+  padding-top: var(--baseline);
+  border-top: 1px solid var(--rule);
+  font-family: var(--family);
+  user-select: none;
+}
+
+/* A spread holds everything on the page to the width of the open leaf, so the
+ * line ends where the trim margins begin rather than running across the whole
+ * sheet. reader.css does this for the rest of the page; this line is set out
+ * the same way. */
+.reader:has(> .reader__frame[data-spread="true"]) > .listening {
+  width: 100%;
+  max-width: var(--leaf-width);
+}
+
+/* The sentence being spoken, in the book's own words rather than in
+ * furniture's uppercase — it is a piece of the book, not a label. One line;
+ * what will not fit trails off. */
+.listening__line {
+  /* Twenty characters is the least this is worth setting at all: below that it
+   * takes the whole line for itself and the words go under it. */
+  flex: 1 1 20ch;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+/* The words. Narrower than they need, they wrap among themselves — never off
+ * the page: Stop is the only way to end a reading, and a listener who cannot
+ * see it has no way out at all. */
+.listening__actions {
+  flex: 0 1 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--baseline) calc(var(--baseline) * 1.5);
+}
+
+.listening__action {
+  line-height: var(--baseline);
+  cursor: default;
+}
+
+.listening__action:hover {
+  color: var(--ink);
+}
+
+/* The speed, stated as a number between the two words that change it, and set
+ * in tabular figures so it does not shift as it goes from 0.9 to 1.0. It is
+ * not a control: it is what the two beside it are doing. */
+.listening__rate,
+.listening__aside {
+  line-height: var(--baseline);
+  cursor: default;
+}
+
+/* The sentence the voice is on, washed in ink at the strength of a thumb held
+ * over the line. Never a marker ink and never the vermilion: those are the
+ * reader's own hand, and a machine reading aloud made no mark. DESIGN §3.
+ *
+ * The same registry entry the live voice's wash uses, declared here as well so
+ * this surface carries its own: the two readings never run at once, so one
+ * wash is all the page can ever want. */
+::highlight(rubric-speech) {
+  background-color: var(--ink-faint);
+}

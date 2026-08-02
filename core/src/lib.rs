@@ -17,6 +17,7 @@ pub mod fetch;
 pub mod formats;
 pub mod import;
 pub mod model;
+pub mod narrate;
 pub mod opds;
 pub mod sanitize;
 pub mod store;

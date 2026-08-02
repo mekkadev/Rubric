@@ -10,27 +10,64 @@
 
 use rubric_core::import::{self, Source};
 use rubric_core::model::{Bookmark, Ink, LogSummary};
+use rubric_core::narrate::cloud::{Cloud, CLOUD_PREFIX};
+use rubric_core::narrate::export::{self, AudioExport, Audiobook};
+use rubric_core::narrate::neural::{Neural, NEURAL_PREFIX};
+use rubric_core::narrate::score::{FootnoteSpeech, ScoreOptions, Utterance};
+use rubric_core::narrate::studio::{NarrationState, NarrationStatus, Studio, Timing};
+use rubric_core::narrate::voice::{Engine as Speaker, Pcm, Reported, System, Voice, SYSTEM_PREFIX};
 use rubric_core::opds::{self, Catalogue};
 use rubric_core::store::Library;
 use rubric_core::translate::{self, Translation};
 use rubric_core::{BookManifest, BookSummary, Highlight, Progress, SearchHit};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
-use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::http::{header, Request, Response, StatusCode};
+use tauri::{AppHandle, Manager, UriSchemeResponder};
 
 /// The open library, held for the life of the process. SQLite takes one writer
-/// at a time and a reader has one library, so one lock is the whole story.
+/// at a time and a reader has one library, so one lock is the whole story —
+/// for the work a window does, which is all measured in milliseconds.
+///
+/// Rendering a book aloud is not that work. It runs for hours, so it opens its
+/// own connection to the same file and never takes this lock at all; that is
+/// what [`Engine::path`] is here for. SQLite in WAL mode is built for exactly
+/// this: readers do not block the writer and the writer does not block them.
 pub struct Engine {
     library: Mutex<Library>,
+    /// The library file itself, so a long piece of work can open its own
+    /// connection to it.
+    path: PathBuf,
+    /// Where the neural voices keep their models.
+    voices: PathBuf,
+    /// Books being rendered, and the flag that stops each.
+    running: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// The last chapter of audio served over the audio scheme, as a whole WAV
+    /// file. A media element asks for one chapter in a great many byte ranges,
+    /// and reading the samples back out of SQLite for every one of them would
+    /// be minutes of work to answer a question already answered.
+    held: Mutex<Option<Held>>,
+}
+
+/// One chapter of audio, kept for the next range request.
+struct Held {
+    book_id: String,
+    chapter: usize,
+    wav: Arc<Vec<u8>>,
 }
 
 impl Engine {
-    pub fn new(library: Library) -> Self {
+    pub fn new(library: Library, path: PathBuf, voices: PathBuf) -> Self {
         Engine {
             library: Mutex::new(library),
+            path,
+            voices,
+            running: Mutex::new(HashMap::new()),
+            held: Mutex::new(None),
         }
     }
 
@@ -49,6 +86,95 @@ impl Engine {
             Ok(library) => Some(library),
             Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
             Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// A second connection to the same library file, for work too long to hold
+    /// the lock through.
+    ///
+    /// Opening one writes to the file — the schema is applied and the version
+    /// stamped — so it can lose a race with the window's own connection. That
+    /// is a moment's problem and it is treated as one: tried again, briefly,
+    /// before it is called a failure.
+    fn own_library(&self) -> Result<Library, String> {
+        let mut last = String::new();
+        for attempt in 0..ATTEMPTS {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            match Library::open(&self.path) {
+                Ok(library) => return Ok(library),
+                Err(error) => last = error.to_string(),
+            }
+        }
+        Err(last)
+    }
+
+    fn running(&self) -> MutexGuard<'_, HashMap<String, Arc<AtomicBool>>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Take this book on, unless it is already being rendered. Answers the flag
+    /// the run is to watch, or nothing if there is already a run watching one.
+    fn take_on(&self, book_id: &str) -> Option<Arc<AtomicBool>> {
+        let mut running = self.running();
+        if running.contains_key(book_id) {
+            return None;
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        running.insert(book_id.to_string(), Arc::clone(&flag));
+        Some(flag)
+    }
+
+    fn done_with(&self, book_id: &str) {
+        self.running().remove(book_id);
+    }
+
+    /// Ask this book's run to stop at the next utterance. Nothing to do when
+    /// there is no run, which is also what a second press means.
+    fn stop(&self, book_id: &str) {
+        if let Some(flag) = self.running().get(book_id) {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn is_rendering(&self, book_id: &str) -> bool {
+        self.running().contains_key(book_id)
+    }
+
+    /// Whether any book is being rendered, which is what decides if closing the
+    /// window may end the process.
+    pub fn rendering(&self) -> bool {
+        !self.running().is_empty()
+    }
+
+    /// One chapter as a whole WAV file, kept for the range requests that will
+    /// follow it. `None` when this chapter has not been rendered.
+    fn wav(&self, book_id: &str, chapter: usize) -> Option<Arc<Vec<u8>>> {
+        {
+            let held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(held) = held.as_ref() {
+                if held.book_id == book_id && held.chapter == chapter {
+                    return Some(Arc::clone(&held.wav));
+                }
+            }
+        }
+        let audio = self.library().audio(book_id, chapter).ok().flatten()?;
+        let wav = Arc::new(export::wav(&audio));
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        *held = Some(Held {
+            book_id: book_id.to_string(),
+            chapter,
+            wav: Arc::clone(&wav),
+        });
+        Some(wav)
+    }
+
+    /// Forget the chapter being held, because the audio it came from is gone.
+    fn forget(&self, book_id: &str) {
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.as_ref().is_some_and(|held| held.book_id == book_id) {
+            *held = None;
         }
     }
 }
@@ -85,6 +211,25 @@ where
     match task.await {
         Ok(result) => result,
         Err(_) => Err("the request stopped responding".to_string()),
+    }
+}
+
+/// The same again, for work that needs more of the shell than the library: the
+/// voices folder, the flag that stops a rendering, the path to the library
+/// file. The sentence is made on the thread that has the error, as everywhere
+/// else here.
+async fn with_engine<T, F>(app: AppHandle, work: F) -> Result<T, String>
+where
+    F: FnOnce(&AppHandle, &Engine) -> Result<T, String> + Send + 'static,
+    T: Send + 'static,
+{
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let engine = app.state::<Engine>();
+        work(&app, &engine)
+    });
+    match task.await {
+        Ok(result) => result,
+        Err(_) => Err("the library stopped responding".to_string()),
     }
 }
 
@@ -359,7 +504,13 @@ fn hex(nibble: u8) -> char {
 /// blank half-sheet under a passage tells the reader nothing about why.
 #[tauri::command]
 pub async fn translate(app: AppHandle, text: String, to: String) -> Result<Translation, String> {
-    let key = with_library(app, |library| library.setting(TRANSLATE_KEY)).await?;
+    let key = with_library(app, |library| {
+        Ok(library
+            .secret(TRANSLATE_KEY)?
+            .or(library.setting(TRANSLATE_KEY)?)
+            .filter(|key| !key.trim().is_empty()))
+    })
+    .await?;
     off_thread(move || translate::translate(&text, &to, key.as_deref())).await
 }
 
@@ -442,6 +593,15 @@ pub struct Settings {
     contents: bool,
     ink: Ink,
     translate_to: String,
+    /// The voice a book is narrated in. `None` means the best this machine has
+    /// for the book's own language.
+    voice: Option<String>,
+    footnote_speech: FootnoteSpeech,
+    /// The three silences, in milliseconds. They are most of the difference
+    /// between a robot and a reader, so they are the reader's to set.
+    pause_sentence: f64,
+    pause_paragraph: f64,
+    pause_section: f64,
 }
 
 impl Default for Settings {
@@ -467,6 +627,11 @@ impl Default for Settings {
             contents: true,
             ink: Ink::Rubric,
             translate_to: "en".to_string(),
+            voice: None,
+            footnote_speech: FootnoteSpeech::After,
+            pause_sentence: 250.0,
+            pause_paragraph: 600.0,
+            pause_section: 1_500.0,
         }
     }
 }
@@ -482,8 +647,39 @@ impl Settings {
             paragraph_space: snapped(self.paragraph_space),
             speech_rate: whole(self.speech_rate, 120.0, 320.0, 190.0),
             translate_to: tag(&self.translate_to),
+            pause_sentence: whole(self.pause_sentence, 0.0, 3_000.0, 250.0),
+            pause_paragraph: whole(self.pause_paragraph, 0.0, 5_000.0, 600.0),
+            pause_section: whole(self.pause_section, 0.0, 10_000.0, 1_500.0),
             ..self
         }
+    }
+
+    /// How the score is cut for this reader: the three silences and what a
+    /// footnote does. Captions stay off — a caption is written to be looked at
+    /// beside the plate, and read aloud it interrupts.
+    fn score(&self) -> ScoreOptions {
+        ScoreOptions {
+            sentence: milliseconds(self.pause_sentence),
+            paragraph: milliseconds(self.pause_paragraph),
+            section: milliseconds(self.pause_section),
+            footnotes: self.footnote_speech,
+            captions: false,
+        }
+    }
+
+    /// The reading speed, for the engines that can be paced.
+    fn words_per_minute(&self) -> u16 {
+        whole(self.speech_rate, 120.0, 320.0, 190.0) as u16
+    }
+}
+
+/// A pause as a whole number of milliseconds. Already held to its range by
+/// [`Settings::held`]; this is the conversion and nothing more.
+fn milliseconds(value: f64) -> u32 {
+    if value.is_finite() {
+        value.clamp(0.0, 10_000.0).round() as u32
+    } else {
+        0
     }
 }
 
@@ -542,22 +738,27 @@ const SETTINGS_KEY: &str = "settings";
 /// key. Read and written from [`crate`], which owns the window.
 pub const WINDOW_KEY: &str = "window";
 
-/// A key for a translation service, if the reader has put one there: the same
-/// table again. It is never asked for on screen — a sheet laid over a book is
-/// no place to paste a credential — and it never leaves this process except to
-/// the service the engine calls.
+/// A key for a translation service, if the reader has put one there. It is
+/// written by [`set_secret`] like every other key, read only by the engine that
+/// is about to call the service, and never sent anywhere else.
 const TRANSLATE_KEY: &str = "translate_key";
 
 #[tauri::command]
 pub async fn settings(app: AppHandle) -> Result<Settings, String> {
-    with_library(app, |library| {
-        Ok(library
-            .setting(SETTINGS_KEY)?
-            .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
-            .map(Settings::held)
-            .unwrap_or_default())
-    })
-    .await
+    with_library(app, |library| Ok(stored_settings(library))).await
+}
+
+/// The reader's settings as they are on disk, held to the ranges the settings
+/// screen offers. A settings row that cannot be read at all is a reader who has
+/// changed nothing, which is the only useful thing it can be.
+fn stored_settings(library: &Library) -> Settings {
+    library
+        .setting(SETTINGS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Settings>(&text).ok())
+        .map(Settings::held)
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -569,6 +770,499 @@ pub async fn set_settings(app: AppHandle, settings: Settings) -> Result<(), Stri
         Ok(())
     })
     .await
+}
+
+/* ---- Narration ---------------------------------------------------------- */
+
+/// The scheme a rendered chapter is served over.
+///
+/// A chapter is tens of megabytes of samples. Sending that through IPC would
+/// mean base64 — a third larger again, built as one string, held twice in
+/// memory, and handed to the webview as a data URL it cannot seek within. So
+/// the audio is served instead: the player is given a URL, asks for the parts
+/// of it it needs, and the shell answers byte ranges out of the library.
+///
+/// On macOS this reaches the webview as `rubric-audio://localhost/…`, which is
+/// why `media-src` in the content security policy names it.
+pub const AUDIO_SCHEME: &str = "rubric-audio";
+
+/// How long a rendering is given to notice it was asked to stop, before its
+/// audio is thrown away underneath it. It checks between utterances, so this is
+/// one sentence of speech and a wide margin.
+const STOPPING: Duration = Duration::from_millis(4_000);
+
+/// How many times a rendering is restarted after the library refuses it.
+///
+/// The window and the rendering write to the same SQLite file through two
+/// connections. In WAL mode they almost never collide, and when they do the
+/// loser is told so immediately rather than waiting. That is a moment's
+/// problem, not a book's: a rendering keeps every chapter it finished, so
+/// asking again carries on from there.
+const ATTEMPTS: usize = 3;
+
+/// What a system voice is told when it is asked to render a book.
+const SPOKEN_HERE: &str = "a voice from this Mac is spoken as you read, not \
+    rendered to a file; choose a downloaded or a cloud voice to make an audiobook";
+
+/// Every voice this machine can currently use.
+///
+/// `reported` is what `speechSynthesis` found in the webview, which is the only
+/// accurate list of what macOS has installed — nothing in Rust can see it. The
+/// interface may leave it out, and then the stock voices of a Mac are described
+/// instead.
+#[tauri::command]
+pub async fn voices(app: AppHandle, reported: Option<Vec<Reported>>) -> Result<Vec<Voice>, String> {
+    with_engine(app, move |_, engine| {
+        let system = match &reported {
+            Some(found) => System::from_shell(found),
+            None => System::stock(),
+        };
+        let library = engine.library();
+        let mut all = system.voices();
+        all.extend(Neural::new(&engine.voices).voices());
+        all.extend(Cloud::from_library(&library).voices());
+        Ok(all)
+    })
+    .await
+}
+
+/// Fetch a neural voice's model. The reader has been shown the size and said
+/// yes; this takes minutes and touches no part of the library.
+#[tauri::command]
+pub async fn install_voice(app: AppHandle, voice_id: String) -> Result<(), String> {
+    let dir = with_engine(app, |_, engine| Ok(engine.voices.clone())).await?;
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        Neural::new(dir)
+            .install(&voice_id)
+            .map_err(|refusal| refusal.to_string())
+    });
+    match task.await {
+        Ok(result) => result,
+        Err(_) => Err("the download stopped responding".to_string()),
+    }
+}
+
+/// Render a whole book to audio in the background.
+///
+/// Returns as soon as the work has been taken on; everything after that is
+/// watched through [`narration_status`]. The rendering runs on a thread of its
+/// own with its own connection to the library, so it neither holds up the page
+/// nor stops when the window is closed — closing the last window is refused as
+/// a reason to exit while a book is still being read.
+///
+/// Asking for a book that is already being rendered is not an error. It is what
+/// a second press of the same word means, and the answer to it is nothing.
+#[tauri::command]
+pub async fn narrate(app: AppHandle, book_id: String, voice_id: String) -> Result<(), String> {
+    with_engine(app, move |app, engine| {
+        begin(app, engine, book_id, voice_id)
+    })
+    .await
+}
+
+fn begin(app: &AppHandle, engine: &Engine, book_id: String, voice: String) -> Result<(), String> {
+    if voice.trim().is_empty() {
+        return Err("no voice was chosen".to_string());
+    }
+    if voice.starts_with(SYSTEM_PREFIX) {
+        return Err(SPOKEN_HERE.to_string());
+    }
+    if engine.is_rendering(&book_id) {
+        return Ok(());
+    }
+
+    // The reader's settings decide the score, and the score is settled before
+    // the run starts: a book is rendered under the pauses it was asked for, not
+    // under whatever they were changed to half way through.
+    let settings = {
+        let mut library = engine.library();
+        let settings = stored_settings(&library);
+        // A status is written now so the interface has something true to show
+        // between the press and the first chapter. Whatever was already
+        // rendered is kept, because this run will carry on from it.
+        let mut status = library
+            .narration_status(&book_id)
+            .map_err(|error| error.to_string())?;
+        status.state = NarrationState::Queued;
+        status.voice = Some(voice.clone());
+        status.message = None;
+        library
+            .set_narration_status(&status)
+            .map_err(|error| error.to_string())?;
+        settings
+    };
+
+    let Some(flag) = engine.take_on(&book_id) else {
+        return Ok(());
+    };
+    let handle = app.clone();
+    let taken = book_id.clone();
+    let started = std::thread::Builder::new()
+        .name("narration".to_string())
+        .spawn(move || {
+            let engine = handle.state::<Engine>();
+            let outcome = render(&engine, &book_id, &voice, &flag, &settings);
+            engine.done_with(&book_id);
+            if let Err(sentence) = outcome {
+                let mut library = engine.library();
+                if let Ok(mut status) = library.narration_status(&book_id) {
+                    status.state = NarrationState::Failed;
+                    status.message = Some(sentence);
+                    let _ = library.set_narration_status(&status);
+                }
+            }
+        });
+    if started.is_err() {
+        engine.done_with(&taken);
+        return Err("this machine would not start another thread".to_string());
+    }
+    Ok(())
+}
+
+/// One run, on its own connection and its own thread.
+///
+/// A voice that refuses is not an error here — the studio writes that into the
+/// status as the sentence the voice gave, which is what the reader has to see.
+/// Only the library failing underneath comes back as `Err`, and even that is
+/// tried again first.
+fn render(
+    engine: &Engine,
+    book_id: &str,
+    voice: &str,
+    flag: &Arc<AtomicBool>,
+    settings: &Settings,
+) -> Result<(), String> {
+    let mut library = engine.own_library()?;
+    let speaker = Voices {
+        system: System::stock(),
+        neural: Neural::new(&engine.voices).paced(settings.words_per_minute()),
+        cloud: Cloud::from_library(&library),
+    };
+
+    let mut last = String::new();
+    for attempt in 0..ATTEMPTS {
+        if flag.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let studio = Studio::new(&speaker)
+            .with_options(settings.score())
+            .with_cancel(Arc::clone(flag));
+        match studio.narrate(&mut library, book_id, voice) {
+            Ok(_) => return Ok(()),
+            Err(error) => last = error.to_string(),
+        }
+    }
+    Err(last)
+}
+
+/// The three engines behind one list.
+///
+/// The reader chooses from one set of voices, so something has to send each id
+/// to the engine that owns it. The prefix on the id is that something: it is
+/// how the ids were made, and it is the whole of the routing.
+struct Voices {
+    system: System,
+    neural: Neural,
+    cloud: Cloud,
+}
+
+impl Speaker for Voices {
+    fn voices(&self) -> Vec<Voice> {
+        let mut all = self.system.voices();
+        all.extend(self.neural.voices());
+        all.extend(self.cloud.voices());
+        all
+    }
+
+    fn speak(
+        &self,
+        utterance: &Utterance,
+        voice: &str,
+    ) -> rubric_core::narrate::voice::Result<Pcm> {
+        if voice.starts_with(NEURAL_PREFIX) {
+            self.neural.speak(utterance, voice)
+        } else if voice.starts_with(CLOUD_PREFIX) {
+            self.cloud.speak(utterance, voice)
+        } else {
+            self.system.speak(utterance, voice)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn narration_status(app: AppHandle, book_id: String) -> Result<NarrationStatus, String> {
+    with_library(app, move |library| library.narration_status(&book_id)).await
+}
+
+/// Stop at the next utterance. Everything already rendered stays in the
+/// library, and asking again carries on from it.
+#[tauri::command]
+pub async fn cancel_narration(app: AppHandle, book_id: String) -> Result<(), String> {
+    with_engine(app, move |_, engine| {
+        engine.stop(&book_id);
+        Ok(())
+    })
+    .await
+}
+
+/// Throw the rendered audio away.
+///
+/// A run in progress is stopped first and waited for, because deleting the
+/// chapters out from under a rendering would only have it write more of them.
+#[tauri::command]
+pub async fn clear_narration(app: AppHandle, book_id: String) -> Result<(), String> {
+    with_engine(app, move |_, engine| {
+        engine.stop(&book_id);
+        let deadline = std::time::Instant::now() + STOPPING;
+        while engine.is_rendering(&book_id) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        engine.forget(&book_id);
+        engine
+            .library()
+            .clear_narration(&book_id)
+            .map_err(|error| error.to_string())
+    })
+    .await
+}
+
+/// Where the player can fetch this chapter, or nothing if it has not been
+/// rendered.
+///
+/// The address carries the moment the chapter was made, so a chapter rendered
+/// again in another voice is a different address and the webview does not play
+/// the one it already had.
+#[tauri::command]
+pub async fn audio_url(
+    app: AppHandle,
+    book_id: String,
+    chapter: usize,
+) -> Result<Option<String>, String> {
+    with_library(app, move |library| {
+        Ok(library.narration(&book_id, chapter)?.map(|rendered| {
+            format!(
+                "{AUDIO_SCHEME}://localhost/{book_id}/{chapter}.wav?rendered={}",
+                rendered.rendered_at
+            )
+        }))
+    })
+    .await
+}
+
+/// Where every spoken span sits in the chapter's text.
+#[tauri::command]
+pub async fn timings(
+    app: AppHandle,
+    book_id: String,
+    chapter: usize,
+) -> Result<Vec<Timing>, String> {
+    with_library(app, move |library| library.timings(&book_id, chapter)).await
+}
+
+/// Write the audiobook out, and answer where it was written.
+///
+/// Under `~/Music/Rubric`, because that is where a Mac keeps audio and a reader
+/// looking for their audiobook will look there. The work runs on its own
+/// connection to the library: an M4B is gigabytes of samples on the way to the
+/// encoder, and the page must still turn while it is written.
+#[tauri::command]
+pub async fn export_audiobook(
+    app: AppHandle,
+    book_id: String,
+    r#as: AudioExport,
+) -> Result<String, String> {
+    with_engine(app, move |app, engine| {
+        let into = audiobooks_dir(app);
+        let library = engine.own_library()?;
+        let book = Audiobook::of(&library, &book_id).map_err(|error| error.to_string())?;
+        if book.is_empty() {
+            return Err("this book has not been read aloud yet".to_string());
+        }
+        let written = crate::audio::write(&library, &book, r#as, &into)?;
+        Ok(written.to_string_lossy().to_string())
+    })
+    .await
+}
+
+/// `~/Music/Rubric`, and the reader's downloads if there is no music folder,
+/// and the home directory if there is neither.
+fn audiobooks_dir(app: &AppHandle) -> PathBuf {
+    let paths = app.path();
+    paths
+        .audio_dir()
+        .or_else(|_| paths.download_dir())
+        .or_else(|_| paths.home_dir())
+        .unwrap_or_else(|_| std::env::temp_dir())
+        .join("Rubric")
+}
+
+/// A key for a service the reader signed up to.
+///
+/// The value is written and never read back out to the interface, never
+/// printed, and never put in an error message: nothing in this function or
+/// below it may say it out loud. [`has_secret`] answers whether one is set,
+/// which is the only thing a settings sheet has any business knowing.
+///
+/// It is written twice, and that is deliberate rather than careless. The
+/// library keeps secrets in a table of their own, and that is where a key
+/// belongs; the voice and translation engines read their keys out of the
+/// settings table by name, because that is where those engines look. Until the
+/// two are one table, writing both is what makes a pasted key actually work.
+///
+/// An empty value forgets the key, which is how a reader stops paying for a
+/// service.
+#[tauri::command]
+pub async fn set_secret(app: AppHandle, name: String, value: String) -> Result<(), String> {
+    let name = secret_name(&name)?;
+    with_library(app, move |library| {
+        let value = value.trim();
+        if value.is_empty() {
+            library.remove_secret(&name)?;
+            library.set_setting(&name, "")?;
+        } else {
+            library.set_secret(&name, value)?;
+            library.set_setting(&name, value)?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn has_secret(app: AppHandle, name: String) -> Result<bool, String> {
+    let name = secret_name(&name)?;
+    with_library(app, move |library| {
+        Ok(library.has_secret(&name)?
+            || library
+                .setting(&name)?
+                .is_some_and(|value| !value.trim().is_empty()))
+    })
+    .await
+}
+
+/// The names a key may be kept under: what the engines already use, and nothing
+/// that could be mistaken for something else in the same table.
+fn secret_name(name: &str) -> Result<String, String> {
+    let trimmed = name.trim();
+    let plausible = !trimmed.is_empty()
+        && trimmed.len() <= 64
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
+    if plausible {
+        Ok(trimmed.to_string())
+    } else {
+        Err("that is not a name a key can be kept under".to_string())
+    }
+}
+
+/* ---- Serving the audio -------------------------------------------------- */
+
+/// Answer one request on the audio scheme.
+///
+/// Off the thread that draws the page: a chapter is read out of SQLite and
+/// wrapped as a WAV the first time it is asked for, and a media element asks
+/// the first time in the middle of a page turn.
+pub fn serve_audio(app: &AppHandle, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        responder.respond(answer(&app, &request));
+    });
+}
+
+fn answer(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+    let Some((book_id, chapter)) = addressed(request.uri().path()) else {
+        return refused(StatusCode::NOT_FOUND);
+    };
+    let Some(engine) = app.try_state::<Engine>() else {
+        return refused(StatusCode::NOT_FOUND);
+    };
+    let Some(wav) = engine.wav(&book_id, chapter) else {
+        return refused(StatusCode::NOT_FOUND);
+    };
+    let total = wav.len() as u64;
+    let asked = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| wanted(text, total));
+
+    let (status, from, to) = match asked {
+        Some((from, to)) => (StatusCode::PARTIAL_CONTENT, from, to),
+        None if total == 0 => (StatusCode::OK, 0, 0),
+        None => (StatusCode::OK, 0, total - 1),
+    };
+    let body = wav
+        .get(from as usize..(to + 1).min(total) as usize)
+        .unwrap_or_default()
+        .to_vec();
+
+    let mut built = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, body.len().to_string())
+        // The audio belongs to the reader and to this window. Nothing else may
+        // ask for it, so nothing else is told it may.
+        .header(header::CACHE_CONTROL, "no-store");
+    if status == StatusCode::PARTIAL_CONTENT {
+        built = built.header(header::CONTENT_RANGE, format!("bytes {from}-{to}/{total}"));
+    }
+    built
+        .body(body)
+        .unwrap_or_else(|_| refused(StatusCode::NOT_FOUND))
+}
+
+fn refused(status: StatusCode) -> Response<Vec<u8>> {
+    let mut response = Response::new(Vec::new());
+    *response.status_mut() = status;
+    response
+}
+
+/// Which chapter of which book a path addresses: `/<book>/<chapter>.wav`.
+///
+/// Nothing else is served. A book identifier in this library is hexadecimal and
+/// a chapter is a number, so anything else is refused before it reaches the
+/// library, and no path can be bent into meaning a file.
+fn addressed(path: &str) -> Option<(String, usize)> {
+    let (book_id, chapter) = path.trim_start_matches('/').split_once('/')?;
+    if book_id.is_empty() || book_id.len() > 64 || !book_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let chapter = chapter.strip_suffix(".wav")?.parse().ok()?;
+    Some((book_id.to_string(), chapter))
+}
+
+/// The byte range a player asked for, held to what there is.
+///
+/// One range only: a media element asks for one, and answering several would
+/// mean a multipart body for no gain. Anything unreadable is treated as no
+/// range at all, and the whole chapter is sent.
+fn wanted(asked: &str, total: u64) -> Option<(u64, u64)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = asked.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (first, last) = spec.split_once('-')?;
+    let (from, to) = match (first.trim(), last.trim()) {
+        // `bytes=-500`: the last five hundred bytes.
+        ("", tail) => {
+            let tail: u64 = tail.parse().ok()?;
+            if tail == 0 {
+                return None;
+            }
+            (total.saturating_sub(tail), total - 1)
+        }
+        (head, "") => (head.parse().ok()?, total - 1),
+        (head, tail) => (head.parse().ok()?, tail.parse::<u64>().ok()?.min(total - 1)),
+    };
+    (from <= to && from < total).then_some((from, to))
 }
 
 /// Marks are identified here because the model carries an id and the engine
@@ -658,7 +1352,9 @@ mod tests {
                        "leading":9,"paragraphSpace":7,"justified":true,"hyphenate":false,
                        "flow":"scroll","notes":"inline","clickToTurn":false,
                        "hideChrome":false,"speechRate":9000,"speechVoice":"Fiona",
-                       "spread":false,"contents":false,"ink":"azure","translateTo":"  "}"#;
+                       "spread":false,"contents":false,"ink":"azure","translateTo":"  ",
+                       "voice":"neural:ru_RU-irina-medium","footnoteSpeech":"inline",
+                       "pauseSentence":-40,"pauseParagraph":90000,"pauseSection":1200.4}"#;
         let stored: Settings = serde_json::from_str(text).expect("settings parse");
         let held = stored.held();
         assert_eq!(held.size, 28.0);
@@ -675,6 +1371,21 @@ mod tests {
         assert!(!held.contents);
         assert!(matches!(held.ink, Ink::Azure));
         assert_eq!(held.translate_to, "en");
+        assert_eq!(held.voice.as_deref(), Some("neural:ru_RU-irina-medium"));
+        assert_eq!(held.pause_sentence, 0.0);
+        assert_eq!(held.pause_paragraph, 5_000.0);
+        assert_eq!(held.pause_section, 1_200.0);
+        assert_eq!(
+            held.score(),
+            ScoreOptions {
+                sentence: 0,
+                paragraph: 5_000,
+                section: 1_200,
+                footnotes: FootnoteSpeech::Inline,
+                captions: false,
+            }
+        );
+        assert_eq!(held.words_per_minute(), 320);
     }
 
     #[test]
@@ -693,7 +1404,7 @@ mod tests {
         let text = serde_json::to_string(&Settings::default()).expect("settings serialise");
         assert_eq!(
             text,
-            r#"{"stock":"auto","face":"literata","size":19.0,"measure":66.0,"leading":1.63,"paragraphSpace":0.0,"justified":false,"hyphenate":true,"flow":"page","notes":"margin","clickToTurn":true,"hideChrome":true,"speechRate":190.0,"speechVoice":null,"spread":true,"contents":true,"ink":"rubric","translateTo":"en"}"#
+            r#"{"stock":"auto","face":"literata","size":19.0,"measure":66.0,"leading":1.63,"paragraphSpace":0.0,"justified":false,"hyphenate":true,"flow":"page","notes":"margin","clickToTurn":true,"hideChrome":true,"speechRate":190.0,"speechVoice":null,"spread":true,"contents":true,"ink":"rubric","translateTo":"en","voice":null,"footnoteSpeech":"after","pauseSentence":250.0,"pauseParagraph":600.0,"pauseSection":1500.0}"#
         );
         let back: Settings = serde_json::from_str(&text).expect("settings parse");
         assert_eq!(back.size, 19.0);
@@ -720,6 +1431,13 @@ mod tests {
         assert!(held.contents);
         assert!(matches!(held.ink, Ink::Rubric));
         assert_eq!(held.translate_to, "en");
+        // Written before there was a narration at all: the three silences are
+        // this round's defaults, which are the ones `src/types.ts` declares.
+        assert!(held.voice.is_none());
+        assert_eq!(held.pause_sentence, 250.0);
+        assert_eq!(held.pause_paragraph, 600.0);
+        assert_eq!(held.pause_section, 1_500.0);
+        assert!(matches!(held.footnote_speech, FootnoteSpeech::After));
     }
 
     #[test]
@@ -772,6 +1490,82 @@ mod tests {
         assert_eq!(new.end, 24);
         assert!(new.note.is_none());
         assert!(matches!(new.ink, Ink::Verdigris));
+    }
+
+    #[test]
+    fn an_audio_address_names_one_chapter_of_one_book_and_nothing_else() {
+        assert_eq!(
+            addressed("/9f86d081884c7d65/12.wav"),
+            Some(("9f86d081884c7d65".to_string(), 12))
+        );
+        assert_eq!(addressed("/abc/0.wav"), Some(("abc".to_string(), 0)));
+
+        // Nothing that is not a chapter of a book in this library.
+        assert_eq!(addressed("/abc/0.mp3"), None);
+        assert_eq!(addressed("/abc/one.wav"), None);
+        assert_eq!(addressed("/abc/-1.wav"), None);
+        assert_eq!(addressed("/abc"), None);
+        assert_eq!(addressed("/"), None);
+        assert_eq!(addressed(""), None);
+        assert_eq!(addressed("//0.wav"), None);
+        // An identifier is sixteen hex characters, so a path cannot be bent
+        // into meaning a file.
+        assert_eq!(addressed("/../../etc/passwd/0.wav"), None);
+        assert_eq!(addressed("/library.sqlite/0.wav"), None);
+        assert_eq!(addressed(&format!("/{}/0.wav", "a".repeat(65))), None);
+    }
+
+    #[test]
+    fn a_range_is_read_the_way_a_player_writes_it() {
+        assert_eq!(wanted("bytes=0-99", 1_000), Some((0, 99)));
+        assert_eq!(wanted("bytes=44-", 1_000), Some((44, 999)));
+        assert_eq!(wanted("bytes=-100", 1_000), Some((900, 999)));
+        assert_eq!(wanted(" bytes=0-4000 ", 1_000), Some((0, 999)));
+        assert_eq!(wanted("bytes=-4000", 1_000), Some((0, 999)));
+        assert_eq!(wanted("bytes=0-0", 1_000), Some((0, 0)));
+
+        // Anything unreadable, out of the file, or asking for several ranges is
+        // treated as no range at all, and the whole chapter is sent.
+        assert_eq!(wanted("bytes=1000-1200", 1_000), None);
+        assert_eq!(wanted("bytes=500-400", 1_000), None);
+        assert_eq!(wanted("bytes=-0", 1_000), None);
+        assert_eq!(wanted("bytes=0-99,200-299", 1_000), None);
+        assert_eq!(wanted("items=0-99", 1_000), None);
+        assert_eq!(wanted("bytes=abc-def", 1_000), None);
+        assert_eq!(wanted("bytes=0-99", 0), None);
+    }
+
+    /// The address carries the moment the chapter was rendered, so a chapter
+    /// read again in another voice is not the one the webview already has.
+    #[test]
+    fn an_audio_address_is_the_one_the_scheme_answers() {
+        let address = format!("{AUDIO_SCHEME}://localhost/abc/3.wav?rendered=1717171717");
+        assert!(address.starts_with("rubric-audio://"));
+        let path = address
+            .trim_start_matches("rubric-audio://localhost")
+            .split('?')
+            .next()
+            .expect("a path");
+        assert_eq!(addressed(path), Some(("abc".to_string(), 3)));
+    }
+
+    #[test]
+    fn a_key_is_kept_under_a_name_the_engines_already_use() {
+        let kept = |name: &str| secret_name(name).ok();
+        assert_eq!(
+            kept("voice.openai.key").as_deref(),
+            Some("voice.openai.key")
+        );
+        assert_eq!(kept(" translate_key ").as_deref(), Some("translate_key"));
+        assert_eq!(
+            kept("voice.azure.region").as_deref(),
+            Some("voice.azure.region")
+        );
+        assert!(secret_name("").is_err());
+        assert!(secret_name("   ").is_err());
+        assert!(secret_name("key; drop table secrets").is_err());
+        assert!(secret_name("ключ").is_err());
+        assert!(secret_name(&"k".repeat(65)).is_err());
     }
 
     /// The four inks named in `src/types.ts` are the four the engine takes.
