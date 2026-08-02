@@ -126,6 +126,16 @@ export const STOCKS: readonly { key: Stock; name: string; note: string }[] = [
   { key: "ink", name: "Ink", note: "black, highest contrast" },
 ];
 
+/** The languages the interface speaks. Not the languages of books, which are
+ * whatever the books are. */
+export type Lang = "en" | "de" | "ru";
+
+export const LANGS: readonly { key: Lang; name: string; endonym: string }[] = [
+  { key: "en", name: "English", endonym: "English" },
+  { key: "de", name: "German", endonym: "Deutsch" },
+  { key: "ru", name: "Russian", endonym: "Русский" },
+];
+
 /** Reading faces the reader may choose. The interface stays Literata. */
 export type Face = "literata" | "garamond" | "vollkorn";
 
@@ -174,6 +184,8 @@ export interface Settings {
   ink: MarkerInk;
   /** Language translations are asked for, as a BCP-47 tag. */
   translateTo: string;
+  /** The language the interface speaks. Null follows the system. */
+  lang: Lang | null;
   /** The voice a book is narrated in. Null means the best the machine has for
    * the book's own language. */
   voice: string | null;
@@ -205,6 +217,7 @@ export const DEFAULT_SETTINGS: Settings = {
   contents: true,
   ink: "rubric",
   translateTo: "en",
+  lang: null,
   voice: null,
   footnoteSpeech: "after",
   pauseSentence: 250,
