@@ -243,8 +243,9 @@ contents are not a secret.
   The single exception is the book cover, which casts a real object shadow
   because it is a real object.
 - **Container nesting depth: 2 maximum.** Page → region. That is all.
-- Corner radius: `0` everywhere, except the application window itself (handled
-  by macOS) and cover images (`2px`, matching a trimmed board).
+- Corner radius: `0` on every surface — the window itself is handled by macOS,
+  cover images take `2px` like a trimmed board, and controls take `3px` under
+  §6b, which is the only other exception.
 - Borders: `1px solid var(--rule)`. Never two adjacent borders; collapse them.
 
 ### Native shell
@@ -253,6 +254,49 @@ The macOS host is used for physics and framing, not for visual language:
 transparent titlebar with native traffic lights, native menu bar, native
 scroll rubber-banding, trackpad gestures. No vibrancy, no translucency, no
 `backdrop-filter` — paper is opaque.
+
+---
+
+## 6b. Controls
+
+The first three versions of this document had no control vocabulary at all:
+every action was a word in ink, and a word in ink looks exactly like prose. It
+was tested and rejected — a reader could not tell what was pressable, which is
+a failure of the interface and not of the reader. Restraint stops at the point
+where it costs comprehension.
+
+So Rubric now has real controls. They keep the type and the paper; they gain
+the one thing a control must have, which is a boundary that says *this is an
+object you can press*.
+
+| Role | Ground | Border | Type |
+| --- | --- | --- | --- |
+| **Primary** — the action a screen exists for | `--ink` | none | `--paper` |
+| **Secondary** — a real action, not the main one | none | 1px `--ink` | `--ink` |
+| **Quiet** — an action inside a row of a list | none | 1px `--rule` | `--ink-muted` |
+| **Field** — anything typed into | `--surface` | 1px `--rule` | `--ink` |
+
+Binding rules:
+
+- **Radius is 3px on controls and 0 everywhere else.** Surfaces stay square;
+  a control is a thing you press and reads as one. This is the single
+  exception to §6, and it exists for the same reason this section does.
+- **Nothing pressable is smaller than 2.5 baselines high**, with at least one
+  baseline of padding on each side. A word with no box around it is not a
+  control and never was.
+- **Every control shows four states**: rest, hover, pressed, focused. Hover
+  fills with `--surface` or deepens the ink; pressed moves down one pixel;
+  focus draws a 2px `--ink` ring at 2px offset. A control with only a rest
+  state is unfinished.
+- **A toggle looks like a toggle**: a capsule with a knob, filled with `--ink`
+  when on and bordered when off, with its state also said in words beside it.
+  The word alone, in ink against muted ink, is what we had, and it did not read.
+- **A choice among several** sets the chosen one as a filled chip and the rest
+  as outlined ones. Not ink versus muted type.
+- **A row that leads somewhere** fills with `--surface` under the pointer for
+  its whole width, so it is visibly one target.
+- Labels stay words, never glyphs. §9 still holds: the boundary is what was
+  missing, not the icon.
 
 ---
 
@@ -317,6 +361,8 @@ Run against every screen before it is considered done. Any `yes` is a defect.
 11. Is a box shadow used on anything that is not a book cover?
 12. Do numbers shift horizontally when they change?
 13. Is any panel translucent, blurred, rounded, or drawn as a floating card?
+13a. Is anything pressable drawn without a boundary, or shorter than 2.5
+     baselines, or missing its hover, pressed or focused state?
 14. Is a marker ink used for anything the reader did not choose it for?
 15. Does the spread lack a real gutter — two columns merely side by side?
 
@@ -338,6 +384,9 @@ Recorded so they are not re-proposed:
   with no visible contents, settings or page affordance, the application read
   as unfinished, and every feature behind a keyboard shortcut counted as
   missing. Restraint is not the same as hiding.
+- **Actions as bare words.** Held for three versions on the grounds that a
+  boundary is chrome. It is not: it is the only thing that says a word can be
+  pressed. Words stay; the boxes came back.
 - **Icon toolbars over the page.** The obvious way to make the apparatus
   visible, and the reason every reader looks alike. Rubric names its actions in
   words; a word is unambiguous, translatable, and searchable, and no one has to

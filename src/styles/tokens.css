@@ -48,6 +48,20 @@
   --ink-verdigris: #2f6b4f;
   --ink-azure: #2a4b8d;
 
+  /* ---- Controls ------------------------------------------------------ */
+  /* DESIGN §6b. A control is an object you press, and it needs a boundary to
+   * say so. Three pixels of radius is the one exception to the square corners
+   * everything else keeps: it is what makes a box read as pressable rather
+   * than as a rule someone drew round some words. */
+  --control-radius: 3px;
+  --control-height: calc(var(--baseline) * 2.5);
+  --control-pad: calc(var(--baseline) * 1.25);
+  --control-gap: calc(var(--baseline) * 0.75);
+  /* The ground a control takes under the pointer, and the ink a filled one
+   * deepens to when pressed. */
+  --control-hover: var(--surface);
+  --control-pressed: color-mix(in oklab, var(--ink) 86%, var(--paper));
+
   /* ---- Frame --------------------------------------------------------- */
   --titlebar-height: 28px;
   --page-inset-top: calc(var(--baseline) * 4);
