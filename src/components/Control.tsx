@@ -1,137 +1,92 @@
-/* One row of the specimen sheet.
+/* The specimen: a control that is a picture of the thing it sets.
  *
- * A row is a line of type: the name of a setting at the left, its value at the
- * right, a hairline between it and the next. It answers to whatever the reader
- * tries first — clicking the row, dragging across it, or the arrow keys once it
- * has focus. There is no slider, no menu and no pill; the value is the word. */
+ * This file used to hold a bespoke row control — a number, a choice and a
+ * switch, each of them a word in ink at the right of a line. DESIGN §6b ended
+ * that argument: a word in ink is prose, and a reader could not tell what was
+ * pressable. Everything it did is now done properly by Stepper, Choice, Toggle
+ * and Row in components/ui.tsx, and the old row is gone.
+ *
+ * What is left is the one pressable thing in the settings sheet that the
+ * vocabulary has no word for. A paper stock and a reading face cannot be named
+ * in a chip: the whole point of a founder's specimen is that you look at the
+ * thing rather than read about it. So the specimen stays a picture — and takes
+ * the same boundary, the same four states and the same filled mark for the one
+ * in hand that every other control has, because being a picture is no excuse
+ * for being invisible. Its type is in settings.css beside the sheet it belongs
+ * to.
+ *
+ * Keyboard: one stop for the whole group, the arrows move between the
+ * specimens, and Return chooses the one under the focus — the same bargain
+ * Choice strikes, and for the same reason. Choosing a stock repaints the entire
+ * application, and a reader stepping across the row to look at the last one
+ * should not have to travel through eight repaints to get there. */
 
-import { useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import "../styles/settings.css";
 
-/** Horizontal pixels of drag that move a number by one step. Short enough that
- * the whole of a range is a comfortable gesture, long enough to hit a value. */
-const DRAG_PX = 7;
+export interface SpecimenItem<T extends string> {
+  key: T;
+  /** Set under the block, and the mark that fills when it is the one in hand. */
+  name: string;
+  /** A few words about it, under the name. */
+  note: string;
+}
 
-interface Shared {
+export interface SpecimenGroupProps<T extends string> {
+  /** The accessible name of the whole set. Never printed: the sheet's own
+   * heading says what is being chosen. */
   label: string;
-  /** A gloss under the label, where the label alone is not specific enough. */
-  note?: string;
-}
-
-export interface NumberRow extends Shared {
-  kind: "number";
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  /** Both what the row shows and what a screen reader is told. */
-  format: (value: number) => string;
-  onChange: (value: number) => void;
-}
-
-export interface ChoiceRow<T> extends Shared {
-  kind: "choice";
+  className?: string;
+  items: readonly SpecimenItem<T>[];
   value: T;
-  /** `display` is shown in place of `label` when the value is its own example. */
-  options: readonly { value: T; label: string; display?: ReactNode }[];
-  onChange: (value: T) => void;
+  onChange: (key: T) => void;
+  /** The block above the name: what the specimen is a specimen of. */
+  render: (item: SpecimenItem<T>, chosen: boolean) => ReactNode;
+  /** Anything the specimen has to be drawn in — the face it names, chiefly. */
+  styleFor?: (item: SpecimenItem<T>) => CSSProperties | undefined;
 }
-
-export interface SwitchRow extends Shared {
-  kind: "switch";
-  value: boolean;
-  /** What the row reads when off, and when on. */
-  labels: readonly [string, string];
-  display?: readonly [ReactNode, ReactNode];
-  onChange: (value: boolean) => void;
-}
-
-export type ControlProps<T> = NumberRow | ChoiceRow<T> | SwitchRow;
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
-/** Values land on the grid the step implies, and stay clear of the drift that
- * repeated addition of 0.05 accumulates. */
-const quantise = (value: number, step: number) =>
-  Number((Math.round(value / step) * step).toFixed(4));
+export function SpecimenGroup<T extends string>({
+  label,
+  className,
+  items,
+  value,
+  onChange,
+  render,
+  styleFor,
+}: SpecimenGroupProps<T>) {
+  const blocks = useRef<(HTMLButtonElement | null)[]>([]);
+  const chosen = Math.max(
+    0,
+    items.findIndex((item) => item.key === value),
+  );
+  const [at, setAt] = useState(chosen);
+  const here = clamp(at, 0, Math.max(0, items.length - 1));
 
-export function Control<T>(props: ControlProps<T>) {
-  const drag = useRef<{ x: number; from: number; moved: boolean } | null>(null);
-
-  const at =
-    props.kind === "choice"
-      ? Math.max(
-          0,
-          props.options.findIndex((option) => option.value === props.value),
-        )
-      : 0;
-
-  const setNumber = (next: number) => {
-    if (props.kind !== "number") return;
-    props.onChange(clamp(quantise(next, props.step), props.min, props.max));
+  const move = (to: number) => {
+    if (items.length === 0) return;
+    const index = (to + items.length) % items.length;
+    setAt(index);
+    blocks.current[index]?.focus();
   };
 
-  const step = (delta: number) => {
-    if (props.kind === "number") {
-      setNumber(props.value + delta * props.step);
-      return;
-    }
-    if (props.kind === "choice") {
-      const count = props.options.length;
-      const option = props.options[(at + delta + count) % count];
-      if (option) props.onChange(option.value);
-      return;
-    }
-    props.onChange(delta > 0);
-  };
-
-  const toEnd = (end: -1 | 1) => {
-    if (props.kind === "number") {
-      props.onChange(end < 0 ? props.min : props.max);
-      return;
-    }
-    if (props.kind === "choice") {
-      const option = props.options[end < 0 ? 0 : props.options.length - 1];
-      if (option) props.onChange(option.value);
-      return;
-    }
-    props.onChange(end > 0);
-  };
-
-  /** What a plain click does: one place forward, and round to the start again
-   * so the whole range is reachable with a mouse alone. */
-  const advance = () => {
-    if (props.kind === "switch") {
-      props.onChange(!props.value);
-      return;
-    }
-    if (props.kind === "choice") {
-      step(1);
-      return;
-    }
-    const next = quantise(props.value + props.step, props.step);
-    props.onChange(next > props.max ? props.min : next);
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     switch (event.key) {
-      case "ArrowUp":
       case "ArrowRight":
-        step(1);
-        break;
       case "ArrowDown":
+        move(here + 1);
+        break;
       case "ArrowLeft":
-        step(-1);
+      case "ArrowUp":
+        move(here - 1);
         break;
       case "Home":
-        toEnd(-1);
+        move(0);
         break;
       case "End":
-        toEnd(1);
-        break;
-      case "Enter":
-      case " ":
-        advance();
+        move(items.length - 1);
         break;
       default:
         return;
@@ -139,80 +94,35 @@ export function Control<T>(props: ControlProps<T>) {
     event.preventDefault();
   };
 
-  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (props.kind !== "number" || event.button !== 0) return;
-    event.currentTarget.focus();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    drag.current = { x: event.clientX, from: props.value, moved: false };
-  };
-
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const held = drag.current;
-    if (!held || props.kind !== "number") return;
-    const steps = Math.round((event.clientX - held.x) / DRAG_PX);
-    if (steps !== 0) held.moved = true;
-    // Measured from where the drag began, so a drag out and back returns the
-    // value it started from rather than accumulating rounding.
-    setNumber(held.from + steps * props.step);
-  };
-
-  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
-    const held = drag.current;
-    drag.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    if (held && !held.moved) advance();
-  };
-
-  const display: ReactNode =
-    props.kind === "number"
-      ? props.format(props.value)
-      : props.kind === "switch"
-        ? (props.display?.[props.value ? 1 : 0] ?? props.labels[props.value ? 1 : 0])
-        : (props.options[at]?.display ?? props.options[at]?.label ?? "");
-
-  const spoken =
-    props.kind === "number"
-      ? props.format(props.value)
-      : props.kind === "choice"
-        ? (props.options[at]?.label ?? "")
-        : props.labels[props.value ? 1 : 0];
-
   return (
-    <div
-      className="control"
-      data-kind={props.kind}
-      tabIndex={0}
-      role={props.kind === "switch" ? "switch" : "spinbutton"}
-      aria-label={props.note ? `${props.label}, ${props.note}` : props.label}
-      aria-checked={props.kind === "switch" ? props.value : undefined}
-      aria-valuenow={
-        props.kind === "number" ? props.value : props.kind === "choice" ? at + 1 : undefined
-      }
-      aria-valuemin={
-        props.kind === "number" ? props.min : props.kind === "choice" ? 1 : undefined
-      }
-      aria-valuemax={
-        props.kind === "number"
-          ? props.max
-          : props.kind === "choice"
-            ? props.options.length
-            : undefined
-      }
-      aria-valuetext={props.kind === "switch" ? undefined : spoken}
-      onKeyDown={onKeyDown}
-      onClick={props.kind === "number" ? undefined : advance}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-    >
-      <span className="control__label">
-        {props.label}
-        {props.note && <span className="control__note">{props.note}</span>}
-      </span>
-      <span className="control__value tnum">{display}</span>
+    <div className={className} role="radiogroup" aria-label={label} onKeyDown={keys}>
+      {items.map((item, index) => {
+        const isChosen = item.key === value;
+        return (
+          <button
+            key={item.key}
+            ref={(node) => {
+              blocks.current[index] = node;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={isChosen}
+            aria-label={`${item.name}, ${item.note}`}
+            className="specimen"
+            tabIndex={index === here ? 0 : -1}
+            style={styleFor?.(item)}
+            onClick={() => {
+              setAt(index);
+              onChange(item.key);
+            }}
+            onFocus={() => setAt(index)}
+          >
+            {render(item, isChosen)}
+            <span className="specimen__name">{item.name}</span>
+            <span className="specimen__note">{item.note}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

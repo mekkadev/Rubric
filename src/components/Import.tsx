@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/ipc";
+import { Button, Search } from "./ui";
 import type { BookSummary } from "../types";
 
 /** Which of the two importers a pending row belongs to, so it can be run
@@ -231,34 +232,45 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
   );
 }
 
+/* The three ways a book gets in, on one line: an address that is typed or
+ * pasted, the file panel, and — said in the line under them, because it cannot
+ * be pressed — the whole window, which takes anything dropped on it.
+ *
+ * The address is a Search rather than a Field because Return is what a reader
+ * presses after pasting an address, and Search is the field that answers it.
+ * Beside it stands the one primary control in the library: adding a book is
+ * what this screen exists for. It is disabled while there is nothing to add,
+ * and keeps its boundary while it is (DESIGN §6b) — a control that goes away
+ * when it cannot be used is a control the reader will look for and not find. */
 export function Import({ desk }: { desk: ImportDesk }) {
   const [address, setAddress] = useState("");
+  const typed = address.trim();
+
+  const add = () => {
+    if (typed.length === 0) return;
+    desk.fromUrl(typed);
+    setAddress("");
+  };
 
   return (
-    <form
-      className="import"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const typed = address.trim();
-        if (typed.length === 0) return;
-        desk.fromUrl(typed);
-        setAddress("");
-      }}
-    >
-      <input
-        className="import-field"
-        type="text"
-        value={address}
-        onChange={(event) => setAddress(event.target.value)}
-        placeholder="Paste an address"
+    <div className="import">
+      <Search
+        className="import-address"
         aria-label="Address of a book"
+        placeholder="Paste an address"
+        hint={desk.note}
+        value={address}
         spellCheck={false}
         autoComplete="off"
+        onChange={(event) => setAddress(event.target.value)}
+        onSubmit={add}
       />
-      <button type="button" className="import-panel furniture" onClick={desk.viaPanel}>
-        choose a file
-      </button>
-      <p className="import-note">{desk.note}</p>
-    </form>
+      <Button tone="primary" onClick={add} disabled={typed.length === 0}>
+        Add the book
+      </Button>
+      <Button tone="secondary" onClick={desk.viaPanel}>
+        Choose a file
+      </Button>
+    </div>
   );
 }

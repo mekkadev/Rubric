@@ -64,36 +64,28 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* An adjustable value reads as a word in the sentence; the hairline under it
- * is the only sign that it can be moved. */
-.colophon__value {
-  font: inherit;
-  color: var(--ink);
-  border-bottom: 1px solid var(--rule);
-}
-
-.colophon__value:hover {
-  border-bottom-color: var(--ink);
-}
-
 .colophon__device {
   margin: calc(var(--baseline) * 4) 0 0;
   line-height: calc(var(--baseline) * 2);
   color: var(--ink-muted);
 }
 
+/* The colophon is one of the two things DESIGN §4 centres, so its two ways out
+ * are centred under it rather than ranged against an edge nothing else uses. */
 .colophon__exit {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--control-gap);
   margin: calc(var(--baseline) * 2) 0 0;
-}
-
-.colophon__back:hover {
-  color: var(--ink);
 }
 
 /* ---- Palette ----------------------------------------------------------- */
 
-/* A veil of the same paper, so the page beneath recedes without blurring and
- * without becoming a card.
+/* A sheet of the same paper laid over the page, so what is behind recedes
+ * without blurring and without becoming a card. It was mixed with 12% of
+ * nothing until §10.13 was read against it properly: a panel in this product is
+ * opaque or it is not a panel, and paper is opaque.
  *
  * Above everything the reading page draws, the bookmark ribbon included: a
  * ribbon sewn into a page that is no longer in front has no business hanging
@@ -109,7 +101,7 @@
     minmax(calc(var(--baseline) * 2), 1fr);
   align-content: start;
   padding-block: var(--page-inset-top);
-  background: color-mix(in oklab, var(--paper) 88%, transparent);
+  background: var(--paper);
   font-family: var(--family);
 }
 
@@ -117,38 +109,22 @@
   grid-column: 2;
 }
 
-.palette__field {
-  font: inherit;
+/* The line typed into. It is a Field from components/ui.tsx — a ground, a
+ * boundary and a focus ring of its own — set larger than the rest of the
+ * interface because it is the one thing on this surface and what is typed into
+ * it is read back at a glance. Three baselines deep rather than the vocabulary's
+ * two and a half, which is the same grid a baseline further on. */
+.palette__find .ui-field__input {
+  height: calc(var(--baseline) * 3);
   font-size: calc(var(--size-body) * 1.1);
-  line-height: calc(var(--baseline) * 2);
-  color: var(--ink);
-  background: none;
-  appearance: none;
-  border: none;
-  border-bottom: 1px solid var(--ink);
-  border-radius: 0;
-  padding: 0 0 calc(var(--baseline) * 0.5);
-  min-width: 0;
 }
 
-.palette__field::placeholder {
-  color: var(--ink-muted);
-  opacity: 1;
-}
-
-.palette__field:focus,
-.palette__field:focus-visible {
-  outline: none;
-}
-
-/* Opaque, unlike the veil around it. This is a sheet laid on the page, and a
- * list of chapter titles with prose showing through it is unreadable at any
- * veil strength worth having. No radius and no shadow: paper on paper, with a
- * hairline where one ends. */
+/* Ruled off above and below, so the list of matches reads as a block of its own
+ * on the sheet. No radius and no shadow: paper on paper, with a hairline where
+ * one ends. */
 .palette__rows {
   background: var(--paper);
-  border-bottom: 1px solid var(--rule);
-  list-style: none;
+  border-block: 1px solid var(--rule);
   margin: var(--baseline) 0 0;
   padding: 0;
   max-height: calc(var(--baseline) * 26);
@@ -156,30 +132,25 @@
   overflow-x: hidden;
 }
 
-.palette__row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: calc(var(--baseline) * 2);
-  align-items: baseline;
-  padding: calc(var(--baseline) * 0.25) calc(var(--baseline) * 0.5);
-  border-bottom: 1px solid var(--rule);
-  font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
+/* Each match is a Row: one target the width of the sheet, filling under the
+ * pointer. The hairlines between them are this list's, not the row's. */
+.palette__row + .palette__row {
+  border-top: 1px solid var(--rule);
 }
 
-.palette__row[data-active] {
-  background: var(--ink-faint);
-}
-
-.palette__words {
-  min-width: 0;
+.palette__row .ui-row__title {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.palette__aside {
-  justify-self: end;
+/* The match the keyboard is on. It takes the same ground a pointer would give
+ * it, because they are the same thing said two ways. */
+.palette__row[data-selected] {
+  background: var(--control-hover);
+}
+
+.palette__row .ui-row__value {
   max-width: 24ch;
   overflow: hidden;
   white-space: nowrap;
@@ -187,10 +158,7 @@
 }
 
 .palette__excerpt {
-  grid-column: 1 / -1;
-  padding-bottom: calc(var(--baseline) * 0.5);
-  font-size: var(--size-marginalia);
-  line-height: var(--baseline);
+  display: block;
   color: var(--ink-muted);
 }
 
@@ -251,25 +219,41 @@
   padding: 0;
 }
 
+/* Each extract is a row that leads back to the passage it was taken from, with
+ * the way to throw it away at the end of the row. The hairlines are the list's
+ * furniture; the row itself takes the fill under the pointer (DESIGN §6b). */
 .quotation {
-  padding-block: calc(var(--baseline) * 2);
   border-top: 1px solid var(--rule);
 }
 
-.quotation:first-child {
-  padding-top: 0;
-  border-top: none;
+.quotation:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+
+/* The list is set to the column's own edge, so the extracts stand on the same
+ * left as the running head and the rules. */
+.quotation__row {
+  padding-inline: 0;
+}
+
+.quotation__row .ui-row__lead {
+  padding-block: calc(var(--baseline) * 1.5);
 }
 
 .quotation__text {
   display: block;
-  width: 100%;
-  text-align: start;
   font-family: var(--family-reading);
   font-size: var(--size-body);
   line-height: calc(var(--baseline) * 2);
+  color: var(--ink);
   hanging-punctuation: first last;
   text-wrap: pretty;
+}
+
+/* What is set under the extract: the reader's own note, then the folio line. */
+.quotation__under {
+  display: block;
+  padding-top: calc(var(--baseline) * 0.5);
 }
 
 /* The passage keeps the wash it wears in the text: it is the same mark. */
@@ -280,7 +264,8 @@
 }
 
 .quotation__note {
-  margin: var(--baseline) 0 0;
+  display: block;
+  margin: 0 0 calc(var(--baseline) * 0.5);
   font-size: var(--size-marginalia);
   line-height: calc(var(--baseline) * 1.5);
   color: var(--ink-muted);
@@ -292,7 +277,6 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: calc(var(--baseline) * 0.75);
-  margin: var(--baseline) 0 0;
   font-size: var(--size-folio);
   line-height: var(--baseline);
   letter-spacing: 0.04em;
@@ -312,16 +296,6 @@
   flex: 1 1 calc(var(--baseline) * 2);
   border-top: 1px solid var(--rule);
   transform: translateY(-0.28em);
-}
-
-.quotation__remove {
-  font: inherit;
-  letter-spacing: inherit;
-  color: var(--ink-muted);
-}
-
-.quotation__remove:hover {
-  color: var(--ink);
 }
 
 .quotations__exit {

@@ -149,44 +149,36 @@
   color: var(--ink-muted);
 }
 
+/* The field carries its own name, its own note and its own refusal, so the way
+ * in stands under it rather than beside it: a button ranged on the input's line
+ * would float clear of the hint and the error that belong to that field. */
 .pdf__locked {
   display: flex;
-  align-items: baseline;
-  gap: calc(var(--baseline) * 0.75);
-}
-
-.pdf__ask {
-  display: inline-flex;
-  align-items: baseline;
-  gap: calc(var(--baseline) * 0.5);
-  color: var(--ink);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--baseline);
 }
 
 .pdf__password {
-  font: inherit;
-  color: var(--ink);
-  background: var(--surface);
-  border: none;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: 0 calc(var(--baseline) * 0.5);
-  line-height: calc(var(--baseline) * 2);
-  width: calc(var(--baseline) * 12);
+  width: calc(var(--baseline) * 14);
 }
 
 /* ---- The bar the page is turned from ------------------------------------ */
 
+/* Four baselines, not three: it holds controls now, and a control is two and a
+ * half baselines with room to stand in. The hairline sits on the boundary and
+ * is added to the depth rather than taken out of it. */
 .pdf__bar {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: calc(var(--baseline) * 2);
-  height: calc(var(--baseline) * 3);
+  height: calc(var(--baseline) * 4 + 1px);
   padding: 0 calc(var(--baseline) * 2);
   border-top: 1px solid var(--rule);
   font-family: var(--family);
   font-size: var(--size-folio);
-  line-height: calc(var(--baseline) * 3);
+  line-height: var(--baseline);
   letter-spacing: 0.04em;
   color: var(--ink-muted);
   user-select: none;
@@ -194,42 +186,26 @@
 
 .pdf__group {
   display: inline-flex;
-  align-items: baseline;
-  gap: calc(var(--baseline) * 1.5);
+  align-items: center;
+  gap: var(--control-gap);
 }
 
 .pdf__place {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--baseline) * 0.5);
   margin: 0;
   white-space: nowrap;
 }
 
-.pdf__action {
-  font: inherit;
-  letter-spacing: inherit;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
-.pdf__action:disabled {
-  color: var(--ink-muted);
-}
-
-.pdf__action:not(:disabled):hover {
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-}
-
+/* The field keeps the vocabulary's ground, hairline, radius and focus ring —
+ * it carries `ui-field__input` — and only sets its own width, since a page
+ * number is four figures at the most. */
 .pdf__number {
-  font: inherit;
-  letter-spacing: inherit;
-  color: var(--ink);
-  background: none;
-  border: none;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: 0;
-  width: calc(var(--baseline) * 2.5);
+  width: calc(var(--baseline) * 4.5);
+  padding-inline: calc(var(--baseline) * 0.5);
   text-align: center;
+  letter-spacing: inherit;
 }
 
 .pdf__zoom {

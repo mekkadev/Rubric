@@ -1,11 +1,15 @@
 /* The studio.
  *
- * A page of the book's apparatus: a column of prose with rules of type under
- * it, set the way a publisher's list is set — a word at the left, what it costs
- * or what it needs at the right, and a hairline between one entry and the next.
- * No cards, no panels, no boxes around anything, and nothing that would be a
- * control on any other screen: a voice is chosen by its name, a rendering is
- * begun by a word, and an audiobook leaves by one of two words.
+ * A page of the book's apparatus: a column of prose with lists under it, set
+ * the way a publisher's list is set — a name at the left, what it costs or what
+ * it needs at the right, and a hairline between one entry and the next.
+ *
+ * What changed in this round is what an action looks like. Every one of them —
+ * fetch a voice, keep a key, begin the rendering, write the audiobook out — was
+ * a word in ink with a hairline under it, which is to say it looked like the
+ * prose beside it, which is to say a reader could not find it. They are Buttons
+ * now, and the voices are Rows: ui.css draws all of them, so nothing on this
+ * page is a control this file invented. DESIGN §6b.
  *
  * Every vertical dimension is a multiple of --baseline, which is half the
  * reading leading and moves when the reader changes it. */
@@ -34,20 +38,19 @@
   grid-column: 2;
 }
 
+/* The heading and the way out. Centred rather than set on a common baseline,
+ * because the way out is a control with a boundary and a boundary aligns on
+ * its box. */
 .studio__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: calc(var(--baseline) * 2);
-  min-height: var(--baseline);
+  min-height: var(--control-height);
 }
 
 .studio__title {
   margin: 0;
-}
-
-.studio__exit:hover {
-  color: var(--ink);
 }
 
 /* ---- Prose -------------------------------------------------------------- */
@@ -88,144 +91,71 @@
   color: var(--ink-muted);
 }
 
-/* ---- The groups --------------------------------------------------------- */
-
-/* A heading over a run of entries, set as page furniture and ruled under, the
- * way a section of a catalogue is headed. One baseline of type and one of air,
- * so the heading and its rule take two whole baselines like every other line
- * on the page. */
-.studio__group {
-  margin: calc(var(--baseline) * 3) 0 0;
-  padding-bottom: var(--baseline);
-  border-bottom: 1px solid var(--rule);
+/* Where a reason stands in a list rather than under the prose, it lines up with
+ * the rows around it. */
+.ui-group__rows > .studio__reason {
+  padding-inline: var(--control-gap);
 }
 
-/* One entry: a voice, or one of the two ways out. Ruled off from the next as
- * entries in a printed list are, and the rule under the last of them closes
- * the run — a printed list is closed at its foot, not left hanging. */
-.studio__row {
-  margin: 0;
-  padding-block: calc(var(--baseline) * 0.5);
-  border-bottom: 1px solid var(--rule);
+/* ---- The lists and the sections ----------------------------------------- */
+
+/* Two baselines of air over every list, which is what separates one run of
+ * entries from the prose or the list above it — and none under, so the air
+ * between two lists is that two and not four. */
+.studio > .ui-group {
+  margin-block: calc(var(--baseline) * 2) 0;
 }
 
-/* One service, and its voices under it. The only region on the page: the page
- * is the container, this is the region, and nothing nests inside it.
- * DESIGN §6. */
-.studio__desk {
-  padding-block: var(--baseline);
-  border-bottom: 1px solid var(--rule);
+/* A heading over a run of groups — the services, the rendering, the ways out.
+ * The groups themselves carry their own headings and their own hairlines; this
+ * only says which part of the page they belong to, so it is ruled by nothing
+ * and takes the same furniture type. The list directly under one is its own,
+ * and sits against it rather than two baselines below. */
+.studio__section {
+  margin: calc(var(--baseline) * 2) 0 var(--baseline);
 }
 
-/* The line an entry is set on: the name at the left, what it needs or costs at
- * the right, and the word that acts after it. */
-.studio__line {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: calc(var(--baseline) * 1.5);
-  margin: 0;
-  min-height: calc(var(--baseline) * 2);
-  font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
-}
-
-.studio__line .studio__aside {
-  text-align: end;
-}
-
-/* A voice is chosen by its name. Ruled under when it is the one in hand, as a
- * catalogue rules the entry it is describing — never coloured: the vermilion
- * belongs to the reader's own marks in the text. DESIGN §3. */
-.studio__name {
-  font: inherit;
-  color: var(--ink);
-  border-bottom: 1px solid transparent;
-  text-align: start;
-}
-
-button.studio__name:hover {
-  border-bottom-color: var(--rule);
-}
-
-button.studio__name[aria-pressed="true"] {
-  border-bottom-color: var(--ink);
-}
-
-/* A voice that cannot read this book, and a service's own name: neither is
- * something to press. */
-.studio__name--away {
-  color: var(--ink-muted);
-}
-
-/* ---- Words that act ----------------------------------------------------- */
-
-/* Begin, cancel, carry on, fetch, keep, throw the audio away, an M4B. Every
- * action on this page is a word with a hairline under it; there is not a
- * button drawn anywhere. DESIGN §9. */
-.studio__word {
-  font: inherit;
-  font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
-  color: var(--ink);
-  border-bottom: 1px solid var(--rule);
-  white-space: nowrap;
-}
-
-.studio__word:hover {
-  border-bottom-color: var(--ink);
-}
-
-.studio__word:disabled {
-  color: var(--ink-muted);
-  border-bottom-color: transparent;
-}
-
-.studio__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: calc(var(--baseline) * 2);
-  margin: var(--baseline) 0 0;
-  min-height: calc(var(--baseline) * 2);
+.studio__section + .ui-group,
+.studio__section + .studio__prose {
+  margin-block-start: 0;
 }
 
 /* ---- A key -------------------------------------------------------------- */
 
-/* A field and a word, on one line of the same rhythm as everything else. The
- * key is written and never read back: the field is emptied the moment it is
- * kept, and the line above says only whether one is there. */
+/* A field and the button that keeps what is in it, on one line. The key is
+ * written and never read back: the field is emptied the moment it is kept, and
+ * the heading above says only whether one is there.
+ *
+ * Ranged at the top rather than centred, because the field carries a hint line
+ * and sometimes an error line under it, and the button belongs beside the field
+ * itself and not beside the average of the three. */
 .studio__keying {
   display: flex;
-  align-items: baseline;
-  gap: calc(var(--baseline) * 1.5);
-  min-height: calc(var(--baseline) * 2);
+  align-items: flex-start;
+  gap: var(--control-gap);
+  padding: var(--baseline) var(--control-gap);
 }
 
-/* A line and a half of type over half a baseline of air: the rule under the
- * field lands on the grid rather than half a line off it. */
-.studio__field {
-  flex: 1 1 auto;
-  font: inherit;
-  font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 1.5);
-  color: var(--ink);
-  background: none;
-  appearance: none;
-  border: none;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: 0 0 calc(var(--baseline) * 0.5);
+.studio__key {
+  flex: 1 1 0;
   min-width: 0;
 }
 
-.studio__field::placeholder {
-  color: var(--ink-muted);
-  opacity: 1;
+/* The field gives way, never the button: a word broken over two lines is not a
+ * word, and a control that changes height as the line beside it wraps is not a
+ * control the eye can rely on. */
+.studio__keying .ui-button {
+  flex: none;
+  white-space: nowrap;
 }
 
-.studio__field:focus,
-.studio__field:focus-visible {
-  outline: none;
-  border-bottom-color: var(--ink);
+/* ---- Acting ------------------------------------------------------------- */
+
+.studio__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--control-gap);
+  margin: var(--baseline) 0 0;
+  min-height: var(--control-height);
 }

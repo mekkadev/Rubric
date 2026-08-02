@@ -1,0 +1,593 @@
+/* The controls. DESIGN §6b, and nothing in this file is anywhere else.
+ *
+ * A control keeps the type and the paper of the page it sits on and gains the
+ * one thing a control must have: a boundary that says it is an object you can
+ * press. Three pixels of radius, from --control-radius, are the only radius in
+ * the product; every surface stays square.
+ *
+ * Four states, everywhere, without exception:
+ *
+ *   rest      the boundary alone
+ *   hover     --control-hover under an outlined control, --control-pressed
+ *             under a filled one, which is the ink giving way a little
+ *   pressed   one pixel down, on a deeper ground
+ *   focused   a 2px --ink ring at 2px offset — never the vermilion, which is
+ *             the reader's and appears nowhere in this file
+ *
+ * Disabled keeps its boundary and goes to muted ink. A control that vanishes
+ * when it cannot be used is a control the reader will look for and not find.
+ *
+ * Every colour, size, radius and timing here is a token from tokens.css; the
+ * four type sizes and the `furniture` and `tnum` classes are base.css. Nothing
+ * moves: DESIGN §7 allows three animations and none of them is a button. */
+
+/* ---- Common ground ------------------------------------------------------- */
+
+.ui-button,
+.ui-choice__chip,
+.ui-stepper__button,
+.ui-toggle__button,
+.ui-row__lead {
+  font-family: var(--family);
+  font-size: var(--size-entry);
+  line-height: var(--baseline);
+  min-height: var(--control-height);
+  border-radius: var(--control-radius);
+  background: none;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The ring is the same on every control here, and it is drawn in ink. */
+.ui-button:focus-visible,
+.ui-choice__chip:focus-visible,
+.ui-stepper__button:focus-visible,
+.ui-stepper__value:focus-visible,
+.ui-toggle__button:focus-visible,
+.ui-row__lead:focus-visible,
+.ui-field__input:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ---- Button -------------------------------------------------------------- */
+
+.ui-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--control-gap);
+  padding-block: calc(var(--baseline) * 0.5);
+  padding-inline: var(--control-pad);
+  border: 1px solid transparent;
+  text-align: center;
+}
+
+/* Primary: the action the screen exists for. Filled with ink, set in paper,
+ * and it needs no border because the fill is the boundary. */
+.ui-button[data-tone="primary"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.ui-button[data-tone="primary"]:hover:not(:disabled) {
+  background: var(--control-pressed);
+}
+
+.ui-button[data-tone="primary"]:active:not(:disabled) {
+  background: var(--control-pressed);
+  transform: translateY(1px);
+}
+
+.ui-button[data-tone="primary"]:disabled {
+  background: var(--ink-faint);
+  color: var(--ink-muted);
+}
+
+/* Secondary: a real action that is not the main one. */
+.ui-button[data-tone="secondary"] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.ui-button[data-tone="secondary"]:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+
+.ui-button[data-tone="secondary"]:active:not(:disabled) {
+  background: var(--ink-faint);
+  transform: translateY(1px);
+}
+
+.ui-button[data-tone="secondary"]:disabled {
+  border-color: var(--rule);
+  color: var(--ink-muted);
+}
+
+/* Quiet: an action inside a row of a list. It takes full ink under the
+ * pointer, so it is plainly the same kind of object as the others. */
+.ui-button[data-tone="quiet"] {
+  border-color: var(--rule);
+  color: var(--ink-muted);
+}
+
+.ui-button[data-tone="quiet"]:hover:not(:disabled) {
+  background: var(--control-hover);
+  color: var(--ink);
+}
+
+.ui-button[data-tone="quiet"]:active:not(:disabled) {
+  background: var(--ink-faint);
+  color: var(--ink);
+  transform: translateY(1px);
+}
+
+.ui-button[data-tone="quiet"]:disabled {
+  border-color: var(--rule);
+  color: var(--ink-muted);
+}
+
+/* Busy says a word and keeps its ground. Nothing spins. */
+.ui-button[aria-busy="true"] {
+  color: var(--ink-muted);
+}
+
+.ui-button[data-tone="primary"][aria-busy="true"] {
+  background: var(--ink-faint);
+}
+
+/* ---- Field and Search ---------------------------------------------------- */
+
+.ui-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--baseline) * 0.5);
+}
+
+.ui-field__label {
+  cursor: default;
+}
+
+.ui-field__input {
+  width: 100%;
+  height: var(--control-height);
+  padding-block: 0;
+  padding-inline: var(--control-pad);
+  font-family: var(--family);
+  font-size: var(--size-entry);
+  line-height: var(--baseline);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: var(--control-radius);
+  appearance: none;
+}
+
+.ui-field__input::placeholder {
+  color: var(--ink-muted);
+}
+
+.ui-field__input:hover:not(:disabled) {
+  border-color: var(--ink-muted);
+}
+
+.ui-field__input:disabled {
+  color: var(--ink-muted);
+  border-color: var(--rule);
+}
+
+/* What was typed cannot be used: the boundary goes to full ink. No colour is
+ * spent on it — the one saturated colour belongs to the reader's marks. */
+.ui-field[data-invalid] .ui-field__input {
+  border-color: var(--ink);
+}
+
+.ui-field__hint {
+  margin: 0;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+.ui-field__error {
+  margin: 0;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.ui-search__line {
+  display: flex;
+  align-items: stretch;
+  gap: var(--control-gap);
+}
+
+/* WebKit hangs its own glyph inside a search field. There are no icons in this
+ * application, and the word beside the field does the same work. DESIGN §9. */
+.ui-search__input::-webkit-search-cancel-button,
+.ui-search__input::-webkit-search-decoration,
+.ui-search__input::-webkit-search-results-button {
+  appearance: none;
+  display: none;
+}
+
+/* ---- Toggle -------------------------------------------------------------- */
+
+.ui-toggle {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--baseline) * 0.5);
+
+  /* The capsule, derived from the baseline like every other vertical dimension
+   * in the product. Its radius is half its height, because a capsule is a
+   * capsule; --control-radius is for the boxes. */
+  --capsule-height: calc(var(--baseline) * 1.25);
+  --capsule-width: calc(var(--baseline) * 2.25);
+}
+
+.ui-toggle__label {
+  cursor: default;
+}
+
+.ui-toggle__button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--control-gap);
+  padding-block: calc(var(--baseline) * 0.5);
+  padding-inline: var(--control-pad);
+  border: 1px solid var(--rule);
+  color: var(--ink);
+}
+
+.ui-toggle__button:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+
+.ui-toggle__button:active:not(:disabled) {
+  background: var(--ink-faint);
+  transform: translateY(1px);
+}
+
+.ui-toggle__button:disabled {
+  color: var(--ink-muted);
+}
+
+.ui-toggle__capsule {
+  position: relative;
+  flex: none;
+  width: var(--capsule-width);
+  height: var(--capsule-height);
+  border: 1px solid var(--ink);
+  border-radius: calc(var(--capsule-height) / 2);
+}
+
+.ui-toggle__knob {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-start: 1px;
+  width: calc(var(--capsule-height) - 4px);
+  height: calc(var(--capsule-height) - 4px);
+  background: var(--ink);
+  border-radius: 50%;
+}
+
+/* On: the capsule fills with ink and the knob crosses to the far end, drawn in
+ * the paper it sits on. The word beside it says the same thing. */
+.ui-toggle__button[aria-pressed="true"] .ui-toggle__capsule {
+  background: var(--ink);
+}
+
+.ui-toggle__button[aria-pressed="true"] .ui-toggle__knob {
+  inset-inline-start: calc(var(--capsule-width) - var(--capsule-height) + 1px);
+  background: var(--paper);
+}
+
+.ui-toggle__button:disabled .ui-toggle__capsule {
+  border-color: var(--rule);
+}
+
+.ui-toggle__button:disabled .ui-toggle__knob {
+  background: var(--ink-muted);
+}
+
+.ui-toggle__button:disabled[aria-pressed="true"] .ui-toggle__capsule {
+  background: var(--ink-faint);
+}
+
+.ui-toggle__button:disabled[aria-pressed="true"] .ui-toggle__knob {
+  background: var(--ink-muted);
+}
+
+.ui-toggle__word {
+  white-space: nowrap;
+}
+
+/* ---- Choice -------------------------------------------------------------- */
+
+.ui-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--baseline) * 0.5);
+}
+
+.ui-choice__label {
+  cursor: default;
+}
+
+.ui-choice__set {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--control-gap);
+}
+
+.ui-choice__chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding-block: calc(var(--baseline) * 0.5);
+  padding-inline: var(--control-pad);
+  border: 1px solid var(--ink);
+  color: var(--ink);
+}
+
+.ui-choice__chip:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+
+.ui-choice__chip:active:not(:disabled) {
+  background: var(--ink-faint);
+  transform: translateY(1px);
+}
+
+/* The one in hand is a filled chip, not a word in a different weight. */
+.ui-choice__chip[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.ui-choice__chip[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--control-pressed);
+}
+
+.ui-choice__chip[aria-checked="true"]:active:not(:disabled) {
+  background: var(--control-pressed);
+  transform: translateY(1px);
+}
+
+.ui-choice__chip:disabled {
+  border-color: var(--rule);
+  color: var(--ink-muted);
+}
+
+.ui-choice__chip[aria-checked="true"]:disabled {
+  background: var(--ink-faint);
+  color: var(--ink-muted);
+}
+
+/* ---- Stepper ------------------------------------------------------------- */
+
+/* The whole block hugs its own width: a stepper stretched across a column
+ * would put a baseline of empty ground inside its own boundary. */
+.ui-stepper {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--baseline) * 0.5);
+}
+
+.ui-stepper__label {
+  cursor: default;
+}
+
+/* One boundary around the three parts, and hairlines between them: never two
+ * adjacent borders. DESIGN §6. */
+.ui-stepper__set {
+  display: inline-flex;
+  align-items: stretch;
+  min-height: var(--control-height);
+  border: 1px solid var(--rule);
+  border-radius: var(--control-radius);
+}
+
+.ui-stepper__button {
+  padding-block: calc(var(--baseline) * 0.5);
+  padding-inline: var(--control-pad);
+  border: 0;
+  border-radius: 0;
+  color: var(--ink);
+}
+
+.ui-stepper__button:first-child {
+  border-inline-end: 1px solid var(--rule);
+  border-start-start-radius: var(--control-radius);
+  border-end-start-radius: var(--control-radius);
+}
+
+.ui-stepper__button:last-child {
+  border-inline-start: 1px solid var(--rule);
+  border-start-end-radius: var(--control-radius);
+  border-end-end-radius: var(--control-radius);
+}
+
+.ui-stepper__button:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+
+.ui-stepper__button:active:not(:disabled) {
+  background: var(--ink-faint);
+  transform: translateY(1px);
+}
+
+.ui-stepper__button:disabled {
+  color: var(--ink-muted);
+}
+
+/* The figure between them: larger than the type around it, tabular so it never
+ * shifts as it changes, and draggable across its own width. */
+.ui-stepper__value {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: calc(var(--baseline) * 0.25);
+  min-width: calc(var(--baseline) * 5);
+  min-height: var(--control-height);
+  padding-block: calc(var(--baseline) * 0.5);
+  padding-inline: var(--control-gap);
+  font-family: var(--family);
+  font-size: var(--size-body);
+  line-height: var(--baseline);
+  color: var(--ink);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.ui-stepper__value:hover {
+  background: var(--control-hover);
+}
+
+/* Held, and being dragged across. The ground deepens and the figure stays
+ * where it is: a number that hops down a pixel under the finger that is
+ * dragging it is a number that cannot be read while it changes. */
+.ui-stepper__value:active {
+  background: var(--ink-faint);
+}
+
+.ui-stepper__figure {
+  font-weight: 500;
+}
+
+.ui-stepper__unit {
+  font-size: var(--size-entry);
+  color: var(--ink-muted);
+}
+
+.ui-stepper__set[data-disabled] .ui-stepper__value,
+.ui-stepper__set[data-disabled] .ui-stepper__unit {
+  color: var(--ink-muted);
+}
+
+.ui-stepper__set[data-disabled] .ui-stepper__value:hover {
+  background: none;
+}
+
+/* ---- Row ----------------------------------------------------------------- */
+
+.ui-row {
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+  padding-inline: var(--control-gap);
+}
+
+/* A row that leads somewhere fills across its whole width, so it reads as one
+ * target rather than as a line with a word in it. */
+.ui-row[data-leads]:hover {
+  background: var(--control-hover);
+}
+
+.ui-row[data-leads]:has(> .ui-row__lead:active) {
+  background: var(--ink-faint);
+}
+
+.ui-row[data-disabled] {
+  color: var(--ink-muted);
+}
+
+.ui-row__lead {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--control-gap);
+  min-width: 0;
+  padding-block: calc(var(--baseline) * 0.75);
+  border: 0;
+  color: inherit;
+  text-align: start;
+}
+
+.ui-row__lead:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* A row with nowhere to go is a line of a list and not a control, so it gives
+ * up the radius: DESIGN §6 keeps every surface square and §6b makes the three
+ * pixels the mark of a thing you can press. */
+.ui-row__lead--still {
+  cursor: auto;
+  border-radius: 0;
+}
+
+.ui-row__lead:disabled {
+  color: var(--ink-muted);
+}
+
+.ui-row__text {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.ui-row__title {
+  line-height: calc(var(--baseline) * 1.5);
+  overflow-wrap: break-word;
+}
+
+.ui-row__note {
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+.ui-row__value {
+  flex: none;
+  font-size: var(--size-entry);
+  color: var(--ink-muted);
+}
+
+.ui-row[data-selected] .ui-row__title {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.ui-row__trailing {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--control-gap);
+}
+
+/* ---- Group --------------------------------------------------------------- */
+
+.ui-group {
+  display: block;
+  margin-block-end: calc(var(--baseline) * 2);
+}
+
+.ui-group__title {
+  margin: 0 0 calc(var(--baseline) * 0.5);
+}
+
+.ui-group__note {
+  margin: 0 0 var(--baseline);
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+/* Hairlines above, below and between: the furniture of a list, and never two
+ * of them touching. */
+.ui-group__rows {
+  border-block: 1px solid var(--rule);
+}
+
+.ui-group__rows > * + * {
+  border-block-start: 1px solid var(--rule);
+}

@@ -17,6 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import { useShell } from "../App";
 import { api } from "../lib/ipc";
 import type { Translation as Translated } from "../types";
+import { Button } from "./ui";
 import "../styles/selection.css";
 
 /** Where a key goes. The interface never asks for one: a sheet laid over a book
@@ -120,9 +121,12 @@ export function Translation({ text, onClose }: TranslationProps) {
       >
         <div className="translation__head">
           <span className="translation__title furniture">Into {nameOfLanguage(to)}</span>
-          <button type="button" className="translation__exit furniture" onClick={onClose}>
+          {/* The way off the sheet, and the only thing on it that can be
+            * pressed. A word with nothing round it was not enough to say so.
+            * DESIGN §6b. */}
+          <Button tone="quiet" onClick={onClose}>
             Close
-          </button>
+          </Button>
         </div>
 
         <p className="translation__passage">{text}</p>

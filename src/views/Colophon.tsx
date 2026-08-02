@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useShell } from "../App";
 import { api } from "../lib/ipc";
 import { FACES, STOCKS, type BookSummary, type Format, type ResolvedStock } from "../types";
+import { Button } from "../components/ui";
 import "../styles/colophon.css";
 
 const CHARS_PER_WORD = 5.6;
@@ -135,22 +136,20 @@ export function Colophon({ bookId }: { bookId?: string | null }) {
         ❦
       </p>
 
+      {/* The two ways out. They were words in the sentence above until §6b, and
+        * a word in a sentence is a word in a sentence: they stand under it now,
+        * each with a boundary of its own. */}
       <p className="colophon__aside">
-        The face, the size, the measure and the paper are changed in{" "}
-        <button
-          type="button"
-          className="colophon__value"
-          onClick={() => go({ kind: "settings", bookId: id })}
-        >
-          Settings
-        </button>
-        .
+        The face, the size, the measure and the paper are changed in the settings.
       </p>
 
       <p className="colophon__exit">
-        <button type="button" className="furniture colophon__back" onClick={leave}>
-          {id ? "back to the book" : "back to the library"}
-        </button>
+        <Button tone="secondary" onClick={() => go({ kind: "settings", bookId: id })}>
+          Settings
+        </Button>
+        <Button tone="secondary" onClick={leave}>
+          {id ? "Back to the book" : "Back to the library"}
+        </Button>
       </p>
     </main>
   );

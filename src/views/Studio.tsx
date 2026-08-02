@@ -9,13 +9,20 @@
  * cannot, and a reader who wants to know the cost before choosing a voice
  * should not have to choose one to find out.
  *
- * Four things here are deliberate.
+ * Five things here are deliberate.
+ *
+ * **The actions are objects, not words.** For three versions "fetch", "keep"
+ * and "begin" were words in ink at the end of a line, indistinguishable from
+ * the prose they sat in, and a reader could not tell what was pressable.
+ * DESIGN §6b settled it: they are Buttons now, from components/ui.tsx, and
+ * begin is the primary one because rendering a book is what this page exists
+ * for. The words did not change. The boundary is what was missing.
  *
  * **No voice is silently withheld.** A voice that cannot read this book's
- * language is listed with the reason written out — an absent voice reads as a
- * broken application, and a reader hunting for the voice they installed
- * yesterday will conclude the feature is broken rather than that their book is
- * in Russian.
+ * language is listed, disabled, with the reason on its own second line — an
+ * absent voice reads as a broken application, and a reader hunting for the
+ * voice they installed yesterday will conclude the feature is broken rather
+ * than that their book is in Russian.
  *
  * **A key is written and never read back.** `api().setSecret` takes it and
  * `api().hasSecret` answers whether one is set; that is the whole of what this
@@ -36,6 +43,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useShell } from "../App";
+import { Button, Field, Group, Row } from "../components/ui";
 import { api } from "../lib/ipc";
 import type { AudioExport, BookSummary, NarrationStatus, Voice } from "../types";
 import "../styles/studio.css";
@@ -75,6 +83,9 @@ interface Service {
   high: number;
   /** Anything else the reader has to paste, in words. */
   aside: string | null;
+  /** A key this service will not accept, in words, or null where nothing about
+   * a key can be judged before it is tried. */
+  malformed?: (key: string) => string | null;
 }
 
 const SERVICES: readonly Service[] = [
@@ -87,6 +98,10 @@ const SERVICES: readonly Service[] = [
     high: 30,
     aside:
       "Azure wants a region as well as a key. Write it in front of the key with a colon between, as the portal page prints it.",
+    malformed: (key) =>
+      key.includes(":")
+        ? null
+        : "This is a key on its own. Azure wants the region in front of it, with a colon between.",
   },
   { slug: "google", name: "Google", low: 16, high: 20, aside: null },
 ];
@@ -278,8 +293,13 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   const [status, setStatus] = useState<NarrationStatus | null>(null);
   /** What is typed in a key field, by service, until it is kept. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  /** The voice being fetched, so its word can say so while it happens. */
+  /** Why the key last offered to a service was not kept, by service. It is set
+   * under the field it belongs to, not at the foot of the page. */
+  const [keyTrouble, setKeyTrouble] = useState<Record<string, string>>({});
+  /** The voice being fetched, so its button can say so while it happens. */
   const [fetching, setFetching] = useState<string | null>(null);
+  /** The audiobook being written out, for the same reason. */
+  const [writing, setWriting] = useState<AudioExport | null>(null);
   /** Where an audiobook was last written. */
   const [written, setWritten] = useState<string | null>(null);
   /** A sentence about the last thing asked for that did not work. */
@@ -362,7 +382,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
 
   /* The rendering is asked where it has got to while there is anywhere for it
    * to get to. A finished book and a failed one are asked once and then left
-   * alone; asking again is what the words below do. */
+   * alone; asking again is what the buttons below do. */
   useEffect(() => {
     if (state === "ready" || state === "failed") return;
     const timer = window.setInterval(refresh, POLL_MS);
@@ -414,29 +434,31 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     [update],
   );
 
-  const fetchVoice = useCallback(
-    (voice: Voice) => {
-      setTrouble(null);
-      setFetching(voice.id);
-      void api()
-        .then((engine) => engine.installVoice(voice.id))
-        .then(() => {
-          setFetching(null);
-          setReloads((n) => n + 1);
-        })
-        .catch((reason: unknown) => {
-          setFetching(null);
-          setTrouble(sentenceFrom(reason));
-        });
-    },
-    [],
-  );
+  const fetchVoice = useCallback((voice: Voice) => {
+    setTrouble(null);
+    setFetching(voice.id);
+    void api()
+      .then((engine) => engine.installVoice(voice.id))
+      .then(() => {
+        setFetching(null);
+        setReloads((n) => n + 1);
+      })
+      .catch((reason: unknown) => {
+        setFetching(null);
+        setTrouble(sentenceFrom(reason));
+      });
+  }, []);
 
   const keep = useCallback(
     (slug: string) => {
       const value = (drafts[slug] ?? "").trim();
       if (!value) return;
-      setTrouble(null);
+      const wrong = serviceOf(slug)?.malformed?.(value) ?? null;
+      if (wrong) {
+        setKeyTrouble((current) => ({ ...current, [slug]: wrong }));
+        return;
+      }
+      setKeyTrouble((current) => ({ ...current, [slug]: "" }));
       void api()
         .then((engine) => engine.setSecret(secretName(slug), value))
         .then(() => {
@@ -445,7 +467,9 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
           setDrafts((current) => ({ ...current, [slug]: "" }));
           setReloads((n) => n + 1);
         })
-        .catch((reason: unknown) => setTrouble(sentenceFrom(reason)));
+        .catch((reason: unknown) =>
+          setKeyTrouble((current) => ({ ...current, [slug]: sentenceFrom(reason) })),
+        );
     },
     [drafts],
   );
@@ -479,10 +503,17 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     (as: AudioExport) => {
       setTrouble(null);
       setWritten(null);
+      setWriting(as);
       void api()
         .then((engine) => engine.exportAudiobook(bookId, as))
-        .then(setWritten)
-        .catch((reason: unknown) => setTrouble(sentenceFrom(reason)));
+        .then((where) => {
+          setWriting(null);
+          setWritten(where);
+        })
+        .catch((reason: unknown) => {
+          setWriting(null);
+          setTrouble(sentenceFrom(reason));
+        });
     },
     [bookId],
   );
@@ -506,7 +537,7 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   const desks = [...new Set(slugs)];
 
   /* Whether there is audio to throw away. A book with no narration has none
-   * whatever else the row says: offering to discard it under the sentence
+   * whatever else the page says: offering to discard it under the sentence
    * "Nothing rendered yet." is the page contradicting itself. */
   const rendered = status
     ? status.state !== "none" && (status.seconds > 0 || status.done > 0)
@@ -569,32 +600,26 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     }
   })();
 
-  const voiceRow = (voice: Voice, aside: string | null, action: ReactNode) => {
-    const wrongLanguage = !speaks(voice, lang);
-    // Only the language is explained here. What a voice must fetch is already
-    // on the line, in megabytes, beside the word that fetches it.
-    const reason = wrongLanguage ? impediment(voice, lang) : null;
-    const isChosen = chosen?.id === voice.id;
+  /* A voice, as a line of a list that leads to its own choosing. The row is the
+   * target across its whole width; the button at its end, where there is one,
+   * is its own. A voice that cannot read this book is disabled with its reason
+   * on the second line — not in a parenthesis after its name, which is where a
+   * reason goes to be missed. */
+  const voiceRow = (voice: Voice, note: string | null, trailing?: ReactNode) => {
+    const blocked = !speaks(voice, lang);
+    const reason = blocked ? impediment(voice, lang) : null;
+    const waiting = voice.download && !voice.download.installed;
     return (
-      <div className="studio__row" key={voice.id}>
-        <p className="studio__line">
-          {wrongLanguage ? (
-            <span className="studio__name studio__name--away">{voice.name}</span>
-          ) : (
-            <button
-              type="button"
-              className="studio__name"
-              aria-pressed={isChosen}
-              onClick={() => choose(voice)}
-            >
-              {voice.name}
-            </button>
-          )}
-          <span className="studio__aside">{aside ?? voice.note}</span>
-          {action}
-        </p>
-        {reason && <p className="studio__reason">{reason}</p>}
-      </div>
+      <Row
+        key={voice.id}
+        title={voice.name}
+        note={reason ?? note ?? voice.note}
+        value={waiting && voice.download ? spellBytes(voice.download.bytes) : undefined}
+        trailing={trailing}
+        selected={chosen?.id === voice.id}
+        disabled={blocked}
+        onSelect={() => choose(voice)}
+      />
     );
   };
 
@@ -602,9 +627,9 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     <main className="studio">
       <div className="studio__head">
         <h1 className="furniture studio__title">studio</h1>
-        <button type="button" className="furniture studio__exit" onClick={leave}>
-          {from === "library" ? "back to the library" : "back to the book"}
-        </button>
+        <Button tone="quiet" onClick={leave}>
+          {from === "library" ? "Back to the library" : "Back to the book"}
+        </Button>
       </div>
 
       {missing && <p className="studio__prose">That book is not in the library.</p>}
@@ -614,80 +639,93 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
           <p className="studio__prose">{opening}</p>
           {cost && <p className="studio__aside studio__aside--block">{cost}</p>}
 
-          <p className="furniture studio__group">on this Mac</p>
-          {here.length === 0 && (
-            <p className="studio__reason">This machine offers no voice of its own.</p>
-          )}
-          {here.map((voice) => voiceRow(voice, null, null))}
+          <Group title="on this Mac">
+            {here.length === 0 ? (
+              <p className="studio__reason">This machine offers no voice of its own.</p>
+            ) : (
+              here.map((voice) => voiceRow(voice, null))
+            )}
+          </Group>
 
-          <p className="furniture studio__group">to fetch first</p>
-          {toFetch.length === 0 && (
-            <p className="studio__reason">Nothing waiting to be fetched.</p>
-          )}
-          {toFetch.map((voice) =>
-            voiceRow(
-              voice,
-              voice.download ? spellBytes(voice.download.bytes) : null,
-              <button
-                type="button"
-                className="studio__word"
-                onClick={() => fetchVoice(voice)}
-                disabled={fetching === voice.id}
-              >
-                {fetching === voice.id ? "fetching" : "fetch"}
-              </button>,
-            ),
-          )}
+          <Group title="to fetch first">
+            {toFetch.length === 0 ? (
+              <p className="studio__reason">Nothing waiting to be fetched.</p>
+            ) : (
+              toFetch.map((voice) =>
+                voiceRow(
+                  voice,
+                  voice.note,
+                  <Button
+                    tone="quiet"
+                    busy={fetching === voice.id}
+                    busyLabel="Fetching"
+                    onClick={() => fetchVoice(voice)}
+                  >
+                    Fetch
+                  </Button>,
+                ),
+              )
+            )}
+          </Group>
 
-          <p className="furniture studio__group">with a key of your own</p>
+          <h2 className="furniture studio__section">with a key of your own</h2>
           {desks.map((slug) => {
             const service = serviceOf(slug);
             const name = service?.name ?? slug;
             const held = keys[slug] === true;
             const offered = voices.filter((voice) => slugOf(voice.id) === slug);
+            const draft = drafts[slug] ?? "";
             return (
-              <div className="studio__desk" key={slug}>
-                <p className="studio__line">
-                  <span className="studio__name">{name}</span>
-                  <span className="studio__aside">{held ? "a key is kept" : "no key yet"}</span>
-                </p>
-                <form
-                  className="studio__keying"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    keep(slug);
-                  }}
-                >
-                  <input
+              <Group
+                key={slug}
+                title={name}
+                note={held ? "A key is kept for this service." : "No key yet."}
+              >
+                <div className="studio__keying">
+                  <Field
                     type="password"
-                    className="studio__field"
-                    value={drafts[slug] ?? ""}
+                    className="studio__key"
+                    value={draft}
                     placeholder={held ? "paste another key to replace it" : "paste the key"}
                     aria-label={`${name} key`}
                     autoComplete="off"
                     spellCheck={false}
+                    hint={
+                      service?.aside ??
+                      "Kept with the library, and sent nowhere but the service it belongs to."
+                    }
+                    error={keyTrouble[slug] || undefined}
                     onChange={(event) =>
                       setDrafts((current) => ({ ...current, [slug]: event.target.value }))
                     }
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      keep(slug);
+                    }}
                   />
-                  <button type="submit" className="studio__word">
-                    keep
-                  </button>
-                </form>
-                {service?.aside && <p className="studio__reason">{service.aside}</p>}
-                {offered.length === 0 && (
+                  <Button
+                    tone="secondary"
+                    disabled={draft.trim().length === 0}
+                    onClick={() => keep(slug)}
+                  >
+                    Keep the key
+                  </Button>
+                </div>
+                {offered.length === 0 ? (
                   <p className="studio__reason">
                     {held
                       ? `No voice came back from ${name}. The key may be for another product, or the service may be unreachable.`
                       : `Voices from ${name} appear here once a key is kept. Nothing is sent anywhere until one is.`}
                   </p>
+                ) : (
+                  offered.map((voice) => voiceRow(voice, `${name}, billed to your key`))
                 )}
-                {offered.map((voice) => voiceRow(voice, `${name}, billed to your key`, null))}
-              </div>
+              </Group>
             );
           })}
 
-          <p className="furniture studio__group">the rendering</p>
+          <h2 className="furniture studio__section">the rendering</h2>
           <p className="studio__prose" aria-live="polite">
             {progress}
           </p>
@@ -698,28 +736,28 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
             </p>
           )}
 
-          <p className="studio__actions">
+          <div className="studio__actions">
             {(state === "none" || state === "failed") && (
-              <button type="button" className="studio__word" onClick={begin} disabled={!usable}>
-                {state === "failed" ? "try again" : "begin"}
-              </button>
+              <Button tone="primary" onClick={begin} disabled={!usable}>
+                {state === "failed" ? "Try again" : "Begin the rendering"}
+              </Button>
             )}
             {state === "queued" && (
-              <button type="button" className="studio__word" onClick={begin} disabled={!usable}>
-                carry on
-              </button>
+              <Button tone="primary" onClick={begin} disabled={!usable}>
+                Carry on
+              </Button>
             )}
             {state === "rendering" && (
-              <button type="button" className="studio__word" onClick={cancel}>
-                cancel
-              </button>
+              <Button tone="secondary" onClick={cancel}>
+                Stop the rendering
+              </Button>
             )}
             {rendered && state !== "rendering" && (
-              <button type="button" className="studio__word" onClick={discard}>
-                throw the audio away
-              </button>
+              <Button tone="quiet" onClick={discard}>
+                Throw the audio away
+              </Button>
             )}
-          </p>
+          </div>
 
           {!usable && (state === "none" || state === "queued" || state === "failed") && (
             <p className="studio__reason">
@@ -737,35 +775,40 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
           )}
 
           {state === "ready" && (
-            <>
-              <p className="studio__prose">Two ways out.</p>
-              {/* What each one is, set under its own word rather than opposite
-                * it. An aside at the right of a row is a value — two or three
-                * words, one line. These are sentences, and a sentence set
-                * right-aligned rags down its left edge the moment it wraps, so
-                * it goes under the word, ranged left, the way a service's own
-                * explanation already does. */}
-              <div className="studio__row">
-                <p className="studio__line">
-                  <button type="button" className="studio__word" onClick={() => write("m4b")}>
-                    an M4B
-                  </button>
-                </p>
-                <p className="studio__reason">
-                  one file with chapter marks and the cover in it, for other players
-                </p>
-              </div>
-              <div className="studio__row">
-                <p className="studio__line">
-                  <button type="button" className="studio__word" onClick={() => write("chapters")}>
-                    a folder of chapters
-                  </button>
-                </p>
-                <p className="studio__reason">
-                  one file a chapter, uncompressed, with the cover and a playlist beside them
-                </p>
-              </div>
-            </>
+            /* What each one is, set under its own name rather than opposite it.
+             * A value at the right of a row is two or three words; these are
+             * sentences, and a sentence set right-aligned rags down its left
+             * edge the moment it wraps. */
+            <Group title="two ways out">
+              <Row
+                title="An M4B"
+                note="one file with chapter marks and the cover in it, for other players"
+                trailing={
+                  <Button
+                    tone="secondary"
+                    busy={writing === "m4b"}
+                    busyLabel="Writing"
+                    onClick={() => write("m4b")}
+                  >
+                    Write it
+                  </Button>
+                }
+              />
+              <Row
+                title="A folder of chapters"
+                note="one file a chapter, uncompressed, with the cover and a playlist beside them"
+                trailing={
+                  <Button
+                    tone="secondary"
+                    busy={writing === "chapters"}
+                    busyLabel="Writing"
+                    onClick={() => write("chapters")}
+                  >
+                    Write it
+                  </Button>
+                }
+              />
+            </Group>
           )}
 
           {written && <p className="studio__aside studio__aside--block">Written to {written}.</p>}

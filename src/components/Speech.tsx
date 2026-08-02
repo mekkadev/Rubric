@@ -7,6 +7,7 @@
  * media player. */
 
 import type { SpeechState } from "../hooks/useSpeech";
+import { Button, Stepper } from "./ui";
 import "../styles/speech.css";
 
 /** Characters of the sentence the line carries before it trails off. Enough
@@ -20,9 +21,23 @@ export interface SpeechProps {
   lang?: string | null;
 }
 
+/** What the hook lets the pace be, and by how much. It clamps to the same
+ * figures itself; they are stated here so the two ends of the stepper can go
+ * muted at the ends of the range rather than press to no effect. */
+const RATE = { min: 120, max: 320, step: 10 };
+
 export function Speech({ speech, lang = null }: SpeechProps) {
   if (!speech.speaking) return null;
-  const pace = `${speech.rate} words a minute`;
+
+  /* The hook offers one step at a time, so a value asked for further away is
+   * walked to. The clamping stays in useSpeech, which owns the range. */
+  const setRate = (next: number) => {
+    const steps = Math.round((next - speech.rate) / RATE.step);
+    for (let i = 0; i < Math.abs(steps); i += 1) {
+      if (steps > 0) speech.faster();
+      else speech.slower();
+    }
+  };
 
   return (
     <div className="speech" role="group" aria-label="Reading aloud">
@@ -30,21 +45,26 @@ export function Speech({ speech, lang = null }: SpeechProps) {
         {opening(speech.sentence?.text ?? "")}
       </p>
       <div className="speech__actions">
-        <button
-          className="speech__action furniture"
+        <Button
+          tone="quiet"
           onClick={() => (speech.paused ? speech.resume() : speech.pause())}
         >
           {speech.paused ? "Resume" : "Pause"}
-        </button>
-        <button className="speech__action furniture" title={pace} onClick={speech.faster}>
-          Faster
-        </button>
-        <button className="speech__action furniture" title={pace} onClick={speech.slower}>
-          Slower
-        </button>
-        <button className="speech__action furniture" onClick={speech.stop}>
+        </Button>
+        <Stepper
+          label="Pace"
+          value={speech.rate}
+          min={RATE.min}
+          max={RATE.max}
+          step={RATE.step}
+          less="Slower"
+          more="Faster"
+          describe={(value) => `${value} words a minute`}
+          onChange={setRate}
+        />
+        <Button tone="quiet" onClick={speech.stop}>
           Stop
-        </button>
+        </Button>
       </div>
     </div>
   );

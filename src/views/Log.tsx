@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShell } from "../App";
 import { api } from "../lib/ipc";
+import { Button } from "../components/ui";
 import type { LogSummary } from "../types";
 import "../styles/log.css";
 
@@ -262,11 +263,13 @@ export function Log({ bookId = null, onClose }: LogProps) {
 
   return (
     <main className="log">
+      {/* Nothing on this page can be pressed except the way out, so the way
+        * out is the one control, and it names where it leads. */}
       <div className="log__head">
         <h1 className="furniture log__title">reading log</h1>
-        <button type="button" className="furniture log__exit" onClick={leave}>
-          {bookId ? "back to the book" : "back to the library"}
-        </button>
+        <Button tone="secondary" onClick={leave}>
+          {bookId ? "Back to the book" : "Back to the library"}
+        </Button>
       </div>
 
       {failed && <p className="log__prose">The log could not be read.</p>}

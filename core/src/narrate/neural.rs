@@ -27,10 +27,15 @@
 //!   regular enough for this to be worth doing — palatalisation, voicing
 //!   assimilation, final devoicing and the iotated vowels all follow from the
 //!   spelling. **Stress does not.** Russian stress is lexical and unpredictable
-//!   from spelling, so it comes from three places, in order: an acute accent if
-//!   the book prints one, the letter `ё`, and a short list of common words.
-//!   When none of them settles it, the word is given its unreduced vowels and
-//!   no stress mark, which is audibly even but is not the wrong word.
+//!   from spelling, and it is the thing the whole reading hangs on, because
+//!   vowel reduction is driven by it: a narrator that does not know where the
+//!   stress falls gives every vowel its full value and reads like a metronome.
+//!   So it comes from four places, in order: an acute accent if the book prints
+//!   one, the letter `ё`, a word with only one vowel and therefore no choice,
+//!   and [`stress`] — 872,742 word forms from Wiktionary, a megabyte compiled
+//!   into the binary. When none of them settles it the word is given its
+//!   unreduced vowels and no stress mark, which is audibly even but is not the
+//!   wrong word.
 //! * **Every other language**, with no espeak-ng on the machine, is not
 //!   offered at all. A voice that would mispronounce a book is worse than no
 //!   voice, so [`Neural::voices`] does not list it and no reader can pick it
@@ -872,6 +877,12 @@ pub mod espeak {
 
 /* ---- Russian, without espeak-ng ------------------------------------------ */
 
+/// The stress dictionary, which is a file of its own because it is three
+/// hundred lines and a megabyte of data, and a part of this module because it
+/// exists for exactly one caller: [`ru`], below.
+#[path = "stress.rs"]
+pub mod stress;
+
 /// Russian spelling to the phonemes a Piper model was trained on.
 ///
 /// Written against espeak-ng's own Russian output, which is what the models
@@ -910,10 +921,17 @@ pub mod ru {
     /// dropped for want of a pronunciation — a Latin word left in a Russian
     /// sentence, most often — so the caller can refuse rather than quietly read
     /// half a sentence.
+    ///
+    /// A word is phonemised knowing the word before it, because that is what
+    /// tells `за́мок` from `замо́к`: see [`super::stress`]. Only the word
+    /// immediately before, and only across a space — a comma or a full stop
+    /// ends the run, since a preposition on the far side of a clause boundary
+    /// governs nothing here.
     pub fn phonemise(text: &str) -> (String, bool) {
         let mut out = String::new();
         let mut dropped = false;
         let mut word = String::new();
+        let mut before: Option<String> = None;
 
         for ch in text.chars().chain(std::iter::once(' ')) {
             if is_word_char(ch) {
@@ -921,14 +939,18 @@ pub mod ru {
                 continue;
             }
             if !word.is_empty() {
-                match word_phonemes(&word) {
+                match word_phonemes(&word, before.as_deref()) {
                     Some(phonemes) => out.push_str(&phonemes),
                     None => dropped = true,
                 }
+                before = Some(word.to_lowercase());
                 word.clear();
             }
             if let Some(mark) = punctuation(ch) {
                 out.push_str(mark);
+                if mark != " " {
+                    before = None;
+                }
             }
         }
         (squeeze(&out), dropped)
@@ -988,15 +1010,16 @@ pub mod ru {
         out.trim().to_string()
     }
 
-    /// One word. `None` when there is nothing Cyrillic in it to pronounce.
-    fn word_phonemes(raw: &str) -> Option<String> {
+    /// One word, and the word before it. `None` when there is nothing Cyrillic
+    /// in it to pronounce.
+    fn word_phonemes(raw: &str, before: Option<&str>) -> Option<String> {
         let lower = raw.to_lowercase();
         if !lower.chars().any(is_cyrillic) {
             return None;
         }
         let accent = marked_vowel(&lower);
         let letters: String = lower.chars().filter(|c| is_cyrillic(*c)).collect();
-        let placed = accent.or_else(|| stress(&letters));
+        let placed = accent.or_else(|| stress(&letters, before));
         let spelling = respell(&letters);
         Some(render(&units(&spelling), placed))
     }
@@ -1024,12 +1047,16 @@ pub mod ru {
     /// Which vowel of a word is stressed, counted from zero.
     ///
     /// Three answers and one refusal: `ё` is always stressed, a word with one
-    /// vowel has no choice, and [`COMMON`] holds the words a page of Russian is
-    /// mostly made of. Anything else returns `None`, and [`render`] then leaves
-    /// the vowels unreduced and prints no stress mark — the model reads the
-    /// word evenly, which is wrong the way a foreigner is wrong, not wrong the
-    /// way a different word is wrong.
-    pub fn stress(word: &str) -> Option<usize> {
+    /// vowel has no choice, and [`super::stress`] is the dictionary — Wiktionary's
+    /// Russian, whole paradigms and all. `before` is the word in front of this
+    /// one, which is how a homograph is settled where it can be settled;
+    /// see that module for what happens when it cannot.
+    ///
+    /// Anything the dictionary does not hold returns `None`, and [`render`]
+    /// then leaves the vowels unreduced and prints no stress mark — the model
+    /// reads the word evenly, which is wrong the way a foreigner is wrong, not
+    /// wrong the way a different word is wrong.
+    pub fn stress(word: &str, before: Option<&str>) -> Option<usize> {
         let vowels: Vec<char> = word.chars().filter(|c| VOWELS.contains(*c)).collect();
         if vowels.is_empty() {
             return None;
@@ -1040,10 +1067,7 @@ pub mod ru {
         if vowels.len() == 1 {
             return Some(0);
         }
-        COMMON
-            .binary_search_by(|(known, _)| (*known).cmp(word))
-            .ok()
-            .map(|at| COMMON[at].1 as usize)
+        super::stress::look_up(word, super::stress::expected(before))
     }
 
     /// The spellings Russian does not read as written. Short on purpose: every
@@ -1404,236 +1428,6 @@ pub mod ru {
         }
     }
 
-    /// Where the stress falls in the words a page of Russian is mostly made of.
-    ///
-    /// The value is the index of the stressed vowel, counted from zero. Every
-    /// entry was taken from espeak-ng's own Russian dictionary and then read
-    /// through by hand, because that dictionary is not perfect either. Sorted,
-    /// because the lookup is a binary search.
-    ///
-    /// This is a short list and it is meant to be: it is not a pronunciation
-    /// dictionary and cannot become one at a useful size. What it buys is that
-    /// the most frequent words — which is most of the words — are stressed and
-    /// reduced correctly, and the rest are read evenly rather than wrongly.
-    const COMMON: &[(&str, u8)] = &[
-        ("автор", 0),
-        ("белый", 0),
-        ("большой", 1),
-        ("быстро", 0),
-        ("важный", 0),
-        ("везде", 1),
-        ("вернуться", 1),
-        ("вечер", 0),
-        ("видеть", 0),
-        ("видно", 0),
-        ("вода", 1),
-        ("возможный", 1),
-        ("война", 1),
-        ("вообще", 2),
-        ("вопрос", 1),
-        ("время", 0),
-        ("всегда", 1),
-        ("второго", 1),
-        ("второй", 1),
-        ("вчера", 1),
-        ("высокий", 1),
-        ("герой", 1),
-        ("глава", 1),
-        ("главный", 0),
-        ("говорить", 2),
-        ("голова", 2),
-        ("голос", 0),
-        ("город", 0),
-        ("громко", 0),
-        ("давать", 1),
-        ("давно", 1),
-        ("двадцать", 0),
-        ("девочка", 0),
-        ("делать", 0),
-        ("дело", 0),
-        ("деньги", 0),
-        ("десятый", 1),
-        ("длинный", 0),
-        ("добрый", 0),
-        ("долго", 0),
-        ("дорога", 1),
-        ("другой", 1),
-        ("думать", 0),
-        ("женщина", 0),
-        ("забыть", 1),
-        ("завтра", 0),
-        ("закрыть", 1),
-        ("зачем", 1),
-        ("земля", 1),
-        ("идти", 1),
-        ("именно", 0),
-        ("имя", 0),
-        ("интересный", 2),
-        ("искать", 1),
-        ("история", 1),
-        ("казаться", 1),
-        ("книга", 0),
-        ("когда", 1),
-        ("комната", 0),
-        ("конец", 1),
-        ("конечно", 1),
-        ("кончить", 0),
-        ("короткий", 1),
-        ("который", 1),
-        ("красивый", 1),
-        ("красный", 0),
-        ("легко", 1),
-        ("лежать", 1),
-        ("лицо", 1),
-        ("любить", 1),
-        ("маленький", 0),
-        ("мальчик", 0),
-        ("мама", 0),
-        ("машина", 1),
-        ("медленно", 0),
-        ("меня", 1),
-        ("место", 0),
-        ("месяц", 0),
-        ("миллион", 2),
-        ("минута", 1),
-        ("можно", 0),
-        ("молодой", 2),
-        ("мужчина", 1),
-        ("наверное", 1),
-        ("надо", 0),
-        ("найти", 1),
-        ("народ", 1),
-        ("начать", 1),
-        ("него", 1),
-        ("недавно", 1),
-        ("нельзя", 1),
-        ("низкий", 0),
-        ("никогда", 2),
-        ("никого", 2),
-        ("никому", 2),
-        ("никто", 1),
-        ("ничего", 2),
-        ("новый", 0),
-        ("нужно", 0),
-        ("нужный", 0),
-        ("общий", 0),
-        ("одна", 1),
-        ("однако", 1),
-        ("одно", 1),
-        ("опять", 1),
-        ("остановиться", 3),
-        ("остаться", 1),
-        ("ответить", 1),
-        ("отец", 1),
-        ("открыть", 1),
-        ("отношение", 2),
-        ("очень", 0),
-        ("папа", 0),
-        ("первого", 0),
-        ("первый", 0),
-        ("писать", 1),
-        ("письмо", 1),
-        ("плохой", 1),
-        ("повесть", 0),
-        ("подумать", 1),
-        ("поздно", 0),
-        ("пока", 1),
-        ("показать", 2),
-        ("полный", 0),
-        ("получить", 2),
-        ("помнить", 0),
-        ("понимать", 2),
-        ("понятно", 1),
-        ("понять", 1),
-        ("последний", 1),
-        ("посмотреть", 2),
-        ("потом", 1),
-        ("потому", 2),
-        ("почему", 2),
-        ("почти", 1),
-        ("поэтому", 1),
-        ("приехать", 1),
-        ("просто", 0),
-        ("простой", 1),
-        ("пятый", 0),
-        ("пятьдесят", 2),
-        ("работа", 1),
-        ("работать", 1),
-        ("разный", 0),
-        ("рано", 0),
-        ("рассказ", 1),
-        ("ребята", 1),
-        ("решение", 1),
-        ("роман", 1),
-        ("рука", 1),
-        ("русский", 0),
-        ("самый", 0),
-        ("сделать", 0),
-        ("себя", 1),
-        ("сегодня", 1),
-        ("сейчас", 1),
-        ("семья", 1),
-        ("сердце", 0),
-        ("сестра", 1),
-        ("сидеть", 1),
-        ("сила", 0),
-        ("сильный", 0),
-        ("синий", 0),
-        ("сказать", 1),
-        ("сколько", 0),
-        ("скоро", 0),
-        ("слабый", 0),
-        ("слово", 0),
-        ("случай", 0),
-        ("слушать", 0),
-        ("слышно", 0),
-        ("смешно", 1),
-        ("смотреть", 1),
-        ("снова", 0),
-        ("совсем", 1),
-        ("сорок", 0),
-        ("спрашивать", 0),
-        ("спросить", 1),
-        ("стараться", 1),
-        ("старый", 0),
-        ("стихи", 1),
-        ("столько", 0),
-        ("сторона", 2),
-        ("стоять", 1),
-        ("страна", 1),
-        ("страница", 1),
-        ("страшно", 0),
-        ("страшный", 0),
-        ("сюда", 1),
-        ("тебя", 1),
-        ("теперь", 1),
-        ("тихо", 0),
-        ("тогда", 1),
-        ("третий", 0),
-        ("тридцать", 0),
-        ("трудно", 0),
-        ("трудный", 0),
-        ("туда", 1),
-        ("тысяча", 0),
-        ("уехать", 1),
-        ("узкий", 0),
-        ("умереть", 2),
-        ("утро", 0),
-        ("хозяин", 1),
-        ("хороший", 1),
-        ("хорошо", 2),
-        ("хотеть", 1),
-        ("хотя", 1),
-        ("целый", 0),
-        ("человек", 2),
-        ("число", 1),
-        ("читатель", 1),
-        ("читать", 1),
-        ("чтобы", 0),
-        ("широкий", 1),
-        ("ясно", 0),
-    ];
-
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -1642,18 +1436,74 @@ pub mod ru {
             phonemise(word).0
         }
 
-        #[test]
-        fn the_common_word_list_is_sorted_and_in_range() {
-            for pair in COMMON.windows(2) {
-                assert!(pair[0].0 < pair[1].0, "out of order at {}", pair[0].0);
+        /// The Pushkin the interface's own fixture sets, which is the first
+        /// Russian a reader of this product ever sees.
+        const ONEGIN: &str = "Мой дядя самых честных правил, \
+             Когда не в шутку занемог, \
+             Он уважать себя заставил И лучше выдумать не мог. \
+             Так думал молодой повеса, летя в пыли на почтовых, всевышней \
+             волею Зевеса наследник всех своих родных. Друзья Людмилы и \
+             Руслана! С героем моего романа без предисловий, сей же час \
+             позвольте познакомить вас.";
+
+        /// Ordinary modern prose, written for this test rather than quoted, so
+        /// that the measurement is not taken twice on the same century.
+        const PROSE: &str = "Утром она открыла окно и долго стояла, глядя на \
+             мокрую улицу. Дождь кончился ночью, и теперь по крышам домов \
+             ползли низкие облака. В комнате пахло старыми книгами и остывшим \
+             чаем. Она подумала, что сегодня надо будет зайти на почту, \
+             отправить письмо сестре и купить хлеба, потому что вчера про \
+             хлеб она забыла. Часы на стене показывали половину девятого. \
+             Где-то за стеной сосед двигал мебель, и от этого казалось, что \
+             дом медленно просыпается вокруг неё.";
+
+        /// How many of the words in a passage the narrator can place the stress
+        /// in, counting exactly what [`stress`] counts.
+        fn coverage(text: &str) -> (usize, usize) {
+            let mut total = 0usize;
+            let mut placed = 0usize;
+            let mut before: Option<String> = None;
+            for raw in text.split(|c: char| !is_word_char(c)) {
+                if raw.is_empty() {
+                    continue;
+                }
+                let lower = raw.to_lowercase();
+                if !lower.chars().any(is_cyrillic) {
+                    continue;
+                }
+                let letters: String = lower.chars().filter(|c| is_cyrillic(*c)).collect();
+                // `в`, `с`, `к` and their kind have no vowel to stress, so they
+                // are not part of the question and are not counted in it.
+                if !letters.chars().any(|c| VOWELS.contains(c)) {
+                    before = Some(lower);
+                    continue;
+                }
+                total += 1;
+                if marked_vowel(&lower).is_some() || stress(&letters, before.as_deref()).is_some() {
+                    placed += 1;
+                }
+                before = Some(lower);
             }
-            for (word, at) in COMMON {
-                let vowels = word.chars().filter(|c| VOWELS.contains(*c)).count();
-                assert!(
-                    (*at as usize) < vowels,
-                    "{word} has {vowels} vowels, stress on {at}"
-                );
-                assert!(vowels > 1, "{word} does not need to be listed");
+            (placed, total)
+        }
+
+        /// What share of a real page of Russian the dictionary actually
+        /// answers for. This is the number the whole exercise was for, so it is
+        /// measured rather than asserted about in the abstract, and printed
+        /// with `--nocapture` so it can be read.
+        #[test]
+        fn most_of_a_page_of_russian_resolves_to_a_stress() {
+            for (name, text) in [("Onegin", ONEGIN), ("prose", PROSE)] {
+                let (placed, total) = coverage(text);
+                let share = placed as f64 * 100.0 / total as f64;
+                println!("{name}: {placed} of {total} words, {share:.1}%");
+                assert!(total > 40, "{name} is too short to measure");
+                // Measured at 95.8% for the Onegin fixture — the two words it
+                // misses are `всевышней` and `Зевеса`, neither of which
+                // Wiktionary holds — and 100% for the prose. The floor sits
+                // below both, so this test reports a number rather than
+                // defending one.
+                assert!(share > 93.0, "{name} covered only {share:.1}%");
             }
         }
 
@@ -1722,10 +1572,10 @@ pub mod ru {
             }
         }
 
-        /// The same, for words the list above knows the stress of without being
+        /// The same, for words the dictionary knows the stress of without being
         /// told: the accent is not printed and the answer is still right.
         #[test]
-        fn the_word_list_supplies_the_stress_for_the_words_it_holds() {
+        fn the_dictionary_supplies_the_stress_for_the_words_it_holds() {
             for (written, expected) in [
                 ("книга", "knʲˈiɡa"),
                 ("город", "ɡˈorʌt"),
@@ -1745,14 +1595,45 @@ pub mod ru {
             ] {
                 assert_eq!(say(written), expected, "{written}");
             }
-            // And single-syllable words need neither list nor accent.
+            // And single-syllable words need neither dictionary nor accent.
             assert_eq!(say("что"), "ʃtˈo");
             assert_eq!(say("стол"), "stˈoɭ");
         }
 
+        /// A homograph is settled by the word in front of it where that word
+        /// settles anything, and takes the commoner reading where it does not.
+        /// The stress mark is where the difference is audible.
+        #[test]
+        fn a_homograph_is_read_by_the_company_it_keeps() {
+            // пропасть: a verb on its own, a noun after a preposition, and the
+            // stress mark moves with the meaning.
+            assert_eq!(say("пропасть"), "prʌpˈɑstʲ", "пропа́сть, to vanish");
+            assert_eq!(say("в пропасть"), "f prˈopʌstʲ", "про́пасть, the abyss");
+
+            // вести: the news after a preposition, the verb after a pronoun.
+            assert_eq!(say("без вести"), "bʲˈes vʲˈestʲɪ", "ве́сти, news");
+            assert_eq!(say("он вести"), "ˈon vʲistʲˈi", "вести́, to lead");
+
+            // село and потом, the same way round.
+            assert_eq!(say("в село"), "f sʲiɭˈo", "село́, the village");
+            assert_eq!(say("потом"), "pʌtˈom", "пото́м, afterwards");
+            assert_eq!(say("с потом"), "s pˈotʌm", "по́том, with sweat");
+
+            // A comma between them is a clause boundary, so the preposition
+            // governs nothing across it and the commoner reading stands.
+            assert_eq!(say("без, пропасть"), "bʲˈes, prʌpˈɑstʲ");
+
+            // Two nouns, which nothing in the sentence can tell apart: за́мок,
+            // the castle, because that is the reading written down as commoner
+            // in tools/stress.py. The same either way, which is the point.
+            assert_eq!(say("замок"), "zˈɑmʌk");
+            assert_eq!(say("в замок"), "f zˈɑmʌk");
+            assert_eq!(say("мука"), "mˈuka", "му́ка, the torment");
+        }
+
         #[test]
         fn a_word_with_no_known_stress_is_read_evenly_rather_than_wrongly() {
-            // Not in the list, more than one vowel, no ё: nothing claims to
+            // Not in the dictionary, more than one vowel, no ё: nothing claims to
             // know where the stress is, so nothing is reduced and no mark is
             // printed.
             let said = say("Мнемозина");
@@ -1768,14 +1649,24 @@ pub mod ru {
 
         #[test]
         fn the_printed_accent_and_the_letter_yo_both_settle_the_stress() {
-            assert_eq!(stress("молоко"), None, "not in the list");
             assert_eq!(marked_vowel("молоко́"), Some(2));
             assert_eq!(marked_vowel("мо́локо"), Some(0));
             assert_eq!(marked_vowel("молоко"), None);
-            assert_eq!(stress("ёлка"), Some(0), "ё is always stressed");
-            assert_eq!(stress("стол"), Some(0), "one vowel, no choice");
-            assert_eq!(stress("книга"), Some(0), "from the list");
-            assert_eq!(stress("гдж"), None, "no vowels at all");
+            assert_eq!(stress("ёлка", None), Some(0), "ё is always stressed");
+            assert_eq!(stress("стол", None), Some(0), "one vowel, no choice");
+            assert_eq!(stress("книга", None), Some(0), "from the dictionary");
+            assert_eq!(stress("молоко", None), Some(2), "and so is this");
+            assert_eq!(stress("гдж", None), None, "no vowels at all");
+            assert_eq!(
+                stress("мнемозина", None),
+                None,
+                "a word nobody has written down"
+            );
+
+            // A printed accent overrules the dictionary, because a book that
+            // sets the stress has already answered the question.
+            assert_eq!(say("мо́локо"), "mˈoɭʌkʌ");
+            assert_eq!(say("молоко"), "mʌɭʌkˈo");
         }
 
         #[test]

@@ -11,6 +11,7 @@
  * below. It is a page, not a card: paper, one hairline, no shadow. */
 
 import { useEffect } from "react";
+import { Button } from "./ui";
 import "../styles/notes.css";
 
 /** A reference as a parser writes it, taken apart. */
@@ -254,9 +255,9 @@ export function Footnote({ note, onDismiss }: Props) {
         <span className="footnote__mark tnum">{note.mark}</span>
         {note.text}
       </p>
-      <button className="footnote__close furniture" onClick={onDismiss}>
+      <Button tone="quiet" className="footnote__close" onClick={onDismiss}>
         Close
-      </button>
+      </Button>
     </aside>
   );
 }

@@ -1,13 +1,19 @@
-/* The settings sheet, and the rows it is built from.
+/* The settings sheet, and the lines it is built from.
  *
  * A sheet of the same paper laid over the page: opaque, square, one hairline at
  * its edge, no shadow and no blur, covering part of the window so the page it
  * is changing stays in view beside it. DESIGN §6.
  *
- * Inside it, a type founder's specimen: the tabs across the head, the proof
- * under them, and beneath that a column of rows — the name of a setting at the
- * left, its value at the right, a hairline between. No sliders, no menus, no
- * cards, nothing rounded, nothing that lifts off the page. */
+ * Inside it, a type founder's specimen: the groups as chips across the head,
+ * the proof under them, and beneath that a column of lines — the name of a
+ * setting at the left, the control that sets it at the right.
+ *
+ * There is almost no control drawing left in this file, and that is the point.
+ * The steppers, toggles, chips, rows and hairlines all come from ui.css, so a
+ * setting on this sheet is the same kind of object as an action anywhere else
+ * in the application. What remains here is the sheet itself, the proof, and the
+ * one control the vocabulary has no word for: the specimen, which is a picture
+ * of a paper stock or a reading face rather than a word for one. */
 
 /* What falls outside the sheet. It paints nothing at all — no tint, no blur,
  * no scrim; the page is simply still there — and exists so that a click beside
@@ -58,50 +64,31 @@
   outline: none;
 }
 
+/* The heading and the way out. Centred rather than set on a common baseline,
+ * because the way out is now a control with a boundary and a boundary aligns
+ * on its box. */
 .settings__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: calc(var(--baseline) * 2);
-  min-height: var(--baseline);
+  min-height: var(--control-height);
 }
 
 .settings__title {
   margin: 0;
 }
 
-.settings__exit:hover {
-  color: var(--ink);
-}
+/* ---- The groups --------------------------------------------------------- */
 
-/* ---- Tabs -------------------------------------------------------------- */
-
-/* The five groups, as words in furniture type across the head. The one in hand
- * is in ink and the rest are muted: that is the whole of the distinction. No
- * pill, no underline, and nothing that slides from one to the next — a tab
- * being chosen is not a physical action. DESIGN §7. */
+/* Five chips across the head, ruled under. The one in hand is filled, the rest
+ * are outlined — a tab is a choice among several, and this is what a choice
+ * among several looks like everywhere else in the application. Nothing slides
+ * from one to the next: a tab being chosen is not a physical action. */
 .settings__tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: calc(var(--baseline) * 1.5);
   margin-top: calc(var(--baseline) * 2);
   padding-bottom: var(--baseline);
   border-bottom: 1px solid var(--rule);
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.settings__tab {
-  cursor: default;
-}
-
-.settings__tab:hover {
-  color: var(--ink);
-}
-
-.settings__tab[aria-selected="true"] {
-  color: var(--ink);
 }
 
 /* ---- The proof --------------------------------------------------------- */
@@ -142,7 +129,12 @@
  * The ink itself is set on whichever element names one, and inherited from
  * there. The mix cannot be held in a custom property of its own: a var() inside
  * a custom property is substituted where the property is declared, not where it
- * is used, so one --wash on the sheet would be the vermilion four times. */
+ * is used, so one --wash on the sheet would be the vermilion four times.
+ *
+ * Nothing else on this sheet reaches for them. The chips that choose the
+ * marking ink are drawn in plain ink like every other control, because a
+ * control never wears the reader's colours — the proof above shows the ink,
+ * which is where a mark actually belongs. */
 .settings {
   --marker: var(--rubric);
 }
@@ -175,13 +167,49 @@
 /* ---- The panel --------------------------------------------------------- */
 
 /* One group at a time. It is the only part of the sheet that scrolls: the
- * proof and the tabs stay where they are, because the reader is changing the
+ * proof and the chips stay where they are, because the reader is changing the
  * setting of that very paragraph and has to see it while doing so. */
 .settings__panel {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding-top: var(--baseline);
+}
+
+/* A row's trailing slot holds a real control, and a control has a width it
+ * cannot go under: a stepper is two words and a figure. So the control takes
+ * the room it needs and the name at the left takes what is left and wraps,
+ * which is what prose does and what a stepper cannot. Past that the slot gives
+ * way rather than push anything out of the sheet. */
+.settings__panel .ui-row__lead {
+  flex: 1 1 0;
+}
+
+.settings__panel .ui-row__trailing {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.settings__panel .ui-row__trailing .ui-choice__set {
+  justify-content: flex-end;
+}
+
+/* Past six options the chips stop being a value at the right of a line and
+ * take the width of the sheet under their own name. Thirty-six languages
+ * ragged against a trailing edge is not a value; it is a paragraph. */
+.settings__wide {
+  padding: calc(var(--baseline) * 0.75) var(--control-gap) var(--baseline);
+}
+
+.settings__name {
+  display: block;
+}
+
+.settings__note {
+  margin: 0 0 calc(var(--baseline) * 0.5);
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
 }
 
 .settings__foot {
@@ -226,28 +254,72 @@
   }
 }
 
+/* A specimen is a control, and now it is drawn as one: a boundary, the three
+ * pixels of radius §6b allows a thing you press, and the same four states every
+ * other control shows. It is a picture rather than a word because a paper stock
+ * cannot be named in a chip — which was never an excuse for being invisible. */
+/* A column rather than a block: a button centres its content in whatever height
+ * it is given, and a row of specimens is as tall as the wordiest note in it —
+ * which would float the other eight blocks off the top of their own boxes. */
 .specimen {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   width: 100%;
+  padding: 0;
+  overflow: hidden;
   text-align: start;
+  background: none;
+  border: 1px solid var(--rule);
+  border-radius: var(--control-radius);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.specimen:hover {
+  background: var(--control-hover);
+}
+
+.specimen:active {
+  transform: translateY(1px);
+}
+
+.specimen:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* The one in hand: a full ink boundary, and its name set as a filled chip —
+ * the same mark the chips elsewhere on this sheet take. Never the vermilion:
+ * a chosen stock is not a trace of the reader. DESIGN §3. */
+.specimen[aria-checked="true"] {
+  border-color: var(--ink);
 }
 
 /* The stock itself: its ground, three lines of its ink, one mark. The colours
- * arrive inline, read out of tokens.css — see readTokens in Settings.tsx. */
+ * arrive inline, read out of tokens.css — see readTokens in Settings.tsx. It
+ * runs to the specimen's own boundary, so there are never two borders round the
+ * same picture. DESIGN §6. */
 .specimen__block {
   display: block;
+  width: 100%;
   padding: calc(var(--baseline) * 0.5);
   background: var(--surface);
-  border: 1px solid var(--rule);
   overflow: hidden;
 }
 
+/* Cut at the trim, as a specimen line is — but cut with an ellipsis rather
+ * than through the middle of a letter, because `overflow: hidden` clips at the
+ * padding edge and a word ending hard against the boundary reads as damage
+ * rather than as a specimen. */
 .specimen__line {
   display: block;
   font-size: var(--size-marginalia);
   line-height: var(--baseline);
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The third line stands in for the muted ink of the stock. On the face
@@ -261,9 +333,8 @@
  * off at the trim as a specimen line is. Only the stocks get a block, because
  * a stock *is* its ground. */
 .specimen__block--face {
-  padding-inline: 0;
+  padding-inline: var(--baseline);
   background: none;
-  border-color: transparent;
 }
 
 .specimen__block--face .specimen__line {
@@ -274,144 +345,27 @@
 
 .specimen__name {
   display: inline-block;
-  margin-top: calc(var(--baseline) * 0.5);
+  margin: calc(var(--baseline) * 0.5) calc(var(--baseline) * 0.5) 0;
+  padding-inline: calc(var(--baseline) * 0.5);
   font-size: var(--size-entry);
-  line-height: var(--baseline);
+  line-height: calc(var(--baseline) * 1.5);
   color: var(--ink-muted);
-  border-bottom: 1px solid transparent;
-}
-
-/* The chosen one is named in full ink and ruled under, as a catalogue rules the
- * entry it is describing. */
-.specimen[aria-checked="true"] .specimen__name {
-  color: var(--ink);
-  border-bottom-color: var(--ink);
+  border-radius: var(--control-radius);
 }
 
 .specimen:hover .specimen__name {
   color: var(--ink);
 }
 
+.specimen[aria-checked="true"] .specimen__name {
+  background: var(--ink);
+  color: var(--paper);
+}
+
 .specimen__note {
   display: block;
+  padding: 0 var(--baseline) calc(var(--baseline) * 0.5);
   font-size: var(--size-marginalia);
   line-height: var(--baseline);
   color: var(--ink-muted);
-}
-
-/* ---- Rows -------------------------------------------------------------- */
-
-.control {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 22ch);
-  column-gap: calc(var(--baseline) * 2);
-  align-items: baseline;
-  width: 100%;
-  padding-block: calc(var(--baseline) * 0.5);
-  border-top: 1px solid var(--rule);
-  font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
-  text-align: start;
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-.control:hover {
-  background: var(--ink-faint);
-}
-
-/* The one hint that a number can be dragged as well as clicked. */
-.control[data-kind="number"] {
-  cursor: ew-resize;
-}
-
-.control__note {
-  display: block;
-  font-size: var(--size-marginalia);
-  line-height: var(--baseline);
-  color: var(--ink-muted);
-}
-
-.control__value {
-  justify-self: stretch;
-  text-align: end;
-}
-
-/* ---- The four inks, as one row ------------------------------------------ */
-
-/* Four names, each in its own wash, at the right of a row like any other
- * value. The row gives the names whatever width they need — they are words,
- * and a word that has been cut in half is not a name. */
-.control--inks {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.control--inks:hover {
-  background: none;
-}
-
-.control__value--inks {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0 calc(var(--baseline) * 1.5);
-}
-
-.ink {
-  cursor: default;
-}
-
-.ink__name {
-  display: inline-block;
-  background: color-mix(in oklab, var(--marker) 14%, transparent);
-  color: var(--ink-muted);
-  border-bottom: 1px solid transparent;
-}
-
-.ink[aria-checked="true"] .ink__name,
-.ink:hover .ink__name {
-  color: var(--ink);
-}
-
-.ink[aria-checked="true"] .ink__name {
-  border-bottom-color: var(--ink);
-}
-
-/* ---- Values that are their own example ---------------------------------- */
-
-.settings__justified {
-  display: block;
-  text-align: justify;
-  text-align-last: justify;
-}
-
-.settings__ragged {
-  display: block;
-  text-align: start;
-}
-
-/* Narrow enough that the word has to break, so the row shows the difference
- * between breaking it with a hyphen and not breaking it at all — and wide
- * enough to hold the longer half of the broken word. At 7ch the piece the
- * hyphenator chose was wider than the box and ran out of the column, where it
- * appeared beside the sheet at the head of the page. Clipped as well, so no
- * hyphenation dictionary can put type outside the page again. */
-.settings__broken,
-.settings__unbroken {
-  display: block;
-  width: 10ch;
-  margin-left: auto;
-  overflow: hidden;
-  text-align: start;
-}
-
-.settings__broken {
-  -webkit-hyphens: auto;
-  hyphens: auto;
-}
-
-.settings__unbroken {
-  -webkit-hyphens: manual;
-  hyphens: manual;
-  overflow-wrap: anywhere;
 }

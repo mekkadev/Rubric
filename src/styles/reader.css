@@ -323,6 +323,39 @@
   line-height: inherit;
 }
 
+/* A footnote is the author's and there is nothing in it to press. The reader's
+ * own note opens the field it was written in, so under DESIGN §6b it is a
+ * control and takes a control's boundary — the quiet tone, since it lives in
+ * the margin and an outlined ink box beside every line would shout down the
+ * page. Its padding and its hairline are the field's, so the words do not move
+ * when it is pressed and the field takes its place. */
+button.marginalia__text {
+  min-height: var(--control-height);
+  padding-block: calc(var(--baseline) * 0.5);
+  padding-inline: calc(var(--baseline) * 0.5);
+  color: inherit;
+  border: 1px solid var(--rule);
+  border-radius: var(--control-radius);
+  cursor: default;
+}
+
+button.marginalia__text:hover {
+  background: var(--control-hover);
+  color: var(--ink);
+}
+
+button.marginalia__text:active {
+  background: var(--ink-faint);
+  color: var(--ink);
+  transform: translateY(1px);
+}
+
+/* A note being written. It is the one thing typed into on this page, so it is
+ * set as DESIGN §6b sets a field — the sunken ground, the hairline, and the
+ * three pixels of radius that are the only radius in the product. It keeps the
+ * marginalia's own size and leading rather than the vocabulary's: a note stands
+ * in the margin beside the line it belongs to, and a field two and a half
+ * baselines deep would push it off that line. */
 .marginalia__field {
   flex: 1;
   min-width: 0;
@@ -331,7 +364,7 @@
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--rule);
-  border-radius: 0;
+  border-radius: var(--control-radius);
   padding-block: 0;
   padding-inline: calc(var(--baseline) * 0.5);
   resize: none;

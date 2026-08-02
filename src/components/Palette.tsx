@@ -1,9 +1,18 @@
-/* The command surface: one line of type at the head of the page.
+/* The command surface: one field at the head of the page and what it found
+ * under it.
  *
  * Not a dialogue and not a panel — the page beneath stays where it is and
  * simply recedes. What is typed is matched in the order a reader would look:
  * the chapters of the book in hand, then the words inside it, then the rest of
- * the library, then the few things the application itself can do. */
+ * the library, then the few things the application itself can do.
+ *
+ * Both halves are the control vocabulary now. The line typed into is a Field —
+ * it was a line of type with a rule under it, which is what a heading looks
+ * like — and every match is a Row, so a whole line fills under the pointer and
+ * is plainly one target rather than a title with a word beside it. DESIGN
+ * §6b. The keys are unchanged: the arrows walk the matches without moving the
+ * focus off the field, Return follows the one in hand, Escape puts the line
+ * down. */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onCommand, useShell } from "../App";
@@ -12,6 +21,7 @@ import { jumpTo } from "../lib/jump";
 import { STOCKS } from "../types";
 import type { BookManifest, Bookmark, BookSummary, Highlight, SearchHit } from "../types";
 import { Quotations, type QuotationChapter } from "./Quotations";
+import { Field, Row } from "./ui";
 import "../styles/colophon.css";
 
 /** Shortest query worth sending to the engine's index. */
@@ -397,9 +407,9 @@ export function Palette() {
         if (event.target === event.currentTarget) dismiss();
       }}
     >
-      <input
+      <Field
         ref={field}
-        className="palette__field"
+        className="palette__find"
         type="text"
         value={query}
         spellCheck={false}
@@ -434,31 +444,37 @@ export function Palette() {
       />
 
       {rows.length > 0 && (
-        <ol id="palette-rows" className="palette__rows" role="listbox" aria-label="Matches">
+        <div id="palette-rows" className="palette__rows" role="listbox" aria-label="Matches">
           {rows.map((row, index) => (
-            <li
+            <Row
               key={row.key}
               id={`palette-row-${index}`}
               className="palette__row"
               role="option"
               aria-selected={index === active}
-              data-active={index === active || undefined}
+              selected={index === active}
+              label={row.words}
+              title={row.words}
+              /* An index names a kind once and lets the run stand under it.
+               * Repeating CHAPTER down eleven rows is noise. */
+              value={
+                row.aside.length > 0 && row.aside !== rows[index - 1]?.aside ? (
+                  <span className="furniture">{row.aside}</span>
+                ) : undefined
+              }
+              note={
+                row.excerpt === null ? undefined : (
+                  <span className="palette__excerpt">{marked(row.excerpt)}</span>
+                )
+              }
+              onSelect={row.run}
               onMouseEnter={() => setAt(index)}
+              /* The keyboard stays in the field: a match is pressed with the
+               * pointer without the field losing what was typed into it. */
               onPointerDown={(event) => event.preventDefault()}
-              onClick={row.run}
-            >
-              <span className="palette__words">{row.words}</span>
-              {/* An index names a kind once and lets the run stand under it.
-                * Repeating CHAPTER down eleven rows is noise. */}
-              {row.aside.length > 0 && row.aside !== rows[index - 1]?.aside && (
-                <span className="palette__aside furniture">{row.aside}</span>
-              )}
-              {row.excerpt !== null && (
-                <span className="palette__excerpt">{marked(row.excerpt)}</span>
-              )}
-            </li>
+            />
           ))}
-        </ol>
+        </div>
       )}
     </div>
   );

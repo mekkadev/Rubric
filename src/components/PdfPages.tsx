@@ -37,6 +37,7 @@ import {
   type PdfFile,
   type Stock,
 } from "../lib/pdf";
+import { Button, Field } from "./ui";
 import "../styles/pdf.css";
 
 /** Zoom is a ratio of the fit-width scale: 1 is the page filling the column. */
@@ -495,19 +496,19 @@ export function PdfPages({
 
         {phase === "locked" && (
           <form className="pdf__locked" onSubmit={unlock}>
-            <label className="pdf__ask">
-              {refused ? "That password did not open it. Password" : "This file is locked. Password"}
-              <input
-                className="pdf__password"
-                type="password"
-                value={password}
-                autoFocus
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </label>
-            <button className="pdf__action" type="submit">
-              Open
-            </button>
+            <Field
+              className="pdf__password"
+              label="Password"
+              type="password"
+              hint="This file is locked."
+              error={refused ? "That password did not open it." : undefined}
+              value={password}
+              autoFocus
+              onChange={(event) => setPassword(event.target.value)}
+            />
+            <Button tone="primary" type="submit">
+              Open it
+            </Button>
           </form>
         )}
 
@@ -547,26 +548,26 @@ export function PdfPages({
       {controls && (
         <div className="pdf__bar">
           <span className="pdf__group">
-            <button
-              className="pdf__action"
+            <Button
+              tone="quiet"
               onClick={() => turn(-1)}
               disabled={phase !== "ready" || index <= 0}
             >
               Previous page
-            </button>
-            <button
-              className="pdf__action"
+            </Button>
+            <Button
+              tone="quiet"
               onClick={() => turn(1)}
               disabled={phase !== "ready" || index >= pages - 1}
             >
               Next page
-            </button>
+            </Button>
           </span>
 
           <span className="pdf__place">
             Page{" "}
             <input
-              className="pdf__number tnum"
+              className="ui-field__input pdf__number tnum"
               value={typed}
               inputMode="numeric"
               aria-label="Page number"
@@ -578,25 +579,28 @@ export function PdfPages({
             of <span className="tnum">{pages || "—"}</span>
           </span>
 
+          {/* Not a Stepper: the zoom doubles rather than counts, so a step of
+            * it is not a fixed figure and the value between the two controls is
+            * a report and not a number to drag. */}
           <span className="pdf__group">
-            <button
-              className="pdf__action"
+            <Button
+              tone="quiet"
               onClick={() => setZoomAt(zoom / ZOOM_STEP)}
               disabled={zoom <= ZOOM_MIN}
             >
               Smaller
-            </button>
+            </Button>
             <span className="pdf__zoom tnum">{Math.round(zoom * 100)}%</span>
-            <button
-              className="pdf__action"
+            <Button
+              tone="quiet"
               onClick={() => setZoomAt(zoom * ZOOM_STEP)}
               disabled={zoom >= ZOOM_MAX}
             >
               Larger
-            </button>
-            <button className="pdf__action" onClick={() => setZoom(1)} disabled={zoom === 1}>
+            </Button>
+            <Button tone="quiet" onClick={() => setZoom(1)} disabled={zoom === 1}>
               Fit width
-            </button>
+            </Button>
           </span>
         </div>
       )}

@@ -3,7 +3,10 @@
  * The library index, set again for a list that is not yet the reader's: the
  * same column derived from the measure, the same hairlines, the same empty
  * outer margin — which here holds the note a feed sends with each row instead
- * of a cover. */
+ * of a cover.
+ *
+ * The controls are the ones in src/components/ui.tsx and are styled there. What
+ * is set here is the page they stand on. */
 
 .catalogue {
   --gutter: calc(var(--baseline) * 2);
@@ -24,22 +27,13 @@
   grid-column: 2;
 }
 
+/* The way out stands at the head, and it names where back is. */
 .catalogue-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: var(--gutter);
-  min-height: var(--baseline);
-}
-
-/* Words, and they name the place they lead to. */
-.catalogue-back {
-  color: var(--ink-muted);
-  text-align: right;
-}
-
-.catalogue-back:hover {
-  color: var(--ink);
+  min-height: var(--control-height);
 }
 
 .catalogue-name {
@@ -55,32 +49,26 @@
 
 .catalogue-search {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--control-gap);
+  align-items: start;
   margin-top: var(--baseline);
 }
 
 .catalogue-field {
-  font: inherit;
-  font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
-  color: var(--ink);
-  background: none;
-  appearance: none;
-  border: none;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: 0 0 calc(var(--baseline) * 0.5);
   min-width: 0;
 }
 
-.catalogue-field::placeholder {
-  color: var(--ink-muted);
-  opacity: 1;
-}
+/* Too narrow for the field and the control abreast. */
+@media (max-width: 40rem) {
+  .catalogue-search {
+    display: flex;
+    flex-wrap: wrap;
+  }
 
-.catalogue-field:focus,
-.catalogue-field:focus-visible {
-  outline: none;
-  border-bottom-color: var(--ink);
+  .catalogue-field {
+    flex: 1 1 100%;
+  }
 }
 
 /* Always present, so a word about what is being fetched moves nothing. */
@@ -103,27 +91,30 @@
 
 .catalogue-row {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) 6ch;
-  column-gap: var(--gutter);
-  align-items: baseline;
-  padding-block: calc(var(--baseline) * 0.5);
   border-bottom: 1px solid var(--rule);
   font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
 }
 
-.catalogue-row:not([data-inert]):hover {
-  background: var(--surface);
+/* The fill of a row is the column itself, so the type stands on the same left
+ * edge as the hairlines and the head of the page. */
+.catalogue-row .ui-row {
+  padding-inline: 0;
 }
 
-.catalogue-row[data-selected] {
+.catalogue-row .ui-row[data-selected] {
   background: var(--ink-faint);
 }
 
 /* The row that explains an address rather than leading anywhere. */
 .catalogue-row[data-inert] {
   color: var(--ink-muted);
+}
+
+.catalogue-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gutter);
+  min-width: 0;
 }
 
 .catalogue-title,
@@ -136,10 +127,12 @@
 }
 
 .catalogue-title {
+  flex: 0 1 auto;
   font-weight: 500;
 }
 
 .catalogue-aside {
+  flex: 1 1 auto;
   font-style: italic;
   color: var(--ink-muted);
 }
@@ -150,17 +143,9 @@
 }
 
 .catalogue-mark {
-  justify-self: end;
-  color: var(--ink-muted);
-}
-
-/* What is happening to a book the reader asked for, in words, under its title
- * where there is room for a sentence. */
-.catalogue-state {
-  grid-column: 1 / -1;
-  padding-bottom: calc(var(--baseline) * 0.5);
-  font-size: var(--size-marginalia);
-  line-height: calc(var(--baseline) * 1.5);
+  display: inline-block;
+  min-width: 6ch;
+  text-align: right;
   color: var(--ink-muted);
 }
 
@@ -168,7 +153,7 @@
  * nothing. */
 .catalogue-summary {
   position: absolute;
-  top: calc(var(--baseline) * 0.5);
+  top: calc(var(--baseline) * 0.75);
   left: calc(100% + var(--gutter));
   width: calc(var(--baseline) * 13);
   font-size: var(--size-marginalia);
@@ -187,14 +172,9 @@
   }
 }
 
-.catalogue-more {
-  justify-self: start;
+.catalogue-foot {
+  display: flex;
   margin-top: calc(var(--baseline) * 1.5);
-  color: var(--ink-muted);
-}
-
-.catalogue-more:hover {
-  color: var(--ink);
 }
 
 .catalogue-empty {

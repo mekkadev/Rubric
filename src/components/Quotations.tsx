@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/ipc";
 import type { Highlight } from "../types";
+import { Button, Row } from "./ui";
 import "../styles/colophon.css";
 
 export interface QuotationChapter {
@@ -22,8 +23,6 @@ interface Props {
   onOpen: (highlight: Highlight) => void;
   onClose: () => void;
 }
-
-const CONFIRM = "press again to remove it, escape to keep it";
 
 /** Keys the page beneath must not act on while this one is in front. */
 const HELD = new Set([
@@ -130,28 +129,52 @@ export function Quotations({ bookId, chapters, onOpen, onClose }: Props) {
             const chapter = chapters[mark.chapter];
             const where = chapter?.title ?? `Chapter ${mark.chapter + 1}`;
             const share = place(mark);
+            const asking = confirming === mark.id;
             return (
               <li className="quotation" key={mark.id}>
-                <button type="button" className="quotation__text" onClick={() => onOpen(mark)}>
-                  <span className="quotation__mark">{mark.text}</span>
-                </button>
-
-                {mark.note && <p className="quotation__note">{mark.note}</p>}
-
-                <p className="quotation__folio">
-                  <span className="quotation__where">{where}</span>
-                  <span className="quotation__rule" aria-hidden="true" />
-                  {share && <span className="tnum">{share}</span>}
-                  <button
-                    type="button"
-                    className="quotation__remove"
-                    onClick={() =>
-                      confirming === mark.id ? remove(mark.id) : setConfirming(mark.id)
-                    }
-                  >
-                    {confirming === mark.id ? CONFIRM : "remove"}
-                  </button>
-                </p>
+                <Row
+                  className="quotation__row"
+                  label={`Open the passage in ${where}`}
+                  onSelect={() => onOpen(mark)}
+                  title={
+                    <span className="quotation__text">
+                      {/* The passage wears the wash it wears in the text: it is
+                        * the same trace of the same reader, and the wash belongs
+                        * to the words and not to the control around them. */}
+                      <span className="quotation__mark">{mark.text}</span>
+                    </span>
+                  }
+                  note={
+                    <span className="quotation__under">
+                      {mark.note && <span className="quotation__note">{mark.note}</span>}
+                      <span className="quotation__folio">
+                        <span className="quotation__where">{where}</span>
+                        <span className="quotation__rule" aria-hidden="true" />
+                        {share && <span className="tnum">{share}</span>}
+                      </span>
+                    </span>
+                  }
+                  trailing={
+                    asking ? (
+                      <>
+                        <Button tone="quiet" onClick={() => remove(mark.id)}>
+                          Remove it
+                        </Button>
+                        <Button tone="quiet" onClick={() => setConfirming(null)}>
+                          Keep it
+                        </Button>
+                      </>
+                    ) : (
+                      <Button
+                        tone="quiet"
+                        aria-label={`Remove the passage in ${where}`}
+                        onClick={() => setConfirming(mark.id)}
+                      >
+                        Remove
+                      </Button>
+                    )
+                  }
+                />
               </li>
             );
           })}
@@ -159,9 +182,9 @@ export function Quotations({ bookId, chapters, onOpen, onClose }: Props) {
       )}
 
       <p className="quotations__exit">
-        <button type="button" className="furniture" onClick={onClose}>
-          back to the book
-        </button>
+        <Button tone="secondary" onClick={onClose}>
+          Back to the book
+        </Button>
       </p>
     </main>
   );

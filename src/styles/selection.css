@@ -11,13 +11,17 @@
 /* Set clear of the passage, never over it: the position is measured in
  * Selection.tsx and arrives as left and top, on the grid the column is set on.
  *
- * The border box is exactly one leading — two baselines — so the line stands in
- * a line slot of the column and covers one line of prose rather than the halves
- * of two. That is what the hairline is subtracted for: the paper above and
- * below the words is half a baseline less the rule that closes it, which puts
- * the outside of the box on the grid rather than the inside. On a window too
- * narrow to hold six words the line wraps, and it wraps by a whole leading for
- * the same reason. */
+ * The border box is exactly two leadings — four baselines — so the line stands
+ * in whole line slots of the column and covers whole lines of prose rather than
+ * the halves of three. A control is two and a half baselines high by DESIGN
+ * §6b, and three quarters of a baseline of paper above and below it (less the
+ * hairline that closes the box) is what puts the outside of the box back on the
+ * grid. On a window too narrow to hold the whole line it wraps, and it wraps by
+ * a whole leading for the same reason.
+ *
+ * Nothing here draws its own boundary, its own hover or its own focus ring:
+ * every control on this line comes from components/ui.tsx and brings all four
+ * states with it. What this file does is place them. */
 .selection {
   position: absolute;
   z-index: 2;
@@ -25,9 +29,11 @@
   flex-wrap: wrap;
   align-items: center;
   max-width: 100%;
-  /* Down the grid, across by the space between two words. */
-  gap: var(--baseline) calc(var(--baseline) * 0.75);
-  padding-block: calc(var(--baseline) * 0.5 - 1px);
+  /* Across by the space between two words; down by a baseline and a half, so
+   * that a row of controls and the gap under it come to two leadings and a line
+   * that wraps still leaves the box a whole number of them. */
+  gap: calc(var(--baseline) * 1.5) calc(var(--baseline) * 0.75);
+  padding-block: calc(var(--baseline) * 0.75 - 1px);
   padding-inline: calc(var(--baseline) * 0.75);
   background: var(--paper);
   border: 1px solid var(--rule);
@@ -38,81 +44,25 @@
 
 /* ---- The four inks ------------------------------------------------------ */
 
-/* The ink is set on whichever element names one and inherited from there. It
- * cannot be held in a custom property of its own: a var() inside a custom
- * property is substituted where the property is declared, not where it is used,
- * so one --wash on the line would be the vermilion four times over.
+/* A Choice of the four pigments, named. The chosen one is a filled chip in ink,
+ * which is the vocabulary's own answer for a set in hand — never the pigment
+ * itself: the four marker inks and the vermilion are the reader's marks, and a
+ * chip is not a mark the reader made. DESIGN §3, §6b, §10.14.
  *
- * The four pigments are named in base.css, from DESIGN §3. */
-.selection {
-  --marker: var(--rubric);
-}
-
-.selection [data-ink="rubric"] {
-  --marker: var(--ink-rubric);
-}
-
-.selection [data-ink="ochre"] {
-  --marker: var(--ink-ochre);
-}
-
-.selection [data-ink="verdigris"] {
-  --marker: var(--ink-verdigris);
-}
-
-.selection [data-ink="azure"] {
-  --marker: var(--ink-azure);
-}
-
+ * The set is a column with its label withheld, so it needs no gap of its own
+ * and sits on the line beside the words. */
 .selection__inks {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--baseline) * 0.5);
-}
-
-/* A block of the wash the mark will actually wear — the same low strength as a
- * mark in the text, because that is the promise the block is making. At that
- * strength a bare block of it would barely be there, so each carries a hairline
- * like everything else on this paper, and the ink in hand carries its hairline
- * in ink. */
-.selection__ink {
-  width: var(--baseline);
-  height: var(--baseline);
-  background: color-mix(in oklab, var(--marker) 14%, transparent);
-  border: 1px solid var(--rule);
-}
-
-.selection__ink[aria-current="true"] {
-  border-color: var(--ink);
-}
-
-.selection__ink:hover {
-  border-color: var(--ink-muted);
-}
-
-.selection__ink[aria-current="true"]:hover {
-  border-color: var(--ink);
+  flex: 0 0 auto;
 }
 
 /* ---- The words ---------------------------------------------------------- */
 
-/* Words, not icons: DESIGN §9. They inherit the furniture role — uppercase at
- * the tracking of a running head — and they are divided by a middot, as a
- * printed line of headings would be. */
+/* Words, not icons: DESIGN §9. They are quiet Buttons — a hairline apiece, the
+ * muted ink until a pointer is on them — so nothing on this line reads as a
+ * sentence set over the prose. The middot that used to divide them went with
+ * the bare words: two boundaries need nothing between them. */
 .selection__action {
-  color: var(--ink-muted);
-}
-
-.selection__action:hover,
-.selection__action:focus-visible {
-  color: var(--ink);
-}
-
-.selection__action + .selection__action::before {
-  content: "·";
-  margin-inline-end: calc(var(--baseline) * 0.75);
-  color: var(--ink-muted);
-  letter-spacing: 0;
+  flex: 0 0 auto;
 }
 
 /* ---- The translation sheet ---------------------------------------------- */
@@ -157,17 +107,15 @@
   outline: none;
 }
 
+/* The title at one edge and the way out at the other. The row is as deep as the
+ * control in it, and the title is set on its middle rather than on a baseline
+ * the button no longer shares. */
 .translation__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: calc(var(--baseline) * 2);
-  min-height: var(--baseline);
-}
-
-.translation__exit:hover,
-.translation__exit:focus-visible {
-  color: var(--ink);
+  min-height: var(--control-height);
 }
 
 /* The passage as it stands. It is the thing being asked about rather than the

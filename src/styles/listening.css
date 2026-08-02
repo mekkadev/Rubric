@@ -11,19 +11,26 @@
  * --baseline, every colour a token, nothing rounded, nothing raised, no rule
  * but the hairline that separates it from the text. */
 
-/* The sentence at the left, the words at the right, and on a window too narrow
- * to hold both the sentence gives up its line and the words keep theirs. The
- * row wraps by a whole baseline, so what falls to the second line still sits on
- * the grid. */
+/* The sentence at the left, the directions at the right, and on a window too
+ * narrow to hold both the sentence gives up its line and the directions keep
+ * theirs. The row wraps by a whole baseline, so what falls to the second line
+ * still sits on the grid.
+ *
+ * The directions are controls from components/ui.tsx now, so they are set on
+ * their middles rather than on a baseline a boxed word does not share, and the
+ * sentence is set with them. */
 .listening {
   grid-area: notes;
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: var(--baseline) calc(var(--baseline) * 2);
+  gap: calc(var(--baseline) * 1.5) calc(var(--baseline) * 2);
   margin-top: calc(var(--baseline) * 2);
-  padding-top: var(--baseline);
+  /* A baseline and a half of paper over a control two and a half deep, less the
+   * hairline that opens the block: the line stands four baselines high, which
+   * is two lines of the book it is at the foot of. */
+  padding-top: calc(var(--baseline) * 1.5 - 1px);
   border-top: 1px solid var(--rule);
   font-family: var(--family);
   user-select: none;
@@ -55,33 +62,28 @@
   color: var(--ink-muted);
 }
 
-/* The words. Narrower than they need, they wrap among themselves — never off
- * the page: Stop is the only way to end a reading, and a listener who cannot
- * see it has no way out at all. */
+/* The directions. Narrower than they need, they wrap among themselves — never
+ * off the page: Stop is the only way to end a reading, and a listener who
+ * cannot see it has no way out at all.
+ *
+ * The gap across is the space between two words and the gap down is a whole
+ * baseline, so a line that wraps still lands on the grid. Nothing here draws a
+ * boundary, a hover, a press or a focus ring: the controls bring their own. */
 .listening__actions {
   flex: 0 1 auto;
   display: flex;
   flex-wrap: wrap;
+  align-items: flex-end;
   justify-content: flex-end;
-  gap: var(--baseline) calc(var(--baseline) * 1.5);
+  gap: calc(var(--baseline) * 1.5) calc(var(--baseline) * 0.75);
 }
 
-.listening__action {
-  line-height: var(--baseline);
-  cursor: default;
-}
-
-.listening__action:hover {
-  color: var(--ink);
-}
-
-/* The speed, stated as a number between the two words that change it, and set
- * in tabular figures so it does not shift as it goes from 0.9 to 1.0. It is
- * not a control: it is what the two beside it are doing. */
-.listening__rate,
-.listening__aside {
-  line-height: var(--baseline);
-  cursor: default;
+/* The speed and the sleep are a Stepper and a Choice, which are blocks with a
+ * name over them rather than words in a row. They keep their own width and
+ * stand on the same bottom edge as the buttons beside them. */
+.listening__speed,
+.listening__sleep {
+  flex: 0 0 auto;
 }
 
 /* The sentence the voice is on, washed in ink at the strength of a thumb held

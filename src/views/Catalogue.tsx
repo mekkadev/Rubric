@@ -4,14 +4,21 @@
  * A publisher's list, not a shop: lines of type separated by hairlines, the
  * title, the author in italic, and at the right either the word for the format
  * on offer or a section mark for a row that leads to another list. Following a
- * row pushes onto a stack; the way back is a line of words that says where back
- * is. A book is fetched through the same importer the index uses, and says in
- * words what is happening to it. */
+ * row pushes onto a stack; the way back is a button that says where back is,
+ * because a reader who cannot see the way out of a feed they have gone three
+ * levels into has been trapped by the interface. A book is fetched through the
+ * same importer the index uses, and says in words what is happening to it.
+ *
+ * The library's controls, again (DESIGN §6b): the address is a search with the
+ * button that answers it beside it, every row that leads somewhere is a row
+ * that fills under the pointer, and the next page is a button that says what it
+ * is doing while it does it. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
 import { api } from "../lib/ipc";
 import { messageFrom } from "../components/Import";
+import { Button, Row, Search } from "../components/ui";
 import type { Catalogue as Feed, CatalogueEntry, Format } from "../types";
 import "../styles/catalogue.css";
 
@@ -110,6 +117,9 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
   const [next, setNext] = useState<string | null>(null);
   const [note, setNote] = useState("");
   const [moreNote, setMoreNote] = useState("");
+  /** A further page is being fetched, so the button that asked for it says so
+   * instead of standing there as though nothing had happened. */
+  const [fetchingMore, setFetchingMore] = useState(false);
   const [typed, setTyped] = useState("");
   const [arrivals, setArrivals] = useState<Record<string, Arrival>>({});
   const [selected, setSelected] = useState<string | null>(null);
@@ -148,6 +158,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
     setAppended([]);
     setNext(null);
     setMoreNote("");
+    setFetchingMore(false);
     if (!here) {
       setFeed(null);
       setNote("");
@@ -182,17 +193,19 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
     if (!next) return;
     const address = next;
     setNext(null);
-    setMoreNote("fetching the next page");
+    setFetchingMore(true);
+    setMoreNote("");
     api()
       .then((engine) => engine.catalogue(address))
       .then((fetched) => {
         setAppended((held) => [...held, ...fetched.entries]);
         setNext(fetched.next);
-        setMoreNote("");
+        setFetchingMore(false);
       })
       .catch((reason: unknown) => {
         // The page is still there to be asked for again.
         setNext(address);
+        setFetchingMore(false);
         setMoreNote(messageFrom(reason));
       });
   }, [next]);
@@ -277,9 +290,15 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // A control has already answered this keystroke; the list does not answer
+      // it a second time.
+      if (event.defaultPrevented) return;
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (target instanceof HTMLButtonElement && (event.key === "Enter" || event.key === " ")) {
+        return;
+      }
 
       if (event.key === "Escape") {
         event.preventDefault();
@@ -341,43 +360,48 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
   const hint = !here
     ? "Type an address and press Return."
     : "Type a word and press Return.";
+  /* The word on the button beside the field, which is the same word for the
+   * keystroke that does the same thing. */
+  const does = !here ? "Open it" : "Search";
+
+  /* Where back is, named. One level in, back is the list of catalogues and not
+   * the library — the button used to promise the library from there and take
+   * the reader somewhere else. */
+  const backWords =
+    stack.length === 0
+      ? "Back to the library"
+      : stack.length === 1
+        ? "Back to the catalogues"
+        : `Back to ${backTo ?? "the catalogues"}`;
 
   return (
     <main className="catalogue">
       <div className="catalogue-head">
         <span className="furniture">catalogues</span>
-        <button type="button" className="furniture catalogue-back" onClick={back}>
-          {stack.length === 0 ? "back to the library" : `back to ${backTo ?? "the library"}`}
-        </button>
+        <Button tone="secondary" onClick={back}>
+          {backWords}
+        </Button>
       </div>
 
       <h1 className="catalogue-name">{here?.title ?? "Catalogues"}</h1>
 
       {field && (
-        <form
-          className="catalogue-search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <input
+        <div className="catalogue-search">
+          <Search
             className="catalogue-field"
-            type="text"
+            aria-label={asks}
+            placeholder={!here ? "Paste a catalogue address" : asks}
             value={typed}
             spellCheck={false}
             autoComplete="off"
-            placeholder={!here ? "Paste a catalogue address" : asks}
-            aria-label={asks}
             onChange={(event) => setTyped(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
-              event.preventDefault();
-              if (typed.length > 0) setTyped("");
-              else event.currentTarget.blur();
-            }}
+            onSubmit={submit}
+            onClear={typed.length > 0 ? () => setTyped("") : undefined}
           />
-        </form>
+          <Button tone="primary" onClick={submit} disabled={typed.trim().length === 0}>
+            {does}
+          </Button>
+        </div>
       )}
 
       {/* One line, whatever it is carrying: what is being fetched, what went
@@ -386,51 +410,69 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
 
       {emptied && <p className="catalogue-empty">Nothing in this one.</p>}
 
+      {/* Rows, not options of a listbox: a row here is a real target and the
+        * keyboard walks the list from the handler above. */}
       {rows.length > 0 && (
-        <ol
-          className="catalogue-list"
-          role="listbox"
-          aria-label={here?.title ?? "Catalogues"}
-          tabIndex={0}
-          aria-activedescendant={selected ? domId(selected) : undefined}
-        >
-          {rows.map((row) => (
-            <li
-              key={row.key}
-              id={domId(row.key)}
-              className="catalogue-row"
-              role="option"
-              aria-selected={selected === row.key}
-              aria-label={[row.title, row.aside, row.markWords].filter(Boolean).join(", ")}
-              data-selected={selected === row.key || undefined}
-              data-inert={row.run ? undefined : true}
-              onMouseEnter={() => setHovered(row.key)}
-              onMouseLeave={() => setHovered((held) => (held === row.key ? null : held))}
-              onClick={() => {
-                setSelected(row.key);
-                row.run?.();
-              }}
-            >
-              <span className="catalogue-title">{row.title}</span>
-              <span className="catalogue-aside" data-plain={row.plain || undefined}>
-                {row.aside}
-              </span>
-              <span className={row.word ? "catalogue-mark furniture" : "catalogue-mark"}>
-                {row.mark}
-              </span>
-              {row.state && <span className="catalogue-state">{row.state}</span>}
-              {row.summary && revealed === row.key && (
-                <span className="catalogue-summary">{row.summary}</span>
-              )}
-            </li>
-          ))}
+        <ol className="catalogue-list" aria-label={here?.title ?? "Catalogues"}>
+          {rows.map((row) => {
+            const run = row.run;
+            return (
+              <li
+                key={row.key}
+                id={domId(row.key)}
+                className="catalogue-row"
+                data-inert={run ? undefined : true}
+                onMouseEnter={() => setHovered(row.key)}
+                onMouseLeave={() => setHovered((held) => (held === row.key ? null : held))}
+              >
+                <Row
+                  title={
+                    <span className="catalogue-line">
+                      <span className="catalogue-title">{row.title}</span>
+                      <span className="catalogue-aside" data-plain={row.plain || undefined}>
+                        {row.aside}
+                      </span>
+                    </span>
+                  }
+                  note={row.state ?? undefined}
+                  value={
+                    row.mark ? (
+                      <span className={row.word ? "catalogue-mark furniture" : "catalogue-mark"}>
+                        {row.mark}
+                      </span>
+                    ) : undefined
+                  }
+                  selected={selected === row.key}
+                  label={[row.title, row.aside, row.markWords].filter(Boolean).join(", ")}
+                  onSelect={
+                    run
+                      ? () => {
+                          setSelected(row.key);
+                          run();
+                        }
+                      : undefined
+                  }
+                />
+                {row.summary && revealed === row.key && (
+                  <span className="catalogue-summary">{row.summary}</span>
+                )}
+              </li>
+            );
+          })}
         </ol>
       )}
 
-      {next && (
-        <button type="button" className="furniture catalogue-more" onClick={fetchMore}>
-          the next page
-        </button>
+      {(next || fetchingMore) && (
+        <div className="catalogue-foot">
+          <Button
+            tone="secondary"
+            busy={fetchingMore}
+            busyLabel="Fetching the next page"
+            onClick={fetchMore}
+          >
+            The next page
+          </Button>
+        </div>
       )}
       {moreNote && <p className="catalogue-note">{moreNote}</p>}
     </main>

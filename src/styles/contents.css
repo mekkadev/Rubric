@@ -2,9 +2,17 @@
  *
  * It is set as a book sets its contents: the cover and the title at the head,
  * then the chapters in the reading face at index size, each with its folio at
- * the right and a leader between. Nothing here is a row in a list — there is
- * no background of its own, no shadow but the cover's, no corner radius, and
- * the only thing dividing it from the page is one hairline. DESIGN §5b, §6.
+ * the right and a leader between. There is no background of its own, no shadow
+ * but the cover's, and the only thing dividing the column from the page is one
+ * hairline. DESIGN §5b, §6.
+ *
+ * Each chapter is a Row from components/ui.tsx, so the whole width of the
+ * column is one target and it fills under the pointer — DESIGN §6b. What this
+ * file does is set those rows as a contents page rather than as a list: the
+ * reading face at index size, the leader of dots inside the row's own title,
+ * the folio in furniture figures at the trailing edge, and the chapter in hand
+ * in the vermilion, which is the reader's place in the book and the only thing
+ * on this page the accent is allowed to mark.
  *
  * Every vertical measure is a multiple of --baseline; every colour, size and
  * face comes from tokens.css. */
@@ -98,28 +106,39 @@
   padding-inline-start: var(--baseline);
 }
 
-.contents__line {
+/* A row of the contents. It is pulled out to the column's own text edge so the
+ * fill it takes under the pointer reads as the width of the line rather than as
+ * a box drawn inside it; the row's own inline padding then puts the type back
+ * where a contents page sets it. */
+.contents__row {
+  margin-inline: calc(var(--baseline) * -0.75);
+}
+
+/* The reading face, at the size the column is set in. The control vocabulary
+ * sets its rows in the interface face, which is right everywhere except here:
+ * a contents page is part of the book. DESIGN §5b. */
+.contents__row .ui-row__lead {
+  font-family: var(--family-reading);
+  font-size: inherit;
+}
+
+/* The name, the leader and the folio on one line. The row's own text block is
+ * given the width so the leader has something to run across. */
+.contents__row .ui-row__text {
+  flex: 1 1 auto;
+}
+
+.contents__row .ui-row__title {
   display: flex;
   align-items: baseline;
   gap: calc(var(--baseline) * 0.5);
-  width: 100%;
-  text-align: start;
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  color: var(--ink);
+  line-height: calc(var(--baseline) * 1.5);
 }
 
 .contents__name {
   min-width: 0;
   overflow-wrap: break-word;
   text-wrap: pretty;
-}
-
-.contents__line:hover .contents__name {
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
-  text-decoration-thickness: from-font;
 }
 
 /* The leader: a run of dots between the chapter and its folio, sitting on the
@@ -134,9 +153,9 @@
 }
 
 /* Folios are furniture: interface face, tabular figures, muted ink. They never
- * shift as they change. DESIGN §4, §10.12. */
-.contents__folio {
-  flex: 0 0 auto;
+ * shift as they change. DESIGN §4, §10.12. The row sets them at the trailing
+ * edge already; this is what they are set in. */
+.contents__row .ui-row__value {
   min-width: 3ch;
   font-family: var(--family);
   font-size: var(--size-folio);
@@ -146,9 +165,13 @@
 }
 
 /* The chapter in hand. This is where the reader is, which is a trace of the
- * reader, and it is the only vermilion on this page. DESIGN §3. */
-.contents__line[data-here],
-.contents__line[data-here] .contents__folio {
+ * reader, and it is the only vermilion on this page. DESIGN §3.
+ *
+ * The vocabulary already sets a chosen row in the heavier weight; the accent
+ * joins it rather than replacing it, so the reader's place is said twice — in
+ * weight and in colour — and does not depend on seeing the red. */
+.contents__row[data-selected] .ui-row__title,
+.contents__row[data-selected] .ui-row__value {
   color: var(--rubric);
 }
 
@@ -168,13 +191,12 @@
 
 /* A kept place is a line of the words the page began with, so it is set
  * smaller and quieter than a chapter: the contents proper come first. */
-.contents__line--place {
+.contents__row--place .ui-row__lead {
   font-size: var(--size-marginalia);
-  line-height: calc(var(--baseline) * 1.5);
   color: var(--ink-muted);
 }
 
-.contents__line--place:hover {
+.contents__row--place .ui-row__lead:hover {
   color: var(--ink);
 }
 

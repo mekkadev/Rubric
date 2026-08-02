@@ -30,20 +30,19 @@
   grid-column: 2;
 }
 
+/* The heading and the one control on the page. The row is as tall as a control,
+ * which is two and a half baselines, so the prose beneath it still lands on the
+ * grid. */
 .log__head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: calc(var(--baseline) * 2);
-  min-height: var(--baseline);
+  min-height: var(--control-height);
 }
 
 .log__title {
   margin: 0;
-}
-
-.log__exit:hover {
-  color: var(--ink);
 }
 
 .log__prose {

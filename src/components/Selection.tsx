@@ -1,15 +1,29 @@
 /* What a selected passage offers.
  *
- * One line of type on paper, set beside the passage and never over it: the four
- * inks the reader may mark in, then the words MARK · NOTE · COPY · LOOK UP ·
- * TRANSLATE · READ ALOUD. Not nine icons — a word is unambiguous, translatable
- * and searchable, and no one has to learn what a glyph meant to a designer
- * (DESIGN §9, §11).
+ * One line of controls on paper, set beside the passage and never over it: the
+ * four inks the reader may mark in, as a set of chips, then Mark, Note, Copy,
+ * Look up, Translate and Read aloud as quiet buttons. Not nine icons — a word
+ * is unambiguous, translatable and searchable, and no one has to learn what a
+ * glyph meant to a designer (DESIGN §9, §11).
  *
- * The inks come first because choosing one is also marking in it: a reader who
- * wants vermilion presses MARK, and a reader who wants ochre presses the ochre
- * block. The block they press becomes the ink the next mark is made in, through
- * settings.ink, so the choice is made once and then forgotten about.
+ * This line is where a boundary matters most in the whole application, because
+ * it is the one surface that stands over the prose. Six words in the muted ink
+ * on a sheet of the same paper the book is set on is a sentence, and it was
+ * read as one. Everything here is now a control from components/ui.tsx: the
+ * inks are a Choice, where the ink in hand is a filled chip rather than a
+ * darker word, and the six actions are quiet Buttons with a hairline apiece.
+ * DESIGN §6b.
+ *
+ * The inks are named rather than shown as four blocks of pigment. The four
+ * marker inks and the vermilion belong to the reader's own marks, and a control
+ * — a chip, chosen or not — is not one of the reader's marks (DESIGN §3,
+ * §10.2, §10.14). The names are the pigments' own, which is what a scribe would
+ * have called for anyway.
+ *
+ * Choosing an ink is also marking in it: a reader who wants vermilion presses
+ * Mark, and a reader who wants ochre presses the Ochre chip. The chip they
+ * press becomes the ink the next mark is made in, through settings.ink, so the
+ * choice is made once and then forgotten about.
  *
  * Everything here is reachable from the keyboard while the selection stands:
  * the first letter of each word runs it, 1–4 mark in each ink, the arrow keys
@@ -33,7 +47,12 @@ import { api } from "../lib/ipc";
 import { INKS, type MarkerInk } from "../types";
 import type { Selected } from "./Paginator";
 import { Translation } from "./Translation";
+import { Button, Choice } from "./ui";
 import "../styles/selection.css";
+
+/** The four pigments, as the chips name them. Their order is the order the
+ * digits 1–4 pick them in. */
+const INK_CHIPS = INKS.map((ink) => ({ value: ink.key, label: ink.name }));
 
 /** Used only if the document has no `--baseline`, which never happens outside
  * a test renderer. Mirrors tokens.css. */
@@ -261,11 +280,11 @@ export function Selection({
    *
    * It has to land on a whole line of the column. `selected.y` is the foot of
    * the passage's last line, which is exactly where the next line of type
-   * begins, and the line is one leading deep (selection.css holds its border
-   * box to two baselines). Setting it half a leading lower, as it was, cuts two
-   * lines of prose in half instead of covering one: the reader was left with
-   * the tops of one line showing above the paper and the tails of the next
-   * below it.
+   * begins, and the line is two leadings deep now that it holds controls rather
+   * than words (selection.css holds its border box to four baselines). Setting
+   * it half a leading lower, as it was, cuts two lines of prose in half instead
+   * of covering whole ones: the reader was left with the tops of one line
+   * showing above the paper and the tails of the next below it.
    *
    * The width is measured rather than guessed, being the width of six words in
    * the reader's own language. */
@@ -310,36 +329,28 @@ export function Selection({
       onPointerDown={(event) => event.preventDefault()}
       onPointerUp={(event) => event.stopPropagation()}
     >
-      <span className="selection__inks">
-        {INKS.map((ink, index) => (
-          <button
-            key={ink.key}
-            type="button"
-            className="selection__ink"
-            data-ink={ink.key}
-            aria-label={`Mark in ${ink.name.toLowerCase()}`}
-            aria-current={ink.key === settings.ink ? "true" : undefined}
-            aria-keyshortcuts={String(index + 1)}
-            tabIndex={index === at ? 0 : -1}
-            onFocus={() => setAt(index)}
-            onClick={() => pick(ink.key)}
-          />
-        ))}
-      </span>
+      {/* The ink in hand is the filled chip. Pressing one marks the passage in
+        * that ink and keeps it as the ink the next mark is made in. */}
+      <Choice
+        className="selection__inks"
+        label="Mark in"
+        value={settings.ink}
+        options={INK_CHIPS}
+        onChange={pick}
+      />
 
       {actions.map((action, index) => (
-        <button
+        <Button
           key={action.key}
-          type="button"
-          className="selection__action furniture"
-          aria-label={action.word}
+          tone="quiet"
+          className="selection__action"
           aria-keyshortcuts={action.key.toUpperCase()}
           tabIndex={INKS.length + index === at ? 0 : -1}
           onFocus={() => setAt(INKS.length + index)}
           onClick={action.run}
         >
           {action.word}
-        </button>
+        </Button>
       ))}
     </div>
   );

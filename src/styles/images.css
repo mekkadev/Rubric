@@ -128,13 +128,15 @@
   align-items: center;
   justify-content: space-between;
   gap: calc(var(--baseline) * 2);
-  /* Three baselines of line, and the hairline above them. The rule is drawn on
-   * the boundary and is not part of the rhythm, so it is added to the height
-   * rather than taken out of it. */
-  height: calc(var(--baseline) * 3 + 1px);
+  /* Four baselines of line, and the hairline above them. It was three while the
+   * line held bare words; it holds controls now, and a control is two and a half
+   * baselines that needs room to stand in. The rule is drawn on the boundary and
+   * is not part of the rhythm, so it is added to the height rather than taken
+   * out of it. */
+  height: calc(var(--baseline) * 4 + 1px);
   border-top: 1px solid var(--rule);
   font-size: var(--size-folio);
-  line-height: calc(var(--baseline) * 3);
+  line-height: var(--baseline);
   letter-spacing: 0.04em;
   color: var(--ink-muted);
   user-select: none;
@@ -143,41 +145,22 @@
 .comic__group {
   display: inline-flex;
   align-items: center;
-  gap: calc(var(--baseline) * 1.5);
+  gap: var(--control-gap);
 }
 
 .comic__of {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--baseline) * 0.5);
   white-space: nowrap;
 }
 
-.comic__action {
-  font: inherit;
-  letter-spacing: inherit;
-  color: var(--ink);
-  white-space: nowrap;
-}
-
-.comic__action:disabled {
-  color: var(--ink-muted);
-}
-
-.comic__action:not(:disabled):hover {
-  text-decoration: underline;
-  text-underline-offset: 0.25em;
-}
-
+/* The field keeps the vocabulary's ground, hairline, radius and focus ring —
+ * it carries `ui-field__input` — and sets only its own width, since a page
+ * number is four figures at the most. */
 .comic__number {
-  font: inherit;
-  /* The shorthand above takes the bar's leading with it, which would make the
-   * field taller than the line it sits in. */
-  line-height: calc(var(--baseline) * 2);
-  letter-spacing: inherit;
-  color: var(--ink);
-  background: none;
-  border: none;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: 0;
-  width: calc(var(--baseline) * 2.5);
+  width: calc(var(--baseline) * 4.5);
+  padding-inline: calc(var(--baseline) * 0.5);
   text-align: center;
+  letter-spacing: inherit;
 }

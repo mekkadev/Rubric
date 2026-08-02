@@ -31,6 +31,7 @@ import {
 } from "react";
 import { useShell } from "../App";
 import { api } from "../lib/ipc";
+import { Button, Toggle } from "./ui";
 import "../styles/images.css";
 
 /** Pages kept unpacked ahead of the one in view, and behind it. */
@@ -502,26 +503,26 @@ export function ImagePages({
       {controls && (
         <div className="comic__bar">
           <span className="comic__group">
-            <button
-              className="comic__action"
+            <Button
+              tone="quiet"
               onClick={() => turn(-1)}
               disabled={phase !== "ready" || left <= 0}
             >
               Previous page
-            </button>
-            <button
-              className="comic__action"
+            </Button>
+            <Button
+              tone="quiet"
               onClick={() => turn(1)}
               disabled={phase !== "ready" || left + span >= count}
             >
               Next page
-            </button>
+            </Button>
           </span>
 
           <span className="comic__of">
             Page{" "}
             <input
-              className="comic__number tnum"
+              className="ui-field__input comic__number tnum"
               value={typed}
               inputMode="numeric"
               aria-label="Page number"
@@ -533,14 +534,16 @@ export function ImagePages({
             of <span className="tnum">{count || "—"}</span>
           </span>
 
+          {/* The same setting as the reading page's spread, and it says the
+            * same two words, so a reader who has met one has met both. */}
           <span className="comic__group">
-            <button
-              className="comic__action"
-              onClick={() => setChosenSpread(!spread)}
+            <Toggle
+              label="Spread"
+              words={["one page", "two pages"]}
+              checked={spread}
               disabled={phase !== "ready" || count < 2}
-            >
-              {spread ? "Show one page" : "Show two pages"}
-            </button>
+              onChange={setChosenSpread}
+            />
           </span>
         </div>
       )}

@@ -18,14 +18,21 @@
  * A book that has been read aloud says so under its own line, in the furniture
  * the rest of the apparatus is set in: how long the audiobook runs, or how far
  * a rendering still under way has got. It is the same second line a publisher's
- * catalogue gives an entry for its binding and its price — part of the entry,
- * ruled under with it rather than from it — and the word at its end is the way
- * into the studio for that book. */
+ * catalogue gives an entry for its binding and its price, and the control at
+ * the end of the line is the way into the studio for that book.
+ *
+ * Everything on this page that can be pressed is now drawn as an object that
+ * can be pressed (DESIGN §6b): the four doors are buttons, the order is a set
+ * of chips with the one in hand filled, the address takes a button beside it,
+ * and each book is a row that fills its whole width under the pointer. Nothing
+ * here is a bare word in ink any more — that was tested for three versions and
+ * a reader could not tell what was pressable. */
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
 import { api, type Api } from "../lib/ipc";
 import type { BookSummary, NarrationStatus } from "../types";
+import { Button, Choice, Search } from "../components/ui";
 import { Entry } from "../components/Entry";
 import { Import, messageFrom, useImport, type PendingImport } from "../components/Import";
 import { Quotations, type QuotationChapter } from "../components/Quotations";
@@ -35,11 +42,11 @@ import "../styles/index.css";
 
 type Order = "added" | "read" | "author" | "title";
 
-const ORDERS: readonly { key: Order; words: string }[] = [
-  { key: "added", words: "recently added" },
-  { key: "read", words: "recently read" },
-  { key: "author", words: "author" },
-  { key: "title", words: "title" },
+const ORDERS: readonly { value: Order; label: string }[] = [
+  { value: "added", label: "recently added" },
+  { value: "read", label: "recently read" },
+  { value: "author", label: "author" },
+  { value: "title", label: "title" },
 ];
 
 /** The places that are not a book. */
@@ -170,77 +177,6 @@ function narration(status: NarrationStatus | undefined): string {
     case "none":
       return "";
   }
-}
-
-/* The second line of an entry, and the rule that makes it part of the entry
- * rather than a line under it. A book's row already carries a hairline; the
- * hairline moves below the pair, so the reader sees one entry of two lines and
- * not two entries.
- *
- * These rules are here rather than in src/styles/index.css because this file is
- * the only thing that sets this line. Every value is a token, every vertical
- * dimension a whole baseline. */
-const AUDIO_CSS = `
-.index-list .entry:has(+ .index-audio) {
-  border-bottom: none;
-}
-
-.index-audio {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 calc(var(--baseline) * 2);
-  padding-bottom: var(--baseline);
-  border-bottom: 1px solid var(--rule);
-  line-height: var(--baseline);
-}
-
-/* The pair is one entry, so what marks the first line marks the second. */
-.entry:hover + .index-audio {
-  background: var(--surface);
-}
-
-.entry[data-chosen] + .index-audio {
-  background: var(--ink-faint);
-}
-
-.index-audio__word:hover {
-  color: var(--ink);
-}
-`;
-
-/** The second line of an entry: what this book has been read aloud into, and
- * the way into the studio where that is decided.
- *
- * The statement is there only when there is one — most of a library has never
- * been read aloud and has nothing to say about it. The word is always there,
- * because a book that has never been read aloud is exactly the book whose
- * reader is looking for the way to have it read. */
-function Audiobook({
-  status,
-  onOpen,
-}: {
-  status: NarrationStatus | undefined;
-  onOpen: () => void;
-}) {
-  const said = narration(status);
-  return (
-    <li className="index-audio" role="presentation">
-      {said && <span className="furniture index-audio__words tnum">{said}</span>}
-      <button
-        type="button"
-        className="furniture index-audio__word"
-        onClick={(event) => {
-          // The entry above answers a click by opening the book. This word is
-          // about the book without being the book.
-          event.stopPropagation();
-          onOpen();
-        }}
-      >
-        Audiobook
-      </button>
-    </li>
-  );
 }
 
 export function Index({ onDoor }: IndexProps) {
@@ -523,16 +459,14 @@ export function Index({ onDoor }: IndexProps) {
     const onKey = (event: KeyboardEvent) => {
       // A room is in front and owns the keyboard while it is.
       if (room !== null) return;
+      // A control has already answered this keystroke — a chip moving the
+      // choice along, a field clearing itself. The list does not answer it a
+      // second time.
+      if (event.defaultPrevented) return;
       const target = event.target;
-      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-        if (event.key === "Escape" && target === field.current) {
-          setFilter("");
-          target.blur();
-        }
-        return;
-      }
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      // A focused word is already being pressed by the browser; the list must
+      // A focused control is already being pressed by the browser; the list must
       // not act on the same keystroke as well.
       if (target instanceof HTMLButtonElement && (event.key === "Enter" || event.key === " ")) {
         return;
@@ -636,8 +570,6 @@ export function Index({ onDoor }: IndexProps) {
 
   return (
     <main className="index">
-      <style>{AUDIO_CSS}</style>
-
       <div className="index-head">
         <span className="furniture">the library</span>
         {books.length > 0 && (
@@ -651,16 +583,14 @@ export function Index({ onDoor }: IndexProps) {
         )}
       </div>
 
+      {/* The four places in the application that are not a book. They were
+        * words on a line, and a word on a line is prose; they are buttons now,
+        * at the head of the page where a reader looks first. */}
       <nav className="index-doors" aria-label="The rest of Rubric">
         {DOORS.map((door) => (
-          <button
-            key={door.key}
-            type="button"
-            className="index-door"
-            onClick={() => enter(door.key)}
-          >
+          <Button key={door.key} tone="secondary" onClick={() => enter(door.key)}>
             {door.words}
-          </button>
+          </Button>
         ))}
       </nav>
 
@@ -669,34 +599,29 @@ export function Index({ onDoor }: IndexProps) {
       {notice && <p className="index-notice">{notice}</p>}
 
       {books.length > 1 && (
-        <input
-          ref={field}
-          className="index-filter"
-          type="text"
-          value={filter}
-          onChange={(event) => setFilter(event.target.value)}
-          placeholder="Narrow the list by title or author"
-          aria-label="Narrow the list by title or author"
-          spellCheck={false}
-          autoComplete="off"
-        />
-      )}
-
-      {books.length > 1 && (
-        <div className="index-sort">
-          <span className="furniture index-sort-label">in order of</span>
-          {ORDERS.map((choice) => (
-            <button
-              key={choice.key}
-              type="button"
-              className="furniture index-sort-word"
-              data-current={choice.key === order || undefined}
-              aria-pressed={choice.key === order}
-              onClick={() => setOrder(choice.key)}
-            >
-              {choice.words}
-            </button>
-          ))}
+        <div className="index-tools">
+          <Search
+            ref={field}
+            className="index-filter"
+            aria-label="Narrow the list by title or author"
+            placeholder="Narrow the list by title or author"
+            value={filter}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={(event) => setFilter(event.target.value)}
+            onClear={() => {
+              setFilter("");
+              field.current?.blur();
+            }}
+          />
+          <Choice
+            className="index-sort"
+            label="In order of"
+            showLabel
+            value={order}
+            options={ORDERS}
+            onChange={setOrder}
+          />
         </div>
       )}
 
@@ -708,43 +633,36 @@ export function Index({ onDoor }: IndexProps) {
         <p className="index-empty">No book here answers to “{filter.trim()}”.</p>
       )}
 
+      {/* A list of rows, each of them a real target, so no listbox role: an
+        * option of a listbox may not hold a control, and every book here holds
+        * the way into its own studio. The keyboard still walks the list — the
+        * handler above owns the arrows — and the row the keyboard is on says
+        * so with `aria-current`. */}
       {rows.length > 0 && (
-        <ol
-          className="index-list"
-          role="listbox"
-          aria-label="The library"
-          aria-multiselectable
-          tabIndex={0}
-          aria-activedescendant={cursor ? domId(cursor) : undefined}
-        >
+        <ol className="index-list" aria-label="The library">
           {rows.map((row) =>
             row.kind === "group" ? (
-              <li key={row.key} className="index-group furniture" role="presentation">
+              <li key={row.key} className="index-group furniture">
                 {row.words}
               </li>
             ) : row.kind === "book" ? (
-              <Fragment key={row.key}>
-                <Entry
-                  domId={domId(row.key)}
-                  title={row.book.title}
-                  authors={row.book.authors}
-                  format={row.book.format}
-                  chars={row.book.char_count}
-                  percent={row.book.progress?.percent ?? null}
-                  state={{ kind: "ready" }}
-                  chosen={chosen.includes(row.key)}
-                  current={cursor === row.key}
-                  cover={revealed === row.key ? covers[row.book.id] ?? null : null}
-                  onChoose={(mods) => choose(row.key, mods)}
-                  onHover={(over) => setHovered(over ? row.key : null)}
-                />
-                <Audiobook
-                  status={narrations[row.book.id]}
-                  onOpen={() =>
-                    go({ kind: "studio", bookId: row.book.id, from: "library" })
-                  }
-                />
-              </Fragment>
+              <Entry
+                key={row.key}
+                domId={domId(row.key)}
+                title={row.book.title}
+                authors={row.book.authors}
+                format={row.book.format}
+                chars={row.book.char_count}
+                percent={row.book.progress?.percent ?? null}
+                state={{ kind: "ready" }}
+                chosen={chosen.includes(row.key)}
+                current={cursor === row.key}
+                cover={revealed === row.key ? covers[row.book.id] ?? null : null}
+                aside={narration(narrations[row.book.id])}
+                onChoose={(mods) => choose(row.key, mods)}
+                onHover={(over) => setHovered(over ? row.key : null)}
+                onAudiobook={() => go({ kind: "studio", bookId: row.book.id, from: "library" })}
+              />
             ) : (
               <Entry
                 key={row.key}
@@ -760,7 +678,6 @@ export function Index({ onDoor }: IndexProps) {
                 chosen={false}
                 current={cursor === row.key}
                 cover={null}
-                onChoose={() => setCursor(row.key)}
                 onHover={(over) => setHovered(over ? row.key : null)}
                 onRetry={() => desk.retry(row.key)}
                 onDismiss={() => desk.dismiss(row.key)}
@@ -777,36 +694,30 @@ export function Index({ onDoor }: IndexProps) {
               <span className="index-question">
                 {question(chosenBooks.map((book) => book.title))}
               </span>
-              <button type="button" className="furniture index-word" onClick={removeChosen}>
-                remove
-              </button>
-              <button
-                type="button"
-                className="furniture index-word"
-                onClick={() => setAsking(false)}
-              >
-                keep
-              </button>
+              <span className="index-actions">
+                {/* Removing is not what this screen exists for, so it is not
+                  * the filled control: adding a book is. */}
+                <Button tone="secondary" onClick={removeChosen}>
+                  Remove
+                </Button>
+                <Button tone="quiet" onClick={() => setAsking(false)}>
+                  Keep
+                </Button>
+              </span>
             </>
           ) : chosen.length > 0 ? (
             <>
               <span className="furniture tnum">
                 {chosen.length === 1 ? "1 book chosen" : `${chosen.length} books chosen`}
               </span>
-              <button
-                type="button"
-                className="furniture index-word"
-                onClick={() => setAsking(true)}
-              >
-                remove
-              </button>
-              <button
-                type="button"
-                className="furniture index-word"
-                onClick={() => setChosen([])}
-              >
-                choose none
-              </button>
+              <span className="index-actions">
+                <Button tone="secondary" onClick={() => setAsking(true)}>
+                  Remove
+                </Button>
+                <Button tone="quiet" onClick={() => setChosen([])}>
+                  Choose none
+                </Button>
+              </span>
             </>
           ) : (
             <span className="index-hint">

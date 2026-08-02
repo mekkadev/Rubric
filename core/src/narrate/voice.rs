@@ -146,6 +146,129 @@ pub fn best_for<'a>(voices: &'a [Voice], lang: &str) -> Option<&'a Voice> {
         .map(|(_, voice)| voice)
 }
 
+/* ---- The voice a reader gets without choosing one ------------------------ */
+
+/// A voice, and why it was the one chosen.
+///
+/// The reason is a whole sentence because it is shown to the reader as one: a
+/// default that cannot say why it is the default is indistinguishable from an
+/// arbitrary one, and the reader's next question is always *why this voice*.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chosen {
+    pub voice: Voice,
+    /// Plain, specific, and true: "Svetlana reads Russian, and you have already
+    /// given ElevenLabs a key."
+    pub reason: String,
+}
+
+/// The voice a book is narrated in when the reader has chosen none.
+///
+/// The order is the order of quality a reader would find for themselves, and
+/// each step is a fact about this machine rather than a preference:
+///
+/// 1. **a cloud voice**, if one is on offer at all — [`crate::narrate::cloud`]
+///    lists a service's voices only when its key has been pasted, so a cloud
+///    voice being here *is* the key being here. These are the best readings
+///    this product can produce.
+/// 2. **a neural voice already downloaded**, which is free, offline, and very
+///    nearly as good.
+/// 3. **the best voice this Mac already has**, which every reader has and which
+///    needs nothing.
+/// 4. and, only if none of those exist for the language, **a neural voice that
+///    would have to be downloaded** — said plainly, because a voice that needs
+///    sixty megabytes is still a better answer than a reader being told the
+///    machine cannot read their book when it can.
+///
+/// Every step draws from voices that hold the book's language and no others.
+/// That filter is [`Voice::speaks`], it is applied to the candidates before any
+/// of the ordering above is considered, and it is applied again to the answer:
+/// **an English voice reading a Russian book is the worst thing this feature
+/// can do, and there is no path through this function that produces one.**
+/// A book with no language on it gets no voice, for the same reason — guessing
+/// is how a Russian chapter ends up read in English.
+pub fn default_for(voices: &[Voice], lang: &str) -> Option<Chosen> {
+    let language = language_name(lang);
+    let speaking: Vec<Voice> = voices
+        .iter()
+        .filter(|voice| voice.speaks(lang))
+        .cloned()
+        .collect();
+
+    let of_kind = |kind: VoiceKind, installed: bool| -> Vec<Voice> {
+        speaking
+            .iter()
+            .filter(|voice| {
+                voice.kind == kind
+                    && match voice.download {
+                        None => installed,
+                        Some(fetch) => fetch.installed == installed,
+                    }
+            })
+            .cloned()
+            .collect()
+    };
+
+    let steps: [(Vec<Voice>, &str); 4] = [
+        (
+            of_kind(VoiceKind::Cloud, true),
+            "reads {language}, and the service it belongs to already has your key.",
+        ),
+        (
+            of_kind(VoiceKind::Neural, true),
+            "reads {language}, is already on this Mac, and costs nothing to run.",
+        ),
+        (
+            of_kind(VoiceKind::System, true),
+            "reads {language} and is already installed on this Mac.",
+        ),
+        (
+            of_kind(VoiceKind::Neural, false),
+            "reads {language}. Nothing else here does, so it would have to be \
+             downloaded first.",
+        ),
+    ];
+
+    for (candidates, sentence) in steps {
+        let Some(voice) = best_for(&candidates, lang) else {
+            continue;
+        };
+        // The filter above already settled this. It is checked again because
+        // the cost of being wrong is a book read in the wrong language, and the
+        // cost of checking is one comparison.
+        if !voice.speaks(lang) {
+            continue;
+        }
+        return Some(Chosen {
+            reason: format!(
+                "{} {}",
+                voice.name,
+                sentence.replace("{language}", &language)
+            ),
+            voice: voice.clone(),
+        });
+    }
+    None
+}
+
+/// What to call a language in a sentence a reader reads.
+///
+/// The two this product is built around, and the handful its voices otherwise
+/// cover. Anything else is named by its tag, which is honest and is better than
+/// a wrong name.
+fn language_name(tag: &str) -> String {
+    match primary(tag).as_str() {
+        "en" => "English".to_string(),
+        "ru" => "Russian".to_string(),
+        "de" => "German".to_string(),
+        "fr" => "French".to_string(),
+        "es" => "Spanish".to_string(),
+        "it" => "Italian".to_string(),
+        "pl" => "Polish".to_string(),
+        "uk" => "Ukrainian".to_string(),
+        _ => tag.trim().to_string(),
+    }
+}
+
 /* ---- What comes back ---------------------------------------------------- */
 
 /// Signed 16-bit mono audio, at the rate the voice produced it.
@@ -690,6 +813,170 @@ mod tests {
             ),
         ];
         assert_eq!(best_for(&waiting, "ru").expect("a voice").id, "x");
+    }
+
+    fn kinded(id: &str, kind: VoiceKind, languages: &[&str], installed: Option<bool>) -> Voice {
+        Voice {
+            id: id.to_string(),
+            name: id.to_string(),
+            languages: languages.iter().map(|l| (*l).to_string()).collect(),
+            kind,
+            note: String::new(),
+            download: installed.map(|installed| Fetch {
+                bytes: 63_201_294,
+                installed,
+            }),
+        }
+    }
+
+    /// A machine with one of everything, in the order the settings sheet builds
+    /// it: system, then neural, then cloud.
+    fn everything() -> Vec<Voice> {
+        vec![
+            kinded("system:Samantha", VoiceKind::System, &["en-US"], None),
+            kinded("system:Milena", VoiceKind::System, &["ru-RU"], None),
+            kinded("neural:alan", VoiceKind::Neural, &["en-GB"], Some(true)),
+            kinded("neural:irina", VoiceKind::Neural, &["ru-RU"], Some(true)),
+            kinded("neural:ruslan", VoiceKind::Neural, &["ru-RU"], Some(false)),
+            kinded("cloud:aria", VoiceKind::Cloud, &["en-US"], None),
+            kinded("cloud:svetlana", VoiceKind::Cloud, &["ru-RU"], None),
+        ]
+    }
+
+    #[test]
+    fn the_default_voice_is_the_best_this_machine_has_for_the_book() {
+        let all = everything();
+
+        let russian = default_for(&all, "ru").expect("something reads Russian");
+        assert_eq!(
+            russian.voice.id, "cloud:svetlana",
+            "a key is here, so cloud"
+        );
+        assert!(russian.reason.contains("Russian"), "{}", russian.reason);
+        assert!(
+            russian.reason.starts_with("cloud:svetlana"),
+            "{}",
+            russian.reason
+        );
+
+        // No keys pasted: the downloaded neural voice, not the system one.
+        let offline: Vec<Voice> = all
+            .iter()
+            .filter(|voice| voice.kind != VoiceKind::Cloud)
+            .cloned()
+            .collect();
+        let chosen = default_for(&offline, "ru").expect("a voice");
+        assert_eq!(chosen.voice.id, "neural:irina");
+        assert!(
+            chosen.reason.contains("already on this Mac"),
+            "{}",
+            chosen.reason
+        );
+
+        // Nothing downloaded either: what the Mac came with.
+        let stock: Vec<Voice> = offline
+            .iter()
+            .filter(|voice| voice.kind == VoiceKind::System)
+            .cloned()
+            .collect();
+        assert_eq!(
+            default_for(&stock, "ru").expect("a voice").voice.id,
+            "system:Milena"
+        );
+
+        // And a machine with only a voice that must be fetched says so rather
+        // than pretending it cannot read the book.
+        let waiting = vec![kinded(
+            "neural:ruslan",
+            VoiceKind::Neural,
+            &["ru-RU"],
+            Some(false),
+        )];
+        let last = default_for(&waiting, "ru").expect("a voice");
+        assert_eq!(last.voice.id, "neural:ruslan");
+        assert!(last.reason.contains("downloaded first"), "{}", last.reason);
+    }
+
+    /// The one thing this function must never do, checked the way it would
+    /// actually fail: a machine full of English voices and a Russian book.
+    #[test]
+    fn the_default_for_a_russian_book_is_never_an_english_voice() {
+        let mostly_english = vec![
+            kinded("cloud:aria", VoiceKind::Cloud, &["en-US"], None),
+            kinded("cloud:guy", VoiceKind::Cloud, &["en-GB"], None),
+            kinded("system:Samantha", VoiceKind::System, &["en-US"], None),
+            kinded("system:Daniel", VoiceKind::System, &["en-GB"], None),
+            kinded("neural:alan", VoiceKind::Neural, &["en-GB"], Some(true)),
+            kinded("neural:amy", VoiceKind::Neural, &["en-US"], Some(true)),
+            kinded("neural:ruslan", VoiceKind::Neural, &["ru-RU"], Some(false)),
+        ];
+        let chosen = default_for(&mostly_english, "ru").expect("one voice reads Russian");
+        assert_eq!(chosen.voice.id, "neural:ruslan");
+        assert!(chosen.voice.speaks("ru"));
+
+        for tag in ["ru", "ru-RU", "RU", "ru_ru"] {
+            let chosen = default_for(&mostly_english, tag).expect("a Russian voice");
+            assert!(
+                chosen
+                    .voice
+                    .languages
+                    .iter()
+                    .all(|held| primary(held) == "ru"),
+                "{tag} chose {}",
+                chosen.voice.id
+            );
+        }
+
+        // With no Russian voice at all, nothing is offered. Silence is the
+        // right answer; an English voice reading Russian is not.
+        let english_only: Vec<Voice> = mostly_english
+            .iter()
+            .filter(|voice| voice.speaks("en"))
+            .cloned()
+            .collect();
+        assert!(default_for(&english_only, "ru").is_none());
+
+        // And a book whose language nobody wrote down gets no voice either.
+        assert!(default_for(&everything(), "").is_none());
+        assert!(default_for(&everything(), "   ").is_none());
+        assert!(default_for(&everything(), "de").is_none());
+        assert!(default_for(&[], "ru").is_none());
+    }
+
+    /// Whatever the machine holds, the answer speaks the book's language. The
+    /// shapes below are every combination of kind, region and installed state
+    /// that [`default_for`] can be handed.
+    #[test]
+    fn no_arrangement_of_voices_produces_one_that_cannot_read_the_book() {
+        let pool = [
+            kinded("a", VoiceKind::System, &["en-US"], None),
+            kinded("b", VoiceKind::System, &["ru-RU"], None),
+            kinded("c", VoiceKind::Neural, &["en-GB"], Some(true)),
+            kinded("d", VoiceKind::Neural, &["ru-RU"], Some(false)),
+            kinded("e", VoiceKind::Cloud, &["en-US", "ru-RU"], None),
+            kinded("f", VoiceKind::Cloud, &["en-US"], None),
+            kinded("g", VoiceKind::Neural, &[], Some(true)),
+            kinded("h", VoiceKind::System, &[""], None),
+        ];
+        for mask in 0..(1u32 << pool.len()) {
+            let voices: Vec<Voice> = pool
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| mask & (1 << at) != 0)
+                .map(|(_, voice)| voice.clone())
+                .collect();
+            for tag in ["ru", "ru-RU", "en", "en-GB", "de", ""] {
+                if let Some(chosen) = default_for(&voices, tag) {
+                    assert!(
+                        chosen.voice.speaks(tag),
+                        "{tag} chose {} out of {mask:b}",
+                        chosen.voice.id
+                    );
+                    assert!(chosen.reason.contains(&chosen.voice.name));
+                    assert!(chosen.reason.ends_with('.'), "{}", chosen.reason);
+                }
+            }
+        }
     }
 
     #[test]

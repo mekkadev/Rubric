@@ -67,12 +67,12 @@
   margin-inline-end: calc(var(--baseline) * 0.5);
 }
 
+/* The band's type sits on a baseline; the control beside it is a box two and a
+ * half baselines deep, so it is lifted onto the note's first line rather than
+ * hung from the grid line above it. */
 .footnote__close {
-  color: var(--ink-muted);
-}
-
-.footnote__close:hover {
-  color: var(--ink);
+  align-self: start;
+  margin-block-start: calc(var(--baseline) * -0.75);
 }
 
 /* ---- The ribbon --------------------------------------------------------- */
@@ -113,6 +113,13 @@
 
 .ribbon:hover .ribbon__band {
   background: var(--ink-muted);
+}
+
+/* Pressed, like every other control in the product: one pixel down. The band
+ * is a drawn object rather than a boxed word, so the four states are shown on
+ * the band itself; the focus ring comes from base.css and is drawn in ink. */
+.ribbon:active .ribbon__band {
+  transform: translateY(1px);
 }
 
 /* Kept: the reader put it there, so it is the one place a band of vermilion

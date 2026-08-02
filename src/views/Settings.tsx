@@ -8,11 +8,19 @@
  * view, because what is being set is the setting of that page. Change the size
  * and the book behind changes with it.
  *
- * The five groups are tabs across the head, set as page furniture, in words.
- * The proof under them is the reader's own current page where there is one and
- * the fixture prose where there is not. Everything below is a line of type with
- * its value at the right, adjusted by clicking it, dragging across it, or the
- * arrow keys.
+ * The five groups are chips across the head. The proof under them is the
+ * reader's own current page where there is one and the fixture prose where
+ * there is not. Everything below is a line of type — the name of a setting at
+ * the left, and at the right the control that sets it.
+ *
+ * That last part is what changed. For three versions the value at the right was
+ * a word: "two pages", "19 point", "in the outer margin", in ink against muted
+ * ink, and the reader was expected to work out that the word could be pressed,
+ * dragged and stepped through. It could not be worked out. DESIGN §6b is the
+ * answer, and every value on this sheet is now a Stepper, a Toggle or a Choice
+ * from components/ui.tsx — a boundary, four states, and nothing under two and a
+ * half baselines. Only the specimens keep a shape of their own, because a paper
+ * stock cannot be named in a chip.
  *
  * Every value goes through the shell, which persists it. */
 
@@ -26,7 +34,8 @@ import {
   type ReactNode,
 } from "react";
 import { useShell } from "../App";
-import { Control } from "../components/Control";
+import { SpecimenGroup, type SpecimenItem } from "../components/Control";
+import { Button, Choice, Group, Row, Stepper, Toggle } from "../components/ui";
 import { api } from "../lib/ipc";
 import {
   FACES,
@@ -76,6 +85,17 @@ const PLAIN_RATE = 200;
  * show. */
 const PROOF_CHARS = 900;
 
+/* When a set of chips stands at the right of a row and when it takes the width
+ * of the sheet under its own name. A value at the right of a line is short by
+ * definition — "Pages", "Ochre" — and four of those sit comfortably against the
+ * trailing edge. Three sentences, or thirty-six languages, do not: they wrap
+ * into a column of chips down the right-hand side with the name of the setting
+ * stranded beside them, which is no longer a row. Counted in characters rather
+ * than measured, because a layout that has to be measured before it can be
+ * drawn is a layout that flickers. */
+const CHIPS_IN_A_ROW = 4;
+const CHARACTERS_IN_A_ROW = 30;
+
 const SIZE = { min: 15, max: 28, step: 1 };
 const MEASURE = { min: 48, max: 86, step: 1 };
 const LEADING = { min: 1.35, max: 2.0, step: 0.05 };
@@ -92,27 +112,37 @@ const PAUSE_SENTENCE = { min: 0, max: 3_000, step: 50 };
 const PAUSE_PARAGRAPH = { min: 0, max: 5_000, step: 50 };
 const PAUSE_SECTION = { min: 0, max: 10_000, step: 100 };
 
-const FOOTNOTES: readonly { value: FootnoteSpeech; label: string }[] = [
-  { value: "skip", label: "left out" },
-  { value: "after", label: "read after the paragraph" },
-  { value: "inline", label: "read where the mark stands" },
+interface Option<T> {
+  value: T;
+  label: string;
+}
+
+const FOOTNOTES: readonly Option<FootnoteSpeech>[] = [
+  { value: "skip", label: "Left out" },
+  { value: "after", label: "After the paragraph" },
+  { value: "inline", label: "Where the mark stands" },
 ];
 
-const PARAGRAPH_SPACES: readonly { value: number; label: string }[] = [
-  { value: 0, label: "none, indented instead" },
-  { value: 0.5, label: "half a line" },
-  { value: 1, label: "a full line" },
+const PARAGRAPH_SPACES: readonly Option<number>[] = [
+  { value: 0, label: "Indented" },
+  { value: 0.5, label: "Half a line" },
+  { value: 1, label: "A full line" },
 ];
 
-const FLOWS: readonly { value: Flow; label: string }[] = [
-  { value: "page", label: "in pages, turned" },
-  { value: "scroll", label: "one running column" },
+const FLOWS: readonly Option<Flow>[] = [
+  { value: "page", label: "Pages" },
+  { value: "scroll", label: "One column" },
 ];
 
-const NOTES: readonly { value: NotesPlacement; label: string }[] = [
-  { value: "margin", label: "in the outer margin" },
-  { value: "inline", label: "in the text itself" },
+const NOTES: readonly Option<NotesPlacement>[] = [
+  { value: "margin", label: "The margin" },
+  { value: "inline", label: "The text" },
 ];
+
+const MARKER_INKS: readonly Option<MarkerInk>[] = INKS.map((ink) => ({
+  value: ink.key,
+  label: ink.name,
+}));
 
 /* The languages DeepL will translate into. They are written as BCP-47 tags,
  * which is what Settings.translateTo holds; the service's own codes (EN-GB,
@@ -131,13 +161,21 @@ const TRANSLATE_INTO: readonly string[] = [
 
 type Tab = "paper" | "type" | "setting" | "reading" | "speech";
 
-const TABS: readonly { key: Tab; name: string }[] = [
-  { key: "paper", name: "paper" },
-  { key: "type", name: "type" },
-  { key: "setting", name: "setting" },
-  { key: "reading", name: "reading" },
-  { key: "speech", name: "speech" },
+const TABS: readonly Option<Tab>[] = [
+  { value: "paper", label: "Paper" },
+  { value: "type", label: "Type" },
+  { value: "setting", label: "Setting" },
+  { value: "reading", label: "Reading" },
+  { value: "speech", label: "Speech" },
 ];
+
+const TAB_NAMES: Record<Tab, string> = {
+  paper: "Paper stock",
+  type: "Type",
+  setting: "How the text is set",
+  reading: "Reading",
+  speech: "Speech",
+};
 
 /* Which tab was last open. A sheet put down and picked up again is the same
  * sheet: it is not turned back to its first page in between. It is deliberately
@@ -246,163 +284,57 @@ function readTokens(): Tokens {
   return { stocks, faces };
 }
 
-interface SpecimenItem<T extends string> {
-  key: T;
-  name: string;
-  note: string;
-}
+/* ---- The two shapes a setting takes -------------------------------------- */
 
-interface SpecimenGroupProps<T extends string> {
-  label: string;
-  className: string;
-  items: readonly SpecimenItem<T>[];
-  value: T;
-  onPick: (key: T) => void;
-  /** The block above the name: what the specimen is a specimen of. */
-  render: (item: SpecimenItem<T>, selected: boolean) => ReactNode;
-  styleFor?: (item: SpecimenItem<T>) => CSSProperties | undefined;
-}
-
-/** A row of specimens, chosen the way a set of radio buttons is chosen: one
- * stop for the whole group, arrows to move within it. */
-function SpecimenGroup<T extends string>({
+/** A line of the sheet: the name at the left, the control that sets it at the
+ * right. Row draws no boundary of its own and nothing in it is pressable but
+ * the control — which is exactly right here, because the row is a label and the
+ * control is the thing. */
+function Setting({
   label,
-  className,
-  items,
-  value,
-  onPick,
-  render,
-  styleFor,
-}: SpecimenGroupProps<T>) {
-  const group = useRef<HTMLDivElement | null>(null);
-  const at = Math.max(
-    0,
-    items.findIndex((item) => item.key === value),
-  );
-
-  const move = (to: number) => {
-    const index = (to + items.length) % items.length;
-    const next = items[index];
-    if (!next) return;
-    onPick(next.key);
-    group.current?.querySelectorAll<HTMLElement>('[role="radio"]')[index]?.focus();
-  };
-
-  return (
-    <div
-      className={className}
-      role="radiogroup"
-      aria-label={label}
-      ref={group}
-      onKeyDown={(event) => {
-        switch (event.key) {
-          case "ArrowRight":
-          case "ArrowDown":
-            move(at + 1);
-            break;
-          case "ArrowLeft":
-          case "ArrowUp":
-            move(at - 1);
-            break;
-          case "Home":
-            move(0);
-            break;
-          case "End":
-            move(items.length - 1);
-            break;
-          default:
-            return;
-        }
-        event.preventDefault();
-      }}
-    >
-      {items.map((item, index) => {
-        const selected = index === at;
-        return (
-          <button
-            key={item.key}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            aria-label={`${item.name}, ${item.note}`}
-            className="specimen"
-            tabIndex={selected ? 0 : -1}
-            style={styleFor?.(item)}
-            onClick={() => onPick(item.key)}
-          >
-            {render(item, selected)}
-            <span className="specimen__name">{item.name}</span>
-            <span className="specimen__note">{item.note}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
+  note,
+  children,
+}: {
+  label: string;
+  note?: string;
+  children: ReactNode;
+}) {
+  return <Row title={label} note={note} trailing={children} />;
 }
 
-/** The four inks a mark may be made in, each name shown in its own wash. Set
- * as the value of a row, so it reads as one more line of the sheet. */
-function InkRow({ value, onPick }: { value: MarkerInk; onPick: (ink: MarkerInk) => void }) {
-  const group = useRef<HTMLSpanElement | null>(null);
-  const at = Math.max(
-    0,
-    INKS.findIndex((ink) => ink.key === value),
+interface PickProps<T> {
+  label: string;
+  note?: string;
+  value: T;
+  options: readonly Option<T>[];
+  onChange: (value: T) => void;
+}
+
+/** A choice among named options. A few short ones stand as chips at the right
+ * of their row like any other value; a long set takes the width of the sheet
+ * under its own name, because thirty-six languages ragged against a trailing
+ * edge is not a value, it is a paragraph. */
+function Pick<T extends string | number | null>({
+  label,
+  note,
+  value,
+  options,
+  onChange,
+}: PickProps<T>) {
+  const chips = (
+    <Choice<T> label={label} value={value} options={options} onChange={onChange} />
   );
-
-  const move = (to: number) => {
-    const index = (to + INKS.length) % INKS.length;
-    const next = INKS[index];
-    if (!next) return;
-    onPick(next.key);
-    group.current?.querySelectorAll<HTMLElement>('[role="radio"]')[index]?.focus();
-  };
-
+  const short =
+    options.length <= CHIPS_IN_A_ROW &&
+    options.reduce((sum, option) => sum + option.label.length, 0) <= CHARACTERS_IN_A_ROW;
+  if (short) {
+    return <Setting label={label} note={note}>{chips}</Setting>;
+  }
   return (
-    <div className="control control--inks" role="radiogroup" aria-label="Marking ink">
-      <span className="control__label">
-        Marking ink
-        <span className="control__note">the ink a new mark is made in</span>
-      </span>
-      <span
-        className="control__value control__value--inks"
-        ref={group}
-        onKeyDown={(event) => {
-          switch (event.key) {
-            case "ArrowRight":
-            case "ArrowDown":
-              move(at + 1);
-              break;
-            case "ArrowLeft":
-            case "ArrowUp":
-              move(at - 1);
-              break;
-            case "Home":
-              move(0);
-              break;
-            case "End":
-              move(INKS.length - 1);
-              break;
-            default:
-              return;
-          }
-          event.preventDefault();
-        }}
-      >
-        {INKS.map((ink, index) => (
-          <button
-            key={ink.key}
-            type="button"
-            role="radio"
-            aria-checked={index === at}
-            className="ink"
-            data-ink={ink.key}
-            tabIndex={index === at ? 0 : -1}
-            onClick={() => onPick(ink.key)}
-          >
-            <span className="ink__name">{ink.name}</span>
-          </button>
-        ))}
-      </span>
+    <div className="settings__wide">
+      <span className="furniture settings__name">{label}</span>
+      {note && <p className="settings__note">{note}</p>}
+      {chips}
     </div>
   );
 }
@@ -461,11 +393,18 @@ function useNarrationVoices(): Voice[] {
 
 const figures = new Intl.NumberFormat();
 
-/** A silence, as a row shows it. Milliseconds throughout rather than seconds
- * past a thousand: one unit does not shimmer as the value crosses it. */
+/** A silence, as the stepper's figure shows it. Milliseconds throughout rather
+ * than seconds past a thousand: one unit does not shimmer as the value crosses
+ * it. */
 function silence(value: number): string {
   const whole = Math.max(0, Math.round(value));
-  return whole === 0 ? "none" : `${figures.format(whole)} milliseconds`;
+  return whole === 0 ? "none" : figures.format(whole);
+}
+
+/** The same silence, said rather than set. */
+function spokenSilence(value: number): string {
+  const whole = Math.max(0, Math.round(value));
+  return whole === 0 ? "no pause" : `${figures.format(whole)} milliseconds`;
 }
 
 /** A voice by name, and what it wants before it can speak. A voice that has to
@@ -543,7 +482,6 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
   );
   const [speaking, setSpeaking] = useState(false);
   const sheet = useRef<HTMLElement | null>(null);
-  const tabs = useRef<HTMLDivElement | null>(null);
   const proof = usePageProof(bookId);
 
   useEffect(() => {
@@ -637,12 +575,9 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
    * the voice this Mac speaks with as the reader follows along: one is a file
    * made once and kept, the other is the synthesiser in the webview. They are
    * two settings in types.ts for that reason and two rows here. */
-  const renderingOptions = useMemo(() => {
-    const options: { value: string | null; label: string }[] = [
-      // Short enough to stand in the value column without wrapping; a value
-      // that breaks over two right-aligned lines rags down the middle of the
-      // sheet. What it is best *for* is the language, which the note says.
-      { value: null, label: "the best for the book" },
+  const renderingOptions = useMemo<Option<string | null>[]>(() => {
+    const options: Option<string | null>[] = [
+      { value: null, label: "Best for the book" },
       ...rendering.map((voice) => ({ value: voice.id, label: voiceName(voice) })),
     ];
     // A voice chosen on another machine, or one whose key has since been taken
@@ -654,9 +589,9 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     return options;
   }, [rendering, settings.voice]);
 
-  const voiceOptions = useMemo(() => {
-    const options = [
-      { value: null as string | null, label: "the system voice" },
+  const voiceOptions = useMemo<Option<string | null>[]>(() => {
+    const options: Option<string | null>[] = [
+      { value: null, label: "The system voice" },
       ...voices.map((voice) => ({ value: voice.voiceURI as string | null, label: voice.name })),
     ];
     // A voice chosen for another language, or on another machine, still has to
@@ -672,7 +607,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
    * and in that language's alphabetical order. A tag already chosen that the
    * list does not carry is added to it rather than silently reading as
    * whatever happens to be first. */
-  const languageOptions = useMemo(() => {
+  const languageOptions = useMemo<Option<string>[]>(() => {
     const tags = TRANSLATE_INTO.includes(settings.translateTo)
       ? TRANSLATE_INTO
       : [...TRANSLATE_INTO, settings.translateTo];
@@ -745,19 +680,6 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
       </span>
     ));
 
-  const moveTab = (to: number) => {
-    const index = (to + TABS.length) % TABS.length;
-    const next = TABS[index];
-    if (!next) return;
-    setTab(next.key);
-    tabs.current?.querySelectorAll<HTMLElement>('[role="tab"]')[index]?.focus();
-  };
-
-  const at = Math.max(
-    0,
-    TABS.findIndex((one) => one.key === tab),
-  );
-
   return (
     /* The sheet covers part of the window and the rest of the page stays in
      * view beside it. This catches what falls outside the sheet: a click there
@@ -786,53 +708,21 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
       >
         <div className="settings__head">
           <h1 className="furniture settings__title">settings</h1>
-          <button type="button" className="furniture settings__exit" onClick={leave}>
-            close
-          </button>
+          <Button tone="quiet" onClick={leave}>
+            Close
+          </Button>
         </div>
 
-        <div
-          className="settings__tabs"
-          role="tablist"
-          aria-label="Groups of settings"
-          ref={tabs}
-          onKeyDown={(event) => {
-            switch (event.key) {
-              case "ArrowRight":
-              case "ArrowDown":
-                moveTab(at + 1);
-                break;
-              case "ArrowLeft":
-              case "ArrowUp":
-                moveTab(at - 1);
-                break;
-              case "Home":
-                moveTab(0);
-                break;
-              case "End":
-                moveTab(TABS.length - 1);
-                break;
-              default:
-                return;
-            }
-            event.preventDefault();
-          }}
-        >
-          {TABS.map((one) => (
-            <button
-              key={one.key}
-              type="button"
-              role="tab"
-              id={`settings-tab-${one.key}`}
-              aria-selected={one.key === tab}
-              aria-controls={`settings-panel-${one.key}`}
-              tabIndex={one.key === tab ? 0 : -1}
-              className="furniture settings__tab"
-              onClick={() => setTab(one.key)}
-            >
-              {one.name}
-            </button>
-          ))}
+        {/* The five groups. Chips, because that is what a choice among several
+          * looks like everywhere else in the application now, and a tab is a
+          * choice among several. DESIGN §6b. */}
+        <div className="settings__tabs">
+          <Choice<Tab>
+            label="Groups of settings"
+            value={tab}
+            options={TABS}
+            onChange={setTab}
+          />
         </div>
 
         {/* Set with whatever is currently chosen, in the reader's own words
@@ -854,32 +744,24 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           ))}
         </div>
 
-        <div
-          className="settings__panel"
-          role="tabpanel"
-          id={`settings-panel-${tab}`}
-          aria-labelledby={`settings-tab-${tab}`}
-        >
+        <div className="settings__panel" role="group" aria-label={TAB_NAMES[tab]}>
           {tab === "paper" && (
             <SpecimenGroup<Stock>
               label="Paper stock"
               className="specimens"
               items={stockItems}
               value={settings.stock}
-              onPick={(stock) => update({ stock })}
-              render={(item, selected) => {
+              onChange={(stock) => update({ stock })}
+              render={(item, chosen) => {
                 const palette =
                   tokens.stocks[item.key === "auto" ? system : (item.key as ResolvedStock)];
                 return (
                   <span
                     className="specimen__block"
+                    data-chosen={chosen || undefined}
                     style={
                       palette
-                        ? {
-                            background: palette.paper,
-                            color: palette.ink,
-                            borderColor: selected ? palette.ink : palette.rule,
-                          }
+                        ? { background: palette.paper, color: palette.ink }
                         : undefined
                     }
                   >
@@ -913,7 +795,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
                 className="specimens specimens--faces"
                 items={FACES}
                 value={settings.face}
-                onPick={(face) => update({ face })}
+                onChange={(face) => update({ face })}
                 styleFor={(item) => ({ fontFamily: tokens.faces[item.key] })}
                 render={() => (
                   <span className="specimen__block specimen__block--face">
@@ -925,150 +807,158 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
                   </span>
                 )}
               />
-              <div className="controls">
-                <Control
-                  kind="number"
-                  label="Size"
-                  value={settings.size}
-                  min={SIZE.min}
-                  max={SIZE.max}
-                  step={SIZE.step}
-                  format={(value) => `${value} point`}
-                  onChange={(size) => update({ size })}
-                />
-                <Control
-                  kind="number"
-                  label="Measure"
-                  note="how wide the column of text runs"
-                  value={settings.measure}
-                  min={MEASURE.min}
-                  max={MEASURE.max}
-                  step={MEASURE.step}
-                  format={(value) => `${value} characters`}
-                  onChange={(measure) => update({ measure })}
-                />
-                <Control
-                  kind="number"
+              <Group>
+                <Setting label="Size" note="the size prose is set at">
+                  <Stepper
+                    label="Size"
+                    value={settings.size}
+                    min={SIZE.min}
+                    max={SIZE.max}
+                    step={SIZE.step}
+                    unit="px"
+                    less="Smaller"
+                    more="Larger"
+                    describe={(value) => `${value} pixels`}
+                    onChange={(size) => update({ size })}
+                  />
+                </Setting>
+                <Setting label="Measure" note="how wide the column of text runs">
+                  <Stepper
+                    label="Measure"
+                    value={settings.measure}
+                    min={MEASURE.min}
+                    max={MEASURE.max}
+                    step={MEASURE.step}
+                    less="Narrower"
+                    more="Wider"
+                    describe={(value) => `${value} characters`}
+                    onChange={(measure) => update({ measure })}
+                  />
+                </Setting>
+                <Setting
                   label="Leading"
                   note="the distance between lines, as a multiple of the size"
-                  value={settings.leading}
-                  min={LEADING.min}
-                  max={LEADING.max}
-                  step={LEADING.step}
-                  format={(value) => value.toFixed(2)}
-                  onChange={(leading) => update({ leading })}
-                />
-                <Control<number>
-                  kind="choice"
+                >
+                  <Stepper
+                    label="Leading"
+                    value={settings.leading}
+                    min={LEADING.min}
+                    max={LEADING.max}
+                    step={LEADING.step}
+                    less="Tighter"
+                    more="Looser"
+                    format={(value) => value.toFixed(2)}
+                    describe={(value) => `${value.toFixed(2)} times the size`}
+                    onChange={(leading) => update({ leading })}
+                  />
+                </Setting>
+                <Pick<number>
                   label="Space between paragraphs"
+                  note="a book indents or it spaces; it never does both"
                   value={settings.paragraphSpace}
                   options={PARAGRAPH_SPACES}
                   onChange={(paragraphSpace) => update({ paragraphSpace })}
                 />
-              </div>
+              </Group>
             </>
           )}
 
           {tab === "setting" && (
-            <div className="controls">
-              <Control
-                kind="switch"
-                label="Justified"
-                note="the value at the right is set as the text will be"
-                value={settings.justified}
-                labels={["ragged right", "flush left and right"]}
-                display={[
-                  <span className="settings__ragged">ragged right</span>,
-                  <span className="settings__justified">flush left and right</span>,
-                ]}
-                onChange={(justified) => update({ justified })}
-              />
-              <Control
-                kind="switch"
-                label="Hyphenated"
-                note="in the language of the book, not always English"
-                value={settings.hyphenate}
-                labels={["whole words only", "broken with a hyphen"]}
-                display={[
-                  <span className="settings__unbroken" lang="en">
-                    hyphenation
-                  </span>,
-                  /* The soft hyphen is a break the word carries with it, so the
-                   * example shows a hyphen even on an engine that ships no
-                   * hyphenation dictionary. Where there is one — WKWebView has
-                   * one — it is free to break the word at its own point instead. */
-                  <span className="settings__broken" lang="en">
-                    {"hyphen­ation"}
-                  </span>,
-                ]}
-                onChange={(hyphenate) => update({ hyphenate })}
-              />
-            </div>
+            <Group note="Both are shown in the proof above as they are set.">
+              <Setting label="Justified" note="flush at both edges, or ragged at the right">
+                <Toggle
+                  label="Justified"
+                  checked={settings.justified}
+                  words={["ragged right", "flush both edges"]}
+                  onChange={(justified) => update({ justified })}
+                />
+              </Setting>
+              <Setting label="Hyphenated" note="in the language of the book, not always English">
+                <Toggle
+                  label="Hyphenated"
+                  checked={settings.hyphenate}
+                  words={["whole words", "broken with a hyphen"]}
+                  onChange={(hyphenate) => update({ hyphenate })}
+                />
+              </Setting>
+            </Group>
           )}
 
           {tab === "reading" && (
-            <div className="controls">
-              <Control<Flow>
-                kind="choice"
+            <Group>
+              <Pick<Flow>
                 label="Flow"
+                note="turned in pages, or one running column"
                 value={settings.flow}
                 options={FLOWS}
                 onChange={(flow) => update({ flow })}
               />
-              <Control
-                kind="switch"
+              <Setting
                 label="Spread"
                 note="two pages and a gutter, on a window wide enough to hold them"
-                value={settings.spread}
-                labels={["one page", "two pages"]}
-                onChange={(spread) => update({ spread })}
-              />
-              <Control
-                kind="switch"
+              >
+                <Toggle
+                  label="Spread"
+                  checked={settings.spread}
+                  words={["one page", "two pages"]}
+                  onChange={(spread) => update({ spread })}
+                />
+              </Setting>
+              <Setting
                 label="Contents"
                 note="the chapters and their folios, along the edge of the page"
-                value={settings.contents}
-                labels={["put away", "along the edge"]}
-                onChange={(contents) => update({ contents })}
-              />
-              <Control<NotesPlacement>
-                kind="choice"
+              >
+                <Toggle
+                  label="Contents"
+                  checked={settings.contents}
+                  words={["put away", "along the edge"]}
+                  onChange={(contents) => update({ contents })}
+                />
+              </Setting>
+              <Pick<NotesPlacement>
                 label="Notes"
+                note="where your own marks are shown"
                 value={settings.notes}
                 options={NOTES}
                 onChange={(notes) => update({ notes })}
               />
-              <Control
-                kind="switch"
-                label="Click to turn the page"
-                note="the outer third of the page on each side"
-                value={settings.clickToTurn}
-                labels={["off", "on"]}
-                onChange={(clickToTurn) => update({ clickToTurn })}
+              <Setting label="Click to turn the page">
+                <Toggle
+                  label="Click to turn the page"
+                  checked={settings.clickToTurn}
+                  words={["never", "the outer thirds"]}
+                  onChange={(clickToTurn) => update({ clickToTurn })}
+                />
+              </Setting>
+              <Setting label="Hide the running head and folio">
+                <Toggle
+                  label="Hide the running head and folio"
+                  checked={settings.hideChrome}
+                  words={["never", "while reading"]}
+                  onChange={(hideChrome) => update({ hideChrome })}
+                />
+              </Setting>
+              <Pick<MarkerInk>
+                label="Marking ink"
+                note="the ink a new mark is made in; the proof above shows it"
+                value={settings.ink}
+                options={MARKER_INKS}
+                onChange={(ink) => update({ ink })}
               />
-              <Control
-                kind="switch"
-                label="Hide the running head and folio"
-                value={settings.hideChrome}
-                labels={["never", "while reading"]}
-                onChange={(hideChrome) => update({ hideChrome })}
-              />
-              <InkRow value={settings.ink} onPick={(ink) => update({ ink })} />
-              <Control<string>
-                kind="choice"
+              <Pick<string>
                 label="Translate into"
                 note="the language a passage is put into when one is asked for"
                 value={settings.translateTo}
                 options={languageOptions}
                 onChange={(translateTo) => update({ translateTo })}
               />
-            </div>
+            </Group>
           )}
 
           {/* Two voices and the preparation they share.
             *
-            * The first three rows are the synthesiser in the window, which
-            * speaks a book as the reader follows it. The rest belong to a book
+            * The first group is the synthesiser in the window, which speaks a
+            * book as the reader follows it. The second belongs to a book
             * rendered to audio in the studio: which voice it is read in, and
             * how the text is prepared for it — what a footnote does to a
             * reading, and the three silences.
@@ -1077,87 +967,111 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
             * the reader's own ear and hold for every book, which is what this
             * sheet is for; the studio decides one book at a time. */}
           {tab === "speech" && (
-            <div className="controls">
-              <Control
-                kind="number"
-                label="Rate"
-                note="how fast this Mac speaks while you read along"
-                value={settings.speechRate}
-                min={SPEECH_RATE.min}
-                max={SPEECH_RATE.max}
-                step={SPEECH_RATE.step}
-                format={(value) => `${value} words a minute`}
-                onChange={(speechRate) => update({ speechRate })}
-              />
-              <Control<string | null>
-                kind="choice"
-                label="Speaking voice"
-                note={
-                  voices.length > 0
-                    ? "the voices this Mac has for these languages"
-                    : "this Mac lists no voices"
-                }
-                value={settings.speechVoice}
-                options={voiceOptions}
-                onChange={(speechVoice) => update({ speechVoice })}
-              />
-              <button type="button" className="control control--action" onClick={readAloud}>
-                <span className="control__label">Hear the paragraph above</span>
-                <span className="control__value">{speaking ? "stop" : "read it aloud"}</span>
-              </button>
-              <Control<string | null>
-                kind="choice"
-                label="Narration voice"
-                note={
-                  rendering.length > 0
-                    ? "the voice a whole book is rendered in, in its own language; the studio is where one is fetched"
-                    : "no voice can render a book yet; the studio is where one is fetched"
-                }
-                value={settings.voice}
-                options={renderingOptions}
-                onChange={(voice) => update({ voice })}
-              />
-              <Control<FootnoteSpeech>
-                kind="choice"
-                label="Footnotes"
-                note="what the author's notes do to a reading aloud"
-                value={settings.footnoteSpeech}
-                options={FOOTNOTES}
-                onChange={(footnoteSpeech) => update({ footnoteSpeech })}
-              />
-              <Control
-                kind="number"
-                label="After a sentence"
-                note="the breath between one sentence and the next"
-                value={settings.pauseSentence}
-                min={PAUSE_SENTENCE.min}
-                max={PAUSE_SENTENCE.max}
-                step={PAUSE_SENTENCE.step}
-                format={silence}
-                onChange={(pauseSentence) => update({ pauseSentence })}
-              />
-              <Control
-                kind="number"
-                label="After a paragraph"
-                value={settings.pauseParagraph}
-                min={PAUSE_PARAGRAPH.min}
-                max={PAUSE_PARAGRAPH.max}
-                step={PAUSE_PARAGRAPH.step}
-                format={silence}
-                onChange={(pauseParagraph) => update({ pauseParagraph })}
-              />
-              <Control
-                kind="number"
-                label="After a section"
-                note="and before and after a heading, and at a scene break"
-                value={settings.pauseSection}
-                min={PAUSE_SECTION.min}
-                max={PAUSE_SECTION.max}
-                step={PAUSE_SECTION.step}
-                format={silence}
-                onChange={(pauseSection) => update({ pauseSection })}
-              />
-            </div>
+            <>
+              <Group title="While you read along">
+                <Setting
+                  label="Rate"
+                  note="how fast this Mac speaks, in words a minute"
+                >
+                  <Stepper
+                    label="Rate"
+                    value={settings.speechRate}
+                    min={SPEECH_RATE.min}
+                    max={SPEECH_RATE.max}
+                    step={SPEECH_RATE.step}
+                    less="Slower"
+                    more="Faster"
+                    describe={(value) => `${value} words a minute`}
+                    onChange={(speechRate) => update({ speechRate })}
+                  />
+                </Setting>
+                <Pick<string | null>
+                  label="Speaking voice"
+                  note={
+                    voices.length > 0
+                      ? "the voices this Mac has for these languages"
+                      : "this Mac lists no voices"
+                  }
+                  value={settings.speechVoice}
+                  options={voiceOptions}
+                  onChange={(speechVoice) => update({ speechVoice })}
+                />
+                <Setting label="Hear the paragraph above">
+                  <Button tone="secondary" onClick={readAloud}>
+                    {speaking ? "Stop" : "Read it aloud"}
+                  </Button>
+                </Setting>
+              </Group>
+
+              <Group title="A book rendered whole">
+                <Pick<string | null>
+                  label="Narration voice"
+                  note={
+                    rendering.length > 0
+                      ? "the voice a whole book is rendered in; the studio is where one is fetched"
+                      : "no voice can render a book yet; the studio is where one is fetched"
+                  }
+                  value={settings.voice}
+                  options={renderingOptions}
+                  onChange={(voice) => update({ voice })}
+                />
+                <Pick<FootnoteSpeech>
+                  label="Footnotes"
+                  note="what the author's notes do to a reading aloud"
+                  value={settings.footnoteSpeech}
+                  options={FOOTNOTES}
+                  onChange={(footnoteSpeech) => update({ footnoteSpeech })}
+                />
+                <Setting
+                  label="After a sentence"
+                  note="the breath between one sentence and the next, in milliseconds"
+                >
+                  <Stepper
+                    label="After a sentence"
+                    value={settings.pauseSentence}
+                    min={PAUSE_SENTENCE.min}
+                    max={PAUSE_SENTENCE.max}
+                    step={PAUSE_SENTENCE.step}
+                    less="Shorter"
+                    more="Longer"
+                    format={silence}
+                    describe={spokenSilence}
+                    onChange={(pauseSentence) => update({ pauseSentence })}
+                  />
+                </Setting>
+                <Setting label="After a paragraph" note="in milliseconds">
+                  <Stepper
+                    label="After a paragraph"
+                    value={settings.pauseParagraph}
+                    min={PAUSE_PARAGRAPH.min}
+                    max={PAUSE_PARAGRAPH.max}
+                    step={PAUSE_PARAGRAPH.step}
+                    less="Shorter"
+                    more="Longer"
+                    format={silence}
+                    describe={spokenSilence}
+                    onChange={(pauseParagraph) => update({ pauseParagraph })}
+                  />
+                </Setting>
+                <Setting
+                  label="After a section"
+                  note="and before and after a heading, and at a scene break"
+                >
+                  <Stepper
+                    label="After a section"
+                    value={settings.pauseSection}
+                    min={PAUSE_SECTION.min}
+                    max={PAUSE_SECTION.max}
+                    step={PAUSE_SECTION.step}
+                    less="Shorter"
+                    more="Longer"
+                    format={silence}
+                    describe={spokenSilence}
+                    onChange={(pauseSection) => update({ pauseSection })}
+                  />
+                </Setting>
+              </Group>
+            </>
           )}
         </div>
 

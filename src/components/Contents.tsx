@@ -3,8 +3,16 @@
  * A book's contents page, not a sidebar: the cover at the head with the title
  * and the author under it, then the chapters in the reading face at index
  * size, each with its folio and a leader of dots between. Where the book nests
- * its parts, the contents nest with it. There are no disclosure arrows, no
- * rows, no icons — DESIGN §5b, §9.
+ * its parts, the contents nest with it. There are no disclosure arrows and no
+ * icons — DESIGN §5b, §9.
+ *
+ * Each chapter is a Row from components/ui.tsx: the whole width of the column
+ * is one target and it fills under the pointer, which is what DESIGN §6b asks
+ * of a line that leads somewhere. It is still set as a contents page — the
+ * reading face, the leader of dots, the folio in furniture figures at the
+ * trailing edge — because a Row is a shape, not a look; what it brings is that
+ * the reader can see where the line begins and ends before they press it. The
+ * places kept below the chapters are the same.
  *
  * One thing here is vermilion: the chapter in hand. That is where the reader
  * is, which is a trace of the reader and the only thing on this page the
@@ -24,6 +32,7 @@ import { useShell } from "../App";
 import { api } from "../lib/ipc";
 import { jumpTo } from "../lib/jump";
 import type { BookManifest, Bookmark, TocEntry } from "../types";
+import { Row } from "./ui";
 import "../styles/contents.css";
 
 /** Characters a page of a reflowed book holds, near enough to reckon a folio
@@ -186,7 +195,7 @@ export function Contents({
   useEffect(() => {
     if (!drawn) return;
     const root = column.current;
-    const line = root?.querySelector<HTMLElement>("[data-here]");
+    const line = root?.querySelector<HTMLElement>("[data-selected]");
     if (!root || !line) return;
     const top = line.offsetTop;
     const foot = top + line.offsetHeight;
@@ -205,27 +214,30 @@ export function Contents({
   const title = manifest?.meta.title ?? "";
   const authors = manifest?.meta.authors ?? [];
 
+  /** The name and the leader that runs from it to the folio. The leader is the
+   * contents page's own furniture and it is drawn inside the row's title, so
+   * the row keeps one shape and the dots still end where the folio begins. */
+  const named = (title: string, leader: boolean) => (
+    <>
+      <span className="contents__name">{title}</span>
+      {leader && <span className="contents__leader" aria-hidden="true" />}
+    </>
+  );
+
   const draw = (list: Line[], depth: number) => (
     <ol className="contents__list" data-depth={depth}>
       {list.map((line) => {
         const folio = folioAt(line.chapter);
         return (
           <li className="contents__item" key={line.key}>
-            <button
-              type="button"
-              className="contents__line"
-              data-here={line.key === here || undefined}
-              aria-current={line.key === here ? "location" : undefined}
-              onClick={() => go(line.chapter, 0)}
-            >
-              <span className="contents__name">{line.title}</span>
-              {folio !== null && (
-                <>
-                  <span className="contents__leader" aria-hidden="true" />
-                  <span className="contents__folio tnum">{folio}</span>
-                </>
-              )}
-            </button>
+            <Row
+              className="contents__row"
+              label={line.title}
+              title={named(line.title, folio !== null)}
+              value={folio === null ? undefined : folio}
+              selected={line.key === here}
+              onSelect={() => go(line.chapter, 0)}
+            />
             {line.children.length > 0 && draw(line.children, depth + 1)}
           </li>
         );
@@ -257,23 +269,16 @@ export function Contents({
               const start = folioAt(place.chapter);
               const folio =
                 start === null ? null : start + Math.floor(place.offset / CHARS_PER_PAGE);
+              const words = place.label.trim() || nameOf(place.chapter);
               return (
                 <li className="contents__item" key={place.id}>
-                  <button
-                    type="button"
-                    className="contents__line contents__line--place"
-                    onClick={() => go(place.chapter, place.offset)}
-                  >
-                    <span className="contents__name">
-                      {place.label.trim() || nameOf(place.chapter)}
-                    </span>
-                    {folio !== null && (
-                      <>
-                        <span className="contents__leader" aria-hidden="true" />
-                        <span className="contents__folio tnum">{folio}</span>
-                      </>
-                    )}
-                  </button>
+                  <Row
+                    className="contents__row contents__row--place"
+                    label={words}
+                    title={named(words, folio !== null)}
+                    value={folio === null ? undefined : folio}
+                    onSelect={() => go(place.chapter, place.offset)}
+                  />
                 </li>
               );
             })}

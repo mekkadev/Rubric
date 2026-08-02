@@ -2,9 +2,14 @@
  *
  * A publisher's catalogue: lines of type separated by hairlines, set in a
  * column derived from the measure, with the outer margin left empty so a cover
- * can appear there without moving anything. The doors at the head are words on
- * a line of their own — nothing in this application is reached only by knowing
- * a key to press. */
+ * can appear there without moving anything.
+ *
+ * Everything pressable on this page comes from the control vocabulary
+ * (src/components/ui.tsx, DESIGN §6b) and is styled there — the doors, the
+ * order, the address, the rows. What is left here is the setting of the page
+ * around them: the column, the hairlines, the three short columns of apparatus
+ * at the right of an entry, and the cover in the outer margin. This file
+ * declares no boundary, no radius and no state of its own. */
 
 .index {
   --gutter: calc(var(--baseline) * 2);
@@ -15,13 +20,14 @@
   overflow-x: hidden;
   display: grid;
   /* Wide enough to hold a whole entry: a title of ordinary length, its author,
-   * and the three short columns of apparatus at the right. At 38rem the
-   * author's name was squeezed to an ellipsis by any title over about thirty
-   * characters. The outer margin keeps room for a cover — one board and a
+   * the three short columns of apparatus, and now the control at the end of the
+   * row as well. At 38rem the author's name was squeezed to an ellipsis by any
+   * title over about thirty characters; at 44rem the audiobook control took
+   * that room back. The outer margin keeps room for a cover — one board and a
    * gutter — so the reveal still has somewhere to happen. */
   grid-template-columns:
     minmax(var(--gutter), 1fr)
-    minmax(0, 44rem)
+    minmax(0, 52rem)
     minmax(calc(var(--cover-width) + var(--gutter) * 2), 1.618fr);
   align-content: start;
   padding-block: var(--page-inset-top) var(--page-inset-bottom);
@@ -41,117 +47,68 @@
 
 /* ---- The doors ------------------------------------------------------- */
 
-/* Set at the size of an index entry rather than at furniture size: these are
- * the four entrances most readers will ever use, and they have to be legible
- * without being looked for. */
+/* The four entrances most readers will ever use. They are buttons, they are
+ * always drawn, and nothing in this application is reached only by knowing a
+ * key to press. */
 .index-doors {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--gutter);
+  gap: calc(var(--baseline) * 0.5) var(--control-gap);
   margin-top: var(--baseline);
-  padding-bottom: calc(var(--baseline) * 0.5);
+  padding-bottom: var(--baseline);
   border-bottom: 1px solid var(--rule);
-}
-
-.index-door {
-  font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
-  color: var(--ink);
-}
-
-.index-door:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
-  text-decoration-thickness: from-font;
 }
 
 /* ---- Import ---------------------------------------------------------- */
 
+/* The address, the button that takes it, and the file panel, on one line. The
+ * line under the field — where a file may be dropped, what the panel is doing —
+ * is the field's own hint and is always there, so nothing moves. */
 .import {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--gutter);
-  align-items: baseline;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--control-gap);
+  align-items: start;
   margin-top: calc(var(--baseline) * 2);
 }
 
-.import-field,
-.index-filter {
-  font: inherit;
-  font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
-  color: var(--ink);
-  background: none;
-  appearance: none;
-  border: none;
-  border-bottom: 1px solid var(--rule);
-  border-radius: 0;
-  padding: 0 0 calc(var(--baseline) * 0.5);
-  min-width: 0;
+/* Too narrow for the three of them abreast: the address takes the whole line
+ * and the two controls stand under it, rather than the address being squeezed
+ * to a field nothing can be read in. */
+@media (max-width: 52rem) {
+  .import {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .import-address {
+    flex: 1 1 100%;
+  }
 }
 
-.import-field::placeholder,
-.index-filter::placeholder {
-  color: var(--ink-muted);
-  opacity: 1;
-}
-
-.import-field:focus,
-.import-field:focus-visible,
-.index-filter:focus,
-.index-filter:focus-visible {
-  outline: none;
-  border-bottom-color: var(--ink);
-}
-
-.import-panel {
-  color: var(--ink-muted);
-}
-
-.import-panel:hover {
-  color: var(--ink);
-}
-
-.import-note,
 .index-notice {
-  margin: calc(var(--baseline) * 0.5) 0 0;
+  margin: var(--baseline) 0 0;
   font-size: var(--size-marginalia);
   line-height: calc(var(--baseline) * 1.5);
   color: var(--ink-muted);
 }
 
-/* Always present, so a word about the drag or the panel moves nothing. */
-.import-note {
-  grid-column: 1 / -1;
-  min-height: calc(var(--baseline) * 1.5);
-}
-
 /* ---- Narrowing, and order -------------------------------------------- */
 
-.index-filter {
+.index-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--baseline) var(--gutter);
   margin-top: calc(var(--baseline) * 1.5);
-  width: 100%;
+}
+
+.index-filter {
+  flex: 1 1 20rem;
 }
 
 .index-sort {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 calc(var(--baseline) * 1.25);
-  margin-top: calc(var(--baseline) * 1.5);
-}
-
-.index-sort-label {
-  color: var(--ink-muted);
-}
-
-.index-sort-word {
-  color: var(--ink-muted);
-}
-
-.index-sort-word:hover,
-.index-sort-word[data-current] {
-  color: var(--ink);
+  flex: 0 1 auto;
 }
 
 /* ---- The list -------------------------------------------------------- */
@@ -169,37 +126,48 @@
   border-bottom: 1px solid var(--rule);
 }
 
+/* A row fills its whole width under the pointer, and the fill is the column
+ * itself: the type of an entry stands on the same left edge as the running head
+ * above it and the hairlines around it, so the list is still a set of lines of
+ * type and not a stack of boxes. */
+.entry .ui-row {
+  padding-inline: 0;
+}
+
 .entry {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
-  column-gap: var(--gutter);
-  align-items: baseline;
-  padding-block: calc(var(--baseline) * 0.5);
   border-bottom: 1px solid var(--rule);
   font-size: var(--size-entry);
-  line-height: calc(var(--baseline) * 2);
 }
 
-.entry:hover {
-  background: var(--surface);
-}
-
-/* Chosen for removal, and where the keyboard is: ink at reduced opacity and a
- * rule under the title. The vermilion belongs to the reader's marks in a book,
- * not to a state of this list. */
-.entry[data-chosen] {
+/* Chosen for removal: ink at reduced opacity, and it holds under the pointer so
+ * that a reader dragging across a run can still see what they have. The
+ * vermilion belongs to the reader's marks in a book, not to a state of this
+ * list. */
+.entry[data-chosen] .ui-row,
+.entry[data-chosen] .ui-row[data-leads]:hover {
   background: var(--ink-faint);
 }
 
+/* Where the keyboard is. */
 .entry[data-current] .entry-title {
   text-decoration: underline;
   text-underline-offset: 0.18em;
   text-decoration-thickness: from-font;
 }
 
+/* A book still arriving, or one the engine refused. */
 .entry[data-muted] {
   color: var(--ink-muted);
+}
+
+/* The title and what stands beside it: the author, or — while a book is still
+ * arriving — what is happening to it. */
+.entry-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gutter);
+  min-width: 0;
 }
 
 .entry-title,
@@ -212,21 +180,36 @@
 }
 
 .entry-title {
+  flex: 0 1 auto;
   font-weight: 500;
+}
+
+.entry-author,
+.entry-words {
+  flex: 1 1 auto;
+  color: var(--ink-muted);
 }
 
 .entry-author {
   font-style: italic;
-  color: var(--ink-muted);
 }
 
-.entry-words {
-  color: var(--ink-muted);
+/* The address an import was refused on can be long, and it is the one line on
+ * this page that may break anywhere. */
+.entry .ui-row__note {
+  overflow-wrap: anywhere;
+}
+
+/* What the engine said, word for word. Full ink, as an invalid field's line is:
+ * no colour is spent on a refusal, because the one saturated colour in this
+ * application belongs to the reader's own marks. */
+.entry-refusal {
+  font-weight: 500;
+  color: var(--ink);
 }
 
 /* What kind of book, how long it runs, how far in the reader has got. */
 .entry-marks {
-  justify-self: end;
   display: flex;
   align-items: baseline;
   gap: var(--baseline);
@@ -255,35 +238,10 @@
   min-width: 8ch;
 }
 
-/* What the engine refused, and what it was refused on. The message itself is
- * in the author's column, verbatim; the address goes underneath, where a long
- * one can wrap without pushing the columns about. */
-.entry-address {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--gutter);
-  margin: 0 0 calc(var(--baseline) * 0.5);
-  font-size: var(--size-marginalia);
-  line-height: calc(var(--baseline) * 1.5);
-  color: var(--ink-muted);
-  overflow-wrap: anywhere;
-}
-
-.entry-again {
-  display: flex;
-  gap: var(--gutter);
-}
-
-.entry-word:hover {
-  color: var(--ink);
-}
-
 /* The one object shadow in the product: a cover is a real board. */
 .entry-cover {
   position: absolute;
-  top: calc(var(--baseline) * 0.25);
+  top: calc(var(--baseline) * 0.5);
   left: calc(100% + var(--gutter));
   width: var(--cover-width);
   height: auto;
@@ -317,14 +275,21 @@
 .index-foot {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--gutter);
+  align-items: center;
+  gap: calc(var(--baseline) * 0.5) var(--gutter);
   margin-top: var(--baseline);
-  min-height: calc(var(--baseline) * 1.5);
+  min-height: var(--control-height);
+}
+
+.index-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--control-gap);
 }
 
 .index-hint,
 .index-question {
+  margin: 0;
   font-size: var(--size-marginalia);
   line-height: calc(var(--baseline) * 1.5);
   text-wrap: pretty;
@@ -335,14 +300,7 @@
 }
 
 .index-question {
-  color: var(--ink);
-}
-
-.index-word {
-  color: var(--ink-muted);
-}
-
-.index-word:hover {
+  flex: 1 1 20rem;
   color: var(--ink);
 }
 
