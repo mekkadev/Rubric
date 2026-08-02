@@ -16,8 +16,12 @@ import type {
   Progress,
   RawDocument,
   SearchHit,
+  AudioExport,
+  NarrationStatus,
   Settings,
+  Timing,
   Translation,
+  Voice,
 } from "../types";
 
 export interface Api {
@@ -77,6 +81,36 @@ export interface Api {
   /** Translate a passage. Rejects with a plain sentence when no service is
    * configured — never with a silent empty string. */
   translate(text: string, to: string): Promise<Translation>;
+
+  /* ---- Narration ------------------------------------------------------- */
+
+  /** Every voice this machine can currently use, system and neural and cloud,
+   * with what each needs before it will speak. */
+  voices(): Promise<Voice[]>;
+  /** Fetch a neural voice's model, with the reader's consent already given. */
+  installVoice(voiceId: string): Promise<void>;
+
+  /** Render a whole book to audio in the background. Returns at once; watch
+   * narrationStatus. */
+  narrate(bookId: string, voiceId: string): Promise<void>;
+  narrationStatus(bookId: string): Promise<NarrationStatus>;
+  cancelNarration(bookId: string): Promise<void>;
+  /** Throw the rendered audio away. */
+  clearNarration(bookId: string): Promise<void>;
+
+  /** A URL the player can hand to an audio element, or null if this chapter
+   * has not been rendered. */
+  audioUrl(bookId: string, chapter: number): Promise<string | null>;
+  /** Where every spoken span sits in the chapter's text. */
+  timings(bookId: string, chapter: number): Promise<Timing[]>;
+
+  /** Write the audiobook out. Returns the path it was written to. */
+  exportAudiobook(bookId: string, as: AudioExport): Promise<string>;
+
+  /** A key for a service the reader signed up to. Stored with the library,
+   * never sent anywhere but the service it belongs to. */
+  setSecret(name: string, value: string): Promise<void>;
+  hasSecret(name: string): Promise<boolean>;
 }
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -132,6 +166,17 @@ async function tauriApi(): Promise<Api> {
     lookUp: (word) => invoke("look_up", { word }),
     setInk: (highlightId, ink) => invoke("set_ink", { highlightId, ink }),
     translate: (text, to) => invoke("translate", { text, to }),
+    voices: () => invoke("voices"),
+    installVoice: (voiceId) => invoke("install_voice", { voiceId }),
+    narrate: (bookId, voiceId) => invoke("narrate", { bookId, voiceId }),
+    narrationStatus: (bookId) => invoke("narration_status", { bookId }),
+    cancelNarration: (bookId) => invoke("cancel_narration", { bookId }),
+    clearNarration: (bookId) => invoke("clear_narration", { bookId }),
+    audioUrl: (bookId, chapter) => invoke("audio_url", { bookId, chapter }),
+    timings: (bookId, chapter) => invoke("timings", { bookId, chapter }),
+    exportAudiobook: (bookId, as_) => invoke("export_audiobook", { bookId, as: as_ }),
+    setSecret: (name, value) => invoke("set_secret", { name, value }),
+    hasSecret: (name) => invoke("has_secret", { name }),
   };
 }
 

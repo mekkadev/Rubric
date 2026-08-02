@@ -174,6 +174,16 @@ export interface Settings {
   ink: MarkerInk;
   /** Language translations are asked for, as a BCP-47 tag. */
   translateTo: string;
+  /** The voice a book is narrated in. Null means the best the machine has for
+   * the book's own language. */
+  voice: string | null;
+  /** What a footnote does to a reading aloud. */
+  footnoteSpeech: FootnoteSpeech;
+  /** Silence after a sentence, a paragraph and a section, in milliseconds.
+   * These are the difference between a robot and a reader. */
+  pauseSentence: number;
+  pauseParagraph: number;
+  pauseSection: number;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -195,6 +205,11 @@ export const DEFAULT_SETTINGS: Settings = {
   contents: true,
   ink: "rubric",
   translateTo: "en",
+  voice: null,
+  footnoteSpeech: "after",
+  pauseSentence: 250,
+  pauseParagraph: 600,
+  pauseSection: 1500,
 };
 
 /** A place kept, as distinct from a passage marked. In the interface this is a
@@ -258,3 +273,55 @@ export interface Translation {
   /** Who translated it, stated plainly under the result. */
   service: string;
 }
+
+/* ---- Narration ---------------------------------------------------------- */
+
+/** Where a voice comes from, which is also what it costs. */
+export type VoiceKind = "system" | "neural" | "cloud";
+
+export interface Voice {
+  id: string;
+  name: string;
+  /** BCP-47 tags it speaks well. A voice is never offered for a language it
+   * cannot hold — an English voice reading Russian is the worst thing this
+   * feature can do. */
+  languages: string[];
+  kind: VoiceKind;
+  /** Stated plainly to the reader: "on this Mac", "needs a DeepL-style key",
+   * "460 MB to download". */
+  note: string;
+  /** Set for a voice that must be fetched before it can speak. */
+  download: { bytes: number; installed: boolean } | null;
+}
+
+export type NarrationState = "none" | "queued" | "rendering" | "ready" | "failed";
+
+export interface NarrationStatus {
+  book_id: string;
+  state: NarrationState;
+  /** Chapters finished, of the whole book. */
+  done: number;
+  total: number;
+  /** Audio produced so far. */
+  seconds: number;
+  voice: string | null;
+  /** A sentence for the reader when something went wrong. */
+  message: string | null;
+}
+
+/** One spoken span, tying the audio back to the text it came from. This is what
+ * lets the page follow the voice, and the voice resume where the eye stopped. */
+export interface Timing {
+  /** Character offsets into the chapter's visible text. */
+  start: number;
+  end: number;
+  /** Seconds into this chapter's audio. */
+  at: number;
+  seconds: number;
+}
+
+/** What a footnote does to a reading aloud. */
+export type FootnoteSpeech = "skip" | "after" | "inline";
+
+/** How an audiobook leaves the application. */
+export type AudioExport = "m4b" | "chapters";

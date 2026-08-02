@@ -252,6 +252,42 @@ export function mockApi(): Api {
       next: null,
     }),
     lookUp: async () => undefined,
+    voices: async () => [
+      {
+        id: "system",
+        name: "The system voice",
+        languages: ["en", "ru"],
+        kind: "system" as const,
+        note: "on this Mac, at no cost",
+        download: null,
+      },
+      {
+        id: "kokoro-en",
+        name: "Kokoro",
+        languages: ["en"],
+        kind: "neural" as const,
+        note: "runs on this Mac once fetched",
+        download: { bytes: 86_000_000, installed: false },
+      },
+    ],
+    installVoice: async () => undefined,
+    narrate: async () => undefined,
+    narrationStatus: async (bookId) => ({
+      book_id: bookId,
+      state: "none" as const,
+      done: 0,
+      total: chapters.length,
+      seconds: 0,
+      voice: null,
+      message: null,
+    }),
+    cancelNarration: async () => undefined,
+    clearNarration: async () => undefined,
+    audioUrl: async () => null,
+    timings: async () => [],
+    exportAudiobook: async () => "/dev/null",
+    setSecret: async () => undefined,
+    hasSecret: async () => false,
     setInk: async (id, ink) => {
       const found = highlights.find((h) => h.id === id);
       if (found) found.ink = ink;
