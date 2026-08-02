@@ -30,6 +30,17 @@ import { Catalogue } from "./views/Catalogue";
 import { Log } from "./views/Log";
 import { Palette } from "./components/Palette";
 
+/* The places there are, and one thing that is not a place.
+ *
+ * The settings are a sheet laid on the page, not a destination: what is being
+ * set is the setting of the page behind, so the page behind stays. It keeps a
+ * member of this union because asking for the settings is still an ordinary
+ * navigation from anywhere in the product — `go({ kind: "settings" })` — and
+ * `go` lays the sheet down instead of travelling. Nothing ever renders it as a
+ * view. DESIGN §6. */
+/** Characters below which a page of a spread is not worth setting. */
+const SPREAD_FLOOR_CHARS = 50;
+
 export type View =
   | { kind: "index" }
   | { kind: "reader"; bookId: string }
@@ -37,6 +48,12 @@ export type View =
   | { kind: "settings"; bookId: string | null }
   | { kind: "catalogue" }
   | { kind: "log"; bookId: string | null };
+
+/** The settings sheet, over whichever view is in front, and the book it is
+ * setting where there is one. */
+interface Sheet {
+  bookId: string | null;
+}
 
 /** Something only the view in front can do. The menu bar and the reading
  * page's furniture both ask for these by name; whoever can answer, answers. */
@@ -123,6 +140,7 @@ const PROSE_RULES = `
 
 export function App() {
   const [view, setView] = useState<View>({ kind: "index" });
+  const [sheet, setSheet] = useState<Sheet | null>(null);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
 
   // Settings live in the library file, so they survive across machines with it.
@@ -197,6 +215,11 @@ export function App() {
       const advance = context.measureText(specimen).width / specimen.length;
       if (advance > 0) {
         root.style.setProperty("--measure", `${Math.round(settings.measure * advance)}px`);
+        // The narrowest a page of a spread may be set. A printed octavo runs
+        // to about this, so two pages a little under the asked measure read as
+        // a book rather than as a squeeze.
+        const floor = Math.min(settings.measure, SPREAD_FLOOR_CHARS);
+        root.style.setProperty("--measure-floor", `${Math.round(floor * advance)}px`);
       }
     };
     apply();
@@ -216,7 +239,22 @@ export function App() {
     });
   }, []);
 
-  const go = useCallback((next: View) => setView(next), []);
+  /* Travelling, and the one navigation that is not travel. Asking for the
+   * settings lays a sheet on the view in front and leaves it standing: from a
+   * book, the book stays open behind it, which is the whole point of setting
+   * the type there rather than on a screen of its own; from the library, the
+   * library is what it covers. Going anywhere else puts the sheet down first —
+   * a sheet belongs to the page it was laid on. */
+  const go = useCallback((next: View) => {
+    if (next.kind === "settings") {
+      setSheet({ bookId: next.bookId });
+      return;
+    }
+    setSheet(null);
+    setView(next);
+  }, []);
+
+  const close = useCallback(() => setSheet(null), []);
 
   /* The menu bar mirrors what is already visible inside the window: every one
    * of its items has a word or a screen of its own here, and this is only the
@@ -252,8 +290,16 @@ export function App() {
       case "reading-log":
         go({ kind: "log", bookId });
         return;
+      /* Two ways the book is set out, and both are settings rather than
+       * errands: the menu item is a toggle, as the word at the foot of the
+       * page is. Neither carries a check mark — the shell would have to be
+       * told the state and a stale tick is worse than none — because the page
+       * itself says which way it is set. */
       case "contents":
-        runCommand("contents");
+        update({ contents: !settings.contents });
+        return;
+      case "spread":
+        update({ spread: !settings.spread });
         return;
       case "marks":
         runCommand("marks");
@@ -324,9 +370,10 @@ export function App() {
       {view.kind === "index" && <Index />}
       {view.kind === "reader" && <Reader bookId={view.bookId} />}
       {view.kind === "colophon" && <Colophon bookId={view.bookId} />}
-      {view.kind === "settings" && <SettingsPage bookId={view.bookId} />}
       {view.kind === "catalogue" && <Catalogue />}
       {view.kind === "log" && <Log bookId={view.bookId} />}
+      {/* The settings, laid on the page above rather than in place of it. */}
+      {sheet && <SettingsPage bookId={sheet.bookId} onClose={close} />}
       {/* Over whichever page is showing. Draws nothing until it is asked for. */}
       <Palette />
     </ShellContext.Provider>

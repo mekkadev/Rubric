@@ -1,9 +1,12 @@
 /* The reading page.
  *
- * A single column of type between an inner and an outer margin, with a running
- * head above it and a folio below. The furniture withdraws while the reader is
- * reading and comes back when a hand moves — unless they have asked for it to
- * stay, which is what settings.hideChrome says.
+ * A book open on a desk: its contents standing along the leading edge, and
+ * beside them the page itself — one page, or above a threshold width the two
+ * pages and the gutter of an open spread. The type sits between an inner and
+ * an outer margin, with a running head above it and a folio below. The
+ * furniture withdraws while the reader is reading and comes back when a hand
+ * moves — unless they have asked for it to stay, which is what
+ * settings.hideChrome says.
  *
  * Three surfaces can sit in the text area and the page does not care which:
  * the paginator and the scroller both reflow prose and answer the same handle,
@@ -19,6 +22,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { onCommand, useShell } from "../App";
 import { api } from "../lib/ipc";
 import { onJump } from "../lib/jump";
+import { Contents } from "../components/Contents";
 import { Folio } from "../components/Folio";
 import {
   Footnote,
@@ -43,10 +47,11 @@ import { PdfPages } from "../components/PdfPages";
 import { Ribbon } from "../components/Ribbon";
 import { RunningHead } from "../components/RunningHead";
 import { Scroller } from "../components/Scroller";
+import { Selection } from "../components/Selection";
 import { Speech } from "../components/Speech";
 import { useChapter } from "../hooks/useChapter";
 import { markSpoken, useSpeech } from "../hooks/useSpeech";
-import type { BookManifest, Format } from "../types";
+import type { Bookmark, BookManifest, Format, Highlight, MarkerInk } from "../types";
 import "../styles/reader.css";
 
 /** How long a still hand takes to be reading rather than looking. */
@@ -78,6 +83,37 @@ const LABEL = 60;
 /** Formats with no prose to reflow: they are shown, not set. */
 const FIXED: readonly Format[] = ["pdf", "cbz"];
 
+/* The book on the desk: the contents along the leading edge, the page beside
+ * them. It is a bare line of layout and it draws nothing — no ground, no rule,
+ * no padding of its own — so the page keeps its own canon and, just as
+ * important, `.reader` still measures exactly the paper the page has. The
+ * paginator reads the room for a second column off that element; a contents
+ * column standing inside it would have it setting a spread on paper it does
+ * not have.
+ *
+ * A sheet laid on the page — the settings, a translation — takes its width off
+ * the trailing edge of `.reading`, so the book re-sets itself into the paper
+ * that is still showing rather than being cut down the middle of the recto. The
+ * rule that does it is in base.css, with the other pages that answer a sheet the
+ * same way; the surfaces below need no part in it, because a narrower `.reader`
+ * is a resize and they already answer resizes.
+ *
+ * These rules are here rather than in src/styles because this file is the only
+ * thing that sets a book out this way. Every value is a token. */
+const PAGE = `
+.reading {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+}
+
+.reading > .reader {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+`;
+
 interface OpenNote {
   /** Distance from the top of the text area, snapped to the baseline. */
   top: number;
@@ -98,6 +134,13 @@ export function Reader({ bookId }: { bookId: string }) {
   const [reading, setReading] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [footnote, setFootnote] = useState<OpenNote | null>(null);
+  /* The places kept in this book, held here because two things show them: the
+   * ribbon at the head of the page, which is where one is laid, and the
+   * contents, which lists them under the chapters. One fetch, one truth. */
+  const [kept, setKept] = useState<Bookmark[]>([]);
+  const [cover, setCover] = useState<string | null>(null);
+  /** A mark just made in order to be written against: its note opens itself. */
+  const [opened, setOpened] = useState<string | null>(null);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const marginRef = useRef<HTMLDivElement | null>(null);
@@ -120,6 +163,20 @@ export function Reader({ bookId }: { bookId: string }) {
     manifest && !fixed ? bookId : null,
     chapter,
   );
+
+  /* The board, fetched once by the page and handed to the contents. It is the
+   * first thing on a contents page as it is the first thing on a book. */
+  useEffect(() => {
+    let live = true;
+    setCover(null);
+    void api()
+      .then((engine) => engine.coverUrl(bookId))
+      .then((url) => live && setCover(url))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [bookId]);
 
   const htmlRef = useRef("");
   htmlRef.current = html;
@@ -307,20 +364,42 @@ export function Reader({ bookId }: { bookId: string }) {
   const speechRef = useRef(speech);
   speechRef.current = speech;
 
-  /** Take the offer: the passage becomes one of the reader's marks. */
+  /** Take the offer: the passage becomes one of the reader's marks, in the ink
+   * the offer was pressed in. A mark replaces the selection it was made from,
+   * so the selection goes with it. */
   const keep = useCallback(
-    (taken: Selected) => {
-      mark(taken.start, taken.end, taken.text);
+    (taken: Selected, ink: MarkerInk) => {
+      void mark(taken.start, taken.end, taken.text, ink);
       window.getSelection()?.removeAllRanges();
-      setOffer(null);
     },
     [mark],
   );
+
+  /** The same, and then the note beside it opens for writing. The mark has to
+   * exist before it can be written against, so the field is asked for by the
+   * name the engine gives it back. */
+  const keepAndWrite = useCallback(
+    (taken: Selected, ink: MarkerInk) => {
+      void mark(taken.start, taken.end, taken.text, ink).then(
+        (made: Highlight | null) => made && setOpened(made.id),
+      );
+      window.getSelection()?.removeAllRanges();
+    },
+    [mark],
+  );
+
+  const dismiss = useCallback(() => setOffer(null), []);
 
   const aloud = useCallback(() => {
     const voice = speechRef.current;
     if (voice.speaking) voice.stop();
     else voice.start(anchorRef.current);
+  }, []);
+
+  /** Read aloud from the passage in hand rather than from the top of the page:
+   * the reader pointed at where they wanted the voice to begin. */
+  const speakFrom = useCallback((taken: Selected) => {
+    speechRef.current.start(taken.start);
   }, []);
 
   // What the menu bar asks for that only this page can do.
@@ -474,9 +553,13 @@ export function Reader({ bookId }: { bookId: string }) {
   useEffect(() => {
     forgetNotes(notes, null);
     setFootnote(null);
+    setOpened(null);
   }, [chapter, notes]);
 
-  useEffect(() => setFootnote(null), [page]);
+  useEffect(() => {
+    setFootnote(null);
+    setOpened(null);
+  }, [page]);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -523,7 +606,9 @@ export function Reader({ bookId }: { bookId: string }) {
 
     const onPointerUp = (event: PointerEvent) => {
       const target = event.target;
-      if (target instanceof Element && target.closest(".reader__offer")) return;
+      // The line of words the passage offers, and the sheet TRANSLATE opens.
+      // A press inside either is about the passage, never about the page.
+      if (target instanceof Element && target.closest(".selection, .translation")) return;
 
       const selected = pager.current?.readSelection() ?? null;
       if (selected) {
@@ -541,6 +626,11 @@ export function Reader({ bookId }: { bookId: string }) {
       const start = from;
       from = null;
       if (!settings.clickToTurn) return;
+      /* Only the page turns. The contents stand beside it and are not part of
+       * it: a press on their paper is a press on the contents, and the outer
+       * thirds that turn a page are the outer thirds of the page itself. */
+      const region = rootRef.current;
+      if (!region || !(target instanceof Node) || !region.contains(target)) return;
       if (!start || event.button !== 0) return;
       if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > DRAG_SLOP) return;
       if (
@@ -595,6 +685,7 @@ export function Reader({ bookId }: { bookId: string }) {
             top: box.top,
             text: found.text,
             note: found.note,
+            ink: found.ink,
           },
         ];
       });
@@ -617,6 +708,9 @@ export function Reader({ bookId }: { bookId: string }) {
   /** The chapter's visible text, in the same coordinate the surfaces and the
    * marks use, so a kept place can be named by the words it starts with. */
   const plain = useMemo(() => textOf(loading ? "" : html), [html, loading]);
+
+  /** One rule for every mark not made in the vermilion; see `washes`. */
+  const inks = useMemo(() => washes(marks), [marks]);
 
   const title = manifest?.meta.title ?? "";
   const chapterTitle = manifest?.chapter_titles[chapter] ?? null;
@@ -641,7 +735,7 @@ export function Reader({ bookId }: { bookId: string }) {
         ) : (
           <PdfPages bookId={bookId} initialPage={at} onPage={onSheet} />
         )}
-        <Furniture bookId={bookId} />
+        <Furniture bookId={bookId} reflowed={false} />
       </div>
     );
   }
@@ -649,96 +743,142 @@ export function Reader({ bookId }: { bookId: string }) {
   const Surface = settings.flow === "scroll" ? Scroller : Paginator;
 
   return (
-    <div className="reader" ref={rootRef} data-reading={withdrawn ? "true" : "false"}>
-      <RunningHead book={title} chapter={chapterTitle} />
+    <div className="reading">
+      <style>{PAGE}</style>
+      <style>{inks}</style>
 
-      <Ribbon
+      {/* The contents page, standing along the leading edge as a book's does.
+        * It is drawn or put away by settings.contents, which is what the word
+        * at the foot of the page and the row in the settings both write.
+        * DESIGN §5b. */}
+      <Contents
         bookId={bookId}
+        manifest={manifest}
         chapter={chapter}
-        offset={anchor}
-        extent={extent}
-        label={nameOf(plain, anchor)}
+        bookmarks={kept}
+        cover={cover}
       />
 
-      {failed ? (
-        <p className="reader__notice">The chapter did not open.</p>
-      ) : (
-        <Surface
-          ref={pager}
-          html={loading ? "" : html}
-          lang={manifest?.meta.language ?? null}
-          marks={marks}
-          page={page}
-          numbered={!inMargin}
-          revision={revisionOf(settings)}
-          onLayout={onLayout}
-          onPage={goToPage}
-        />
-      )}
+      <div className="reader" ref={rootRef} data-reading={withdrawn ? "true" : "false"}>
+        <RunningHead book={title} chapter={chapterTitle} />
 
-      <div className="reader__margin" ref={marginRef}>
-        {inMargin && <Marginalia notes={marginalia} collapsed={false} onNote={annotate} />}
+        <Ribbon
+          bookId={bookId}
+          chapter={chapter}
+          offset={anchor}
+          extent={extent}
+          label={nameOf(plain, anchor)}
+          onChange={setKept}
+        />
+
+        {failed ? (
+          <p className="reader__notice">The chapter did not open.</p>
+        ) : (
+          <Surface
+            ref={pager}
+            html={loading ? "" : html}
+            lang={manifest?.meta.language ?? null}
+            marks={marks}
+            page={page}
+            numbered={!inMargin}
+            revision={revisionOf(settings)}
+            spread={settings.spread}
+            onLayout={onLayout}
+            onPage={goToPage}
+          />
+        )}
+
+        <div className="reader__margin" ref={marginRef}>
+          {inMargin && (
+            <Marginalia
+              notes={marginalia}
+              collapsed={false}
+              onNote={annotate}
+              opened={opened}
+            />
+          )}
+        </div>
+
+        {/* The notes row holds one thing at a time: the voice's line while it
+          * is reading, otherwise the apparatus for a page with no margin to
+          * set it in. */}
+        {speech.speaking ? (
+          <Speech speech={speech} lang={manifest?.meta.language ?? null} />
+        ) : (
+          !inMargin &&
+          marginalia.length > 0 && <Marginalia notes={marginalia} collapsed onNote={annotate} />
+        )}
+
+        {!inMargin && footnote && (
+          <Footnote note={footnote.note} onDismiss={() => setFootnote(null)} />
+        )}
+
+        <Furniture
+          bookId={bookId}
+          aloud={speech.available ? speech.speaking : undefined}
+          onAloud={speech.available ? aloud : undefined}
+        >
+          <Folio
+            page={page + 1}
+            pages={pages}
+            percent={percent}
+            minutes={Math.round(remaining / CHARS_PER_MINUTE)}
+          />
+        </Furniture>
+
+        {/* What the passage in hand offers: the four inks and the words. It is
+          * placed in the page's own coordinates, which is why it is set here
+          * inside `.reader` and not beside it. */}
+        {offer && (
+          <Selection
+            selected={offer}
+            onMark={keep}
+            onNote={inMargin ? keepAndWrite : undefined}
+            onSpeak={speech.available ? speakFrom : undefined}
+            onDismiss={dismiss}
+          />
+        )}
       </div>
-
-      {/* The notes row holds one thing at a time: the voice's line while it is
-        * reading, otherwise the apparatus for a page with no margin to set it
-        * in. */}
-      {speech.speaking ? (
-        <Speech speech={speech} lang={manifest?.meta.language ?? null} />
-      ) : (
-        !inMargin &&
-        marginalia.length > 0 && <Marginalia notes={marginalia} collapsed onNote={annotate} />
-      )}
-
-      {!inMargin && footnote && (
-        <Footnote note={footnote.note} onDismiss={() => setFootnote(null)} />
-      )}
-
-      <Furniture
-        bookId={bookId}
-        aloud={speech.available ? speech.speaking : undefined}
-        onAloud={speech.available ? aloud : undefined}
-      >
-        <Folio
-          page={page + 1}
-          pages={pages}
-          percent={percent}
-          minutes={Math.round(remaining / CHARS_PER_MINUTE)}
-        />
-      </Furniture>
-
-      {offer && <Offer offer={offer} onMark={keep} onPage={collapsed} />}
     </div>
   );
 }
 
-/** The one action a selection offers.
+/** The ink of each ink. DESIGN §3 carries their values and base.css names
+ * them, beside the paper stocks whose vermilion the first of them follows. */
+const MARKER: Readonly<Record<MarkerInk, string>> = {
+  rubric: "var(--ink-rubric)",
+  ochre: "var(--ink-ochre)",
+  verdigris: "var(--ink-verdigris)",
+  azure: "var(--ink-azure)",
+};
+
+/* Each mark in its own wash.
  *
- * It is set in the inner margin, on the line the passage ends on. The inner
- * margin is the one part of the page that holds nothing at all — the outer one
- * holds the marginalia, and over the text the word would cover the line the
- * reader is in the middle of. A window too narrow to have margins is the only
- * case that puts it on the page, and there it is given its own ground. */
-function Offer({
-  offer,
-  onMark,
-  onPage = false,
-}: {
-  offer: Selected;
-  onMark: (offer: Selected) => void;
-  onPage?: boolean;
-}) {
-  return (
-    <button
-      className="reader__offer furniture"
-      data-over={onPage ? "text" : "margin"}
-      style={onPage ? { left: `${offer.x}px`, top: `${offer.y}px` } : { top: `${offer.y}px` }}
-      onPointerDown={(event) => event.preventDefault()}
-      onClick={() => onMark(offer)}
-    >
-      Mark
-    </button>
-  );
+ * The surface wraps a mark in `<mark class="mark" data-mark="…">` and knows
+ * nothing about inks, so the ink is put on the page here, as one rule per mark
+ * that is not in the vermilion — the vermilion is what the stylesheet already
+ * washes them all in. Writing it as CSS rather than reaching into the wrapped
+ * text means the wash survives every re-setting of the type: the surface
+ * rebuilds those elements whenever the measure, the face or the window
+ * changes, and a rule does not have to be put back afterwards.
+ *
+ * The strength is the same 14% every wash in the product is mixed at, so no
+ * ink shouts louder than another — which is the whole point of having four.
+ * An id that is not a plain name is left alone rather than written into a
+ * selector. */
+function washes(marks: readonly Highlight[]): string {
+  const rules: string[] = [];
+  for (const mark of marks) {
+    if (mark.ink === undefined || mark.ink === "rubric") continue;
+    if (!/^[A-Za-z0-9_-]+$/.test(mark.id)) continue;
+    rules.push(
+      `.reader__flow .mark[data-mark="${mark.id}"] {` +
+        ` --marker: ${MARKER[mark.ink]};` +
+        ` background: color-mix(in oklab, var(--marker) 14%, transparent);` +
+        ` }`,
+    );
+  }
+  return rules.join("\n");
 }
 
 function isTyping(target: EventTarget | null): boolean {

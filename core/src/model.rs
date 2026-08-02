@@ -220,6 +220,27 @@ pub struct BookManifest {
     pub progress: Option<Progress>,
 }
 
+/// The inks a reader may mark in. A scribe kept more than one, and these are
+/// the four a rubricator actually had; see DESIGN §3. Named for the pigment,
+/// never for a hex code, and the interface itself uses none of them.
+///
+/// `Rubric` is the default because it is what every mark made before there was
+/// a choice was made in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkerInk {
+    #[default]
+    Rubric,
+    Ochre,
+    Verdigris,
+    Azure,
+}
+
+/// The same thing under the name the rest of the product uses for it: the
+/// interface's type is `MarkerInk`, and at a Rust use site `Ink::Verdigris`
+/// reads as what it is. One type, so the two names cannot drift apart.
+pub use self::MarkerInk as Ink;
+
 /// A reader's mark. The only thing in this product allowed to be vermilion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Highlight {
@@ -232,6 +253,10 @@ pub struct Highlight {
     /// The marked text itself, stored so the quotations page needs no reflow.
     pub text: String,
     pub note: Option<String>,
+    /// The ink it was made in. Absent from a mark sent by an older interface,
+    /// which means rubric.
+    #[serde(default)]
+    pub ink: MarkerInk,
     pub created_at: i64,
 }
 

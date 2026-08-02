@@ -90,6 +90,17 @@
   -webkit-app-region: no-drag;
 }
 
+/* On a spread the page is not the window. The leaf is centred in the paper with
+ * a trim margin of its own on either side, and a ribbon left at the window's
+ * edge hangs a hand's breadth clear of the book, over nothing. It is brought in
+ * to the trim, where the running head beneath it also ends, so it hangs over the
+ * head of the recto as a sewn ribbon does. `--leaf-width` is published onto this
+ * same element by the paginator; the offsets of an absolutely placed element
+ * are per cent of it, so half the paper the leaf does not use is the trim. */
+.reader:has(> .reader__frame[data-spread="true"]) .ribbon {
+  right: calc((100% - var(--leaf-width)) / 2);
+}
+
 .ribbon__band {
   display: block;
   width: 100%;

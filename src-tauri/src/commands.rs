@@ -9,9 +9,10 @@
 //! `src/lib/ipc.ts`; neither side may rename one alone.
 
 use rubric_core::import::{self, Source};
-use rubric_core::model::{Bookmark, LogSummary};
+use rubric_core::model::{Bookmark, Ink, LogSummary};
 use rubric_core::opds::{self, Catalogue};
 use rubric_core::store::Library;
+use rubric_core::translate::{self, Translation};
 use rubric_core::{BookManifest, BookSummary, Highlight, Progress, SearchHit};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -168,6 +169,11 @@ pub async fn highlights(app: AppHandle, book_id: String) -> Result<Vec<Highlight
 
 /// A mark as the interface hands it over: everything but the two fields only
 /// this side can fill in.
+///
+/// The ink comes with it, because the reader chose it when they made the mark —
+/// the block they pressed in the selection toolbar is the ink. It is the
+/// reader's own choice about their own trace, so nothing here second-guesses
+/// it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct NewHighlight {
     book_id: String,
@@ -177,6 +183,7 @@ pub struct NewHighlight {
     text: String,
     #[serde(default)]
     note: Option<String>,
+    ink: Ink,
 }
 
 #[tauri::command]
@@ -189,6 +196,7 @@ pub async fn add_highlight(app: AppHandle, highlight: NewHighlight) -> Result<Hi
         end: highlight.end,
         text: highlight.text,
         note: highlight.note,
+        ink: highlight.ink,
         created_at: now_secs(),
     };
     with_library(app, move |library| {
@@ -208,6 +216,20 @@ pub async fn set_note(
         library.set_note(&highlight_id, note.as_deref())
     })
     .await
+}
+
+/// Change the ink an existing mark is made in.
+///
+/// Its own command rather than a field of [`set_note`], because re-inking a
+/// mark and writing against it are two different things a reader does at two
+/// different moments: the ink separates an argument from a fact from a doubt,
+/// and that judgement often arrives after the note does.
+///
+/// A mark that is no longer there is the engine's answer to give, not this
+/// side's to guess at.
+#[tauri::command]
+pub async fn set_ink(app: AppHandle, highlight_id: String, ink: Ink) -> Result<(), String> {
+    with_library(app, move |library| library.set_ink(&highlight_id, ink)).await
 }
 
 #[tauri::command]
@@ -323,6 +345,24 @@ fn hex(nibble: u8) -> char {
     char::from(b"0123456789ABCDEF"[nibble as usize])
 }
 
+/// What another language makes of a passage.
+///
+/// Two steps, and the split between them is the point. The key is read from
+/// the library, which takes an instant; the service is then asked off the
+/// library lock, because it answers when it likes and a reader must be able to
+/// turn a page while it does. This is the same reason a catalogue is fetched
+/// through [`off_thread`].
+///
+/// When there is no key, or the service refuses, the engine's sentence is
+/// handed to the interface unchanged and shown verbatim. Nothing here invents
+/// a friendlier one, and nothing here answers with an empty translation: a
+/// blank half-sheet under a passage tells the reader nothing about why.
+#[tauri::command]
+pub async fn translate(app: AppHandle, text: String, to: String) -> Result<Translation, String> {
+    let key = with_library(app, |library| library.setting(TRANSLATE_KEY)).await?;
+    off_thread(move || translate::translate(&text, &to, key.as_deref())).await
+}
+
 #[tauri::command]
 pub async fn search(
     app: AppHandle,
@@ -398,6 +438,10 @@ pub struct Settings {
     hide_chrome: bool,
     speech_rate: f64,
     speech_voice: Option<String>,
+    spread: bool,
+    contents: bool,
+    ink: Ink,
+    translate_to: String,
 }
 
 impl Default for Settings {
@@ -417,6 +461,12 @@ impl Default for Settings {
             hide_chrome: true,
             speech_rate: 190.0,
             speech_voice: None,
+            // A book open on a desk is two pages, and its contents are not a
+            // secret. Both are on until the reader says otherwise.
+            spread: true,
+            contents: true,
+            ink: Ink::Rubric,
+            translate_to: "en".to_string(),
         }
     }
 }
@@ -431,6 +481,7 @@ impl Settings {
             leading: fine(self.leading, 1.35, 2.0, 1.63),
             paragraph_space: snapped(self.paragraph_space),
             speech_rate: whole(self.speech_rate, 120.0, 320.0, 190.0),
+            translate_to: tag(&self.translate_to),
             ..self
         }
     }
@@ -455,6 +506,24 @@ fn fine(value: f64, low: f64, high: f64, fallback: f64) -> f64 {
     }
 }
 
+/// The language translations are asked for, as a BCP-47 tag: letters, digits
+/// and hyphens, and no longer than a tag is allowed to be. Anything else is not
+/// a tag at all, so it becomes the one the interface starts with rather than a
+/// request the service would only refuse.
+fn tag(value: &str) -> String {
+    let trimmed = value.trim();
+    let plausible = !trimmed.is_empty()
+        && trimmed.len() <= 35
+        && trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if plausible {
+        trimmed.to_string()
+    } else {
+        "en".to_string()
+    }
+}
+
 /// Paragraph space is one of three settings, not a slider.
 fn snapped(value: f64) -> f64 {
     if !value.is_finite() || value < 0.25 {
@@ -472,6 +541,12 @@ const SETTINGS_KEY: &str = "settings";
 /// Where the window was when the reader last left it: the same table, its own
 /// key. Read and written from [`crate`], which owns the window.
 pub const WINDOW_KEY: &str = "window";
+
+/// A key for a translation service, if the reader has put one there: the same
+/// table again. It is never asked for on screen — a sheet laid over a book is
+/// no place to paste a credential — and it never leaves this process except to
+/// the service the engine calls.
+const TRANSLATE_KEY: &str = "translate_key";
 
 #[tauri::command]
 pub async fn settings(app: AppHandle) -> Result<Settings, String> {
@@ -582,7 +657,8 @@ mod tests {
         let text = r#"{"stock":"ink","face":"vollkorn","size":400,"measure":0,
                        "leading":9,"paragraphSpace":7,"justified":true,"hyphenate":false,
                        "flow":"scroll","notes":"inline","clickToTurn":false,
-                       "hideChrome":false,"speechRate":9000,"speechVoice":"Fiona"}"#;
+                       "hideChrome":false,"speechRate":9000,"speechVoice":"Fiona",
+                       "spread":false,"contents":false,"ink":"azure","translateTo":"  "}"#;
         let stored: Settings = serde_json::from_str(text).expect("settings parse");
         let held = stored.held();
         assert_eq!(held.size, 28.0);
@@ -595,6 +671,21 @@ mod tests {
         assert!(matches!(held.flow, Flow::Scroll));
         assert!(matches!(held.notes, NotesPlacement::Inline));
         assert_eq!(held.speech_voice.as_deref(), Some("Fiona"));
+        assert!(!held.spread);
+        assert!(!held.contents);
+        assert!(matches!(held.ink, Ink::Azure));
+        assert_eq!(held.translate_to, "en");
+    }
+
+    #[test]
+    fn a_language_tag_that_is_not_one_becomes_the_one_we_started_with() {
+        assert_eq!(tag("fr"), "fr");
+        assert_eq!(tag("pt-BR"), "pt-BR");
+        assert_eq!(tag(" ru "), "ru");
+        assert_eq!(tag(""), "en");
+        assert_eq!(tag("русский"), "en");
+        assert_eq!(tag("fr; drop table"), "en");
+        assert_eq!(tag(&"x".repeat(64)), "en");
     }
 
     #[test]
@@ -602,7 +693,7 @@ mod tests {
         let text = serde_json::to_string(&Settings::default()).expect("settings serialise");
         assert_eq!(
             text,
-            r#"{"stock":"auto","face":"literata","size":19.0,"measure":66.0,"leading":1.63,"paragraphSpace":0.0,"justified":false,"hyphenate":true,"flow":"page","notes":"margin","clickToTurn":true,"hideChrome":true,"speechRate":190.0,"speechVoice":null}"#
+            r#"{"stock":"auto","face":"literata","size":19.0,"measure":66.0,"leading":1.63,"paragraphSpace":0.0,"justified":false,"hyphenate":true,"flow":"page","notes":"margin","clickToTurn":true,"hideChrome":true,"speechRate":190.0,"speechVoice":null,"spread":true,"contents":true,"ink":"rubric","translateTo":"en"}"#
         );
         let back: Settings = serde_json::from_str(&text).expect("settings parse");
         assert_eq!(back.size, 19.0);
@@ -623,6 +714,12 @@ mod tests {
         assert_eq!(held.measure, 70.0);
         assert_eq!(held.leading, 1.63);
         assert!(held.hyphenate);
+        // Written before there was a spread, a contents or a second ink. The
+        // reader gets this round's defaults for those and keeps the rest.
+        assert!(held.spread);
+        assert!(held.contents);
+        assert!(matches!(held.ink, Ink::Rubric));
+        assert_eq!(held.translate_to, "en");
     }
 
     #[test]
@@ -666,12 +763,27 @@ mod tests {
 
     #[test]
     fn a_mark_from_the_interface_has_the_fields_the_model_wants() {
-        let sent = r#"{"book_id":"abc","chapter":2,"start":10,"end":24,"text":"curiouser"}"#;
+        let sent = r#"{"book_id":"abc","chapter":2,"start":10,"end":24,
+                       "text":"curiouser","ink":"verdigris"}"#;
         let new: NewHighlight = serde_json::from_str(sent).expect("highlight parse");
         assert_eq!(new.book_id, "abc");
         assert_eq!(new.chapter, 2);
         assert_eq!(new.start, 10);
         assert_eq!(new.end, 24);
         assert!(new.note.is_none());
+        assert!(matches!(new.ink, Ink::Verdigris));
+    }
+
+    /// The four inks named in `src/types.ts` are the four the engine takes.
+    /// A name that did not parse would lose a mark at the moment it was made.
+    #[test]
+    fn every_ink_the_reader_is_offered_arrives() {
+        for name in ["rubric", "ochre", "verdigris", "azure"] {
+            let quoted = format!("\"{name}\"");
+            assert!(
+                serde_json::from_str::<Ink>(&quoted).is_ok(),
+                "{name} is not an ink the engine knows"
+            );
+        }
     }
 }

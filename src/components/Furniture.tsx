@@ -2,9 +2,16 @@
  *
  * A book is not a dead end. A printed one puts the way out on the page itself
  * — a running foot, a leader back to the contents, the shelf mark — and this is
- * that: four words at the foot of the page, always drawn, that lead to the
- * contents of the book in hand, to the reader's own marks in it, to the
- * settings, and back to the library. Nothing here is behind a keystroke.
+ * that: words at the foot of the page, always drawn. Two of them set the book
+ * out: whether its contents stand along the leading edge, and whether it is
+ * open at one page or at two. The rest lead away from it — to the reader's own
+ * marks, to the settings, back to the library — and the last one starts a
+ * voice. Nothing here is behind a keystroke.
+ *
+ * The two that set the book out say so: the word is in ink while the thing is
+ * on and in the muted ink of the furniture while it is off, which is how the
+ * settings sheet and the selection line mark what is in hand. There is no tick
+ * and no switch; the page itself is the other half of the answer.
  *
  * It withdraws with the running head while a hand is still, and stays where it
  * is when the reader has asked for the chrome to stay. The folio is set below
@@ -52,9 +59,23 @@ const CSS = `
   color: var(--ink);
 }
 
+/* A word that sets the book out and is presently set that way. Full ink
+ * against the muted ink of the rest — the same way the sheet marks the tab it
+ * is open at. Not the vermilion: the reader chose it, but it is not a trace of
+ * the reader in the book. DESIGN §3. */
+.strip__word[aria-pressed="true"] {
+  color: var(--ink);
+}
+
 /* The furniture withdraws while the reader is reading, exactly as the running
- * head does, and only when they have asked it to. A cut, not a fade. */
-.reader[data-reading="true"] .strip {
+ * head does, and only when they have asked it to. A cut, not a fade.
+ *
+ * The opening line goes with it. It is furniture too — it is about turning the
+ * page, not about the book — and a reader with a still hand who has been left
+ * one line of instructions in the middle of an otherwise bare foot is being
+ * told the application forgot to clear up. */
+.reader[data-reading="true"] .strip,
+.reader[data-reading="true"] .strip__hint {
   opacity: 0;
   pointer-events: none;
 }
@@ -81,12 +102,23 @@ export interface FurnitureProps {
   onAloud?: () => void;
   /** Whether a voice is running, so the word says what pressing it does. */
   aloud?: boolean;
+  /** Whether this book is set by us at all. A fixed-layout book — a scanned
+   * PDF, a comic — is shown rather than set: it has no contents of ours to
+   * stand beside it and no measure to open at two pages, so neither word is
+   * offered rather than being offered and doing nothing. */
+  reflowed?: boolean;
   /** The folio, set below the words. */
   children?: ReactNode;
 }
 
-export function Furniture({ bookId, onAloud, aloud = false, children }: FurnitureProps) {
-  const { go } = useShell();
+export function Furniture({
+  bookId,
+  onAloud,
+  aloud = false,
+  reflowed = true,
+  children,
+}: FurnitureProps) {
+  const { go, settings, update } = useShell();
   const [hint, setHint] = useState<"shown" | "gone">(() => (saidAlready() ? "gone" : "shown"));
 
   useEffect(() => {
@@ -107,14 +139,36 @@ export function Furniture({ bookId, onAloud, aloud = false, children }: Furnitur
         </p>
       )}
 
-      <nav className="strip" aria-label="Elsewhere in Rubric">
-        <button
-          type="button"
-          className="furniture strip__word"
-          onClick={() => runCommand("contents")}
-        >
-          Contents
-        </button>
+      {/* Two of these words set the book out and the rest lead away from it,
+        * so the strip is no longer only a way elsewhere. */}
+      <nav className="strip" aria-label="The foot of the page">
+        {/* The contents stand along the leading edge or they are put away.
+          * They are not a palette to search and not a page to travel to: a
+          * book's contents page is simply there, and this word is the reader's
+          * way of closing it. DESIGN §5b. */}
+        {reflowed && (
+          <button
+            type="button"
+            className="furniture strip__word"
+            aria-pressed={settings.contents}
+            onClick={() => update({ contents: !settings.contents })}
+          >
+            Contents
+          </button>
+        )}
+        {/* One page or two. The window still has the last word — below the
+          * threshold there is no room for a second page at the reader's own
+          * measure, and the measure is never squeezed to make one. */}
+        {reflowed && (
+          <button
+            type="button"
+            className="furniture strip__word"
+            aria-pressed={settings.spread}
+            onClick={() => update({ spread: !settings.spread })}
+          >
+            Spread
+          </button>
+        )}
         <button
           type="button"
           className="furniture strip__word"

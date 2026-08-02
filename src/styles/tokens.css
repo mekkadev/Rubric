@@ -38,6 +38,16 @@
   --open-duration: 460ms;
   --restock-duration: 180ms;
 
+  /* ---- Marker inks --------------------------------------------------- */
+  /* The four a rubricator kept (DESIGN §3). They are never type colour and
+   * never the interface's: they appear only as a wash behind a passage the
+   * reader marked. Two sets, because a pigment that reads on paper is muddy
+   * on a dark stock and the other way round. */
+  --ink-rubric: var(--rubric);
+  --ink-ochre: #b8860b;
+  --ink-verdigris: #2f6b4f;
+  --ink-azure: #2a4b8d;
+
   /* ---- Frame --------------------------------------------------------- */
   --titlebar-height: 28px;
   --page-inset-top: calc(var(--baseline) * 4);
@@ -86,6 +96,9 @@
 
 /* ---- Night ----------------------------------------------------------- */
 :root[data-stock="night"] {
+  --ink-ochre: #d9a441;
+  --ink-verdigris: #4e9b77;
+  --ink-azure: #5b84d6;
   --paper: #191713;
   --surface: #221f1a;
   --ink: #e9e3d7;
@@ -96,6 +109,9 @@
 
 /* ---- Slate ----------------------------------------------------------- */
 :root[data-stock="slate"] {
+  --ink-ochre: #d9a441;
+  --ink-verdigris: #4e9b77;
+  --ink-azure: #5b84d6;
   --paper: #2c2f33;
   --surface: #34383d;
   --ink: #dcdddf;
@@ -107,6 +123,9 @@
 /* ---- Ink ------------------------------------------------------------- */
 /* True black, for the highest contrast the display can give. */
 :root[data-stock="ink"] {
+  --ink-ochre: #d9a441;
+  --ink-verdigris: #4e9b77;
+  --ink-azure: #5b84d6;
   --paper: #000000;
   --surface: #0d0d0d;
   --ink: #ededed;

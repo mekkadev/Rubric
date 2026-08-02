@@ -1,0 +1,356 @@
+/* What a selected passage offers.
+ *
+ * One line of type on paper, set beside the passage and never over it: the four
+ * inks the reader may mark in, then the words MARK · NOTE · COPY · LOOK UP ·
+ * TRANSLATE · READ ALOUD. Not nine icons — a word is unambiguous, translatable
+ * and searchable, and no one has to learn what a glyph meant to a designer
+ * (DESIGN §9, §11).
+ *
+ * The inks come first because choosing one is also marking in it: a reader who
+ * wants vermilion presses MARK, and a reader who wants ochre presses the ochre
+ * block. The block they press becomes the ink the next mark is made in, through
+ * settings.ink, so the choice is made once and then forgotten about.
+ *
+ * Everything here is reachable from the keyboard while the selection stands:
+ * the first letter of each word runs it, 1–4 mark in each ink, the arrow keys
+ * walk the line, and Escape puts the offer down. The keys are taken in the
+ * capture phase, so the page does not also turn when LOOK UP is pressed — `l`
+ * is a page forward everywhere else.
+ *
+ * The whole line is a sheet by DESIGN §6: the same paper, opaque, square, one
+ * hairline, no shadow. */
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useShell } from "../App";
+import { api } from "../lib/ipc";
+import { INKS, type MarkerInk } from "../types";
+import type { Selected } from "./Paginator";
+import { Translation } from "./Translation";
+import "../styles/selection.css";
+
+/** Used only if the document has no `--baseline`, which never happens outside
+ * a test renderer. Mirrors tokens.css. */
+const FALLBACK_BASELINE = 15.5;
+
+/** A selection this short is a term the dictionary can answer; a longer one is
+ * looked up by its first word. macOS defines words and small phrases, not
+ * paragraphs, and a reader who selected a sentence and asked for a definition
+ * meant the thing they were reading, not the sentence. */
+const TERM_WORDS = 4;
+const TERM_CHARS = 48;
+
+interface Action {
+  /** The key that runs it: the first letter of the word. */
+  key: string;
+  word: string;
+  run: () => void;
+}
+
+interface Place {
+  left: number;
+  top: number;
+  /** The line sits above the passage because there was no room below it. */
+  above: boolean;
+}
+
+export interface SelectionProps {
+  /** The passage in hand. `x` and `y` are the foot of its last line, in the
+   * coordinates of the element the line is positioned in. */
+  selected: Selected;
+  /** The head of the passage, in the same coordinates, when the caller knows
+   * it. Without it the line above is taken to be one line up from the foot. */
+  head?: number;
+  /** Keep the passage as a mark in the given ink. */
+  onMark: (selected: Selected, ink: MarkerInk) => void;
+  /** Keep it and open its note for writing. Falls back to marking. */
+  onNote?: (selected: Selected, ink: MarkerInk) => void;
+  /** Begin reading aloud at the passage. Left out where the machine has no
+   * voice, and then the line does not offer it. */
+  onSpeak?: (selected: Selected) => void;
+  /** The offer is done with: the passage stands, or it does not, but this line
+   * is no longer on the page. */
+  onDismiss: () => void;
+}
+
+export function Selection({
+  selected,
+  head,
+  onMark,
+  onNote,
+  onSpeak,
+  onDismiss,
+}: SelectionProps) {
+  const { settings, update } = useShell();
+  const lineRef = useRef<HTMLDivElement | null>(null);
+  const [place, setPlace] = useState<Place>({
+    left: selected.x,
+    top: selected.y,
+    above: false,
+  });
+  const [at, setAt] = useState(0);
+  const [translating, setTranslating] = useState(false);
+
+  const mark = useCallback(
+    (ink: MarkerInk) => {
+      onMark(selected, ink);
+      onDismiss();
+    },
+    [onMark, onDismiss, selected],
+  );
+
+  /* An ink is chosen by marking in it. The choice is kept as the default for
+   * the next mark, which is the only setting a reader changes while reading. */
+  const pick = useCallback(
+    (ink: MarkerInk) => {
+      if (ink !== settings.ink) update({ ink });
+      mark(ink);
+    },
+    [mark, settings.ink, update],
+  );
+
+  const actions: Action[] = [
+    { key: "m", word: "Mark", run: () => mark(settings.ink) },
+    {
+      key: "n",
+      word: "Note",
+      run: () => {
+        (onNote ?? onMark)(selected, settings.ink);
+        onDismiss();
+      },
+    },
+    {
+      key: "c",
+      word: "Copy",
+      run: () => {
+        void navigator.clipboard?.writeText(selected.text).catch(() => undefined);
+        onDismiss();
+      },
+    },
+    {
+      key: "l",
+      word: "Look up",
+      /* The system dictionary, which is a better dictionary than one we would
+       * ship and is already on the machine. macOS shows its own panel. */
+      run: () => {
+        const term = termOf(selected.text);
+        if (term) {
+          void api()
+            .then((engine) => engine.lookUp(term))
+            .catch(() => undefined);
+        }
+        onDismiss();
+      },
+    },
+    { key: "t", word: "Translate", run: () => setTranslating(true) },
+  ];
+
+  if (onSpeak) {
+    actions.push({
+      key: "r",
+      word: "Read aloud",
+      run: () => {
+        onSpeak(selected);
+        onDismiss();
+      },
+    });
+  }
+
+  const count = INKS.length + actions.length;
+
+  /** Move the keyboard along the line. The buttons are in document order, so
+   * the inks come first and the words follow them. */
+  const move = (to: number) => {
+    const next = ((to % count) + count) % count;
+    setAt(next);
+    lineRef.current?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
+  };
+
+  /** What the key handler reads. Held in a ref so the handler is registered
+   * once: it is a capture-phase listener on the window, and re-attaching it
+   * every render would race with the page's own keys. */
+  const latest = useRef({ actions, pick, move, dismiss: onDismiss, at, count, translating });
+  latest.current = { actions, pick, move, dismiss: onDismiss, at, count, translating };
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isTyping(event.target)) return;
+      const state = latest.current;
+      // The sheet is over the line and answers for itself, Escape included.
+      if (state.translating) return;
+
+      const stop = () => {
+        event.preventDefault();
+        // The reading page turns on `l`, `h`, the arrows and the space bar, and
+        // it listens on the window. Taken here first, and taken for good.
+        event.stopPropagation();
+      };
+
+      if (event.key === "Escape") {
+        stop();
+        state.dismiss();
+        return;
+      }
+
+      // The arrows belong to the line only while the line has the keyboard;
+      // otherwise they are still the reader's way of turning the page.
+      if (lineRef.current?.contains(document.activeElement)) {
+        switch (event.key) {
+          case "ArrowRight":
+          case "ArrowDown":
+            stop();
+            state.move(state.at + 1);
+            return;
+          case "ArrowLeft":
+          case "ArrowUp":
+            stop();
+            state.move(state.at - 1);
+            return;
+          case "Home":
+            stop();
+            state.move(0);
+            return;
+          case "End":
+            stop();
+            state.move(state.count - 1);
+            return;
+          default:
+            break;
+        }
+      }
+
+      if (event.key.length !== 1) return;
+
+      const digit = Number(event.key);
+      if (Number.isInteger(digit) && digit >= 1 && digit <= INKS.length) {
+        const ink = INKS[digit - 1];
+        if (!ink) return;
+        stop();
+        state.pick(ink.key);
+        return;
+      }
+
+      const action = state.actions.find((one) => one.key === event.key.toLowerCase());
+      if (!action) return;
+      stop();
+      action.run();
+    };
+
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, []);
+
+  /* Clear of the passage, and on the grid the passage is set on: the line takes
+   * the slot under the last line of the passage, or — where the foot of the
+   * page leaves no room for it — the slot above the passage's first line.
+   *
+   * It has to land on a whole line of the column. `selected.y` is the foot of
+   * the passage's last line, which is exactly where the next line of type
+   * begins, and the line is one leading deep (selection.css holds its border
+   * box to two baselines). Setting it half a leading lower, as it was, cuts two
+   * lines of prose in half instead of covering one: the reader was left with
+   * the tops of one line showing above the paper and the tails of the next
+   * below it.
+   *
+   * The width is measured rather than guessed, being the width of six words in
+   * the reader's own language. */
+  useLayoutEffect(() => {
+    const line = lineRef.current;
+    if (!line || translating) return;
+    const parent = line.offsetParent instanceof HTMLElement ? line.offsetParent : null;
+    const leading = baselineOf(line) * 2;
+    const box = line.getBoundingClientRect();
+    const width = parent ? parent.clientWidth : window.innerWidth;
+    const height = parent ? parent.clientHeight : window.innerHeight;
+
+    const left = Math.max(0, Math.min(selected.x, width - box.width));
+    const under = selected.y;
+    const above = under + box.height > height;
+    const top = above
+      ? Math.max(0, (head ?? selected.y - leading) - box.height)
+      : under;
+
+    setPlace((current) =>
+      current.left === left && current.top === top && current.above === above
+        ? current
+        : { left, top, above },
+    );
+  }, [selected.x, selected.y, selected.text, head, translating]);
+
+  if (translating) {
+    return <Translation text={selected.text} onClose={() => setTranslating(false)} />;
+  }
+
+  return (
+    <div
+      className="selection"
+      ref={lineRef}
+      role="toolbar"
+      aria-orientation="horizontal"
+      aria-label="The passage in hand"
+      data-above={place.above ? "true" : "false"}
+      style={{ left: `${place.left}px`, top: `${place.top}px` }}
+      /* A press inside the line must not collapse the selection it is about,
+       * and the reading page must not read the release as a page turn. */
+      onPointerDown={(event) => event.preventDefault()}
+      onPointerUp={(event) => event.stopPropagation()}
+    >
+      <span className="selection__inks">
+        {INKS.map((ink, index) => (
+          <button
+            key={ink.key}
+            type="button"
+            className="selection__ink"
+            data-ink={ink.key}
+            aria-label={`Mark in ${ink.name.toLowerCase()}`}
+            aria-current={ink.key === settings.ink ? "true" : undefined}
+            aria-keyshortcuts={String(index + 1)}
+            tabIndex={index === at ? 0 : -1}
+            onFocus={() => setAt(index)}
+            onClick={() => pick(ink.key)}
+          />
+        ))}
+      </span>
+
+      {actions.map((action, index) => (
+        <button
+          key={action.key}
+          type="button"
+          className="selection__action furniture"
+          aria-label={action.word}
+          aria-keyshortcuts={action.key.toUpperCase()}
+          tabIndex={INKS.length + index === at ? 0 : -1}
+          onFocus={() => setAt(INKS.length + index)}
+          onClick={action.run}
+        >
+          {action.word}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What the dictionary is handed: a short selection whole, a long one by its
+ * first word, and either of them without the punctuation it was set with. */
+export function termOf(text: string): string {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return "";
+  const whole = words.join(" ");
+  if (words.length <= TERM_WORDS && whole.length <= TERM_CHARS) return bare(whole);
+  return bare(words[0] ?? "");
+}
+
+function bare(word: string): string {
+  return word.replace(/^[^\p{L}\p{N}]+/u, "").replace(/[^\p{L}\p{N}]+$/u, "");
+}
+
+function baselineOf(el: Element): number {
+  const raw = getComputedStyle(el).getPropertyValue("--baseline");
+  const value = parseFloat(raw);
+  return Number.isFinite(value) && value > 0 ? value : FALLBACK_BASELINE;
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "INPUT";
+}

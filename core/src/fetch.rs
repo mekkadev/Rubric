@@ -179,7 +179,10 @@ fn get(url: &str) -> Result<Download> {
     })
 }
 
-fn agent() -> &'static ureq::Agent {
+/// The one agent the crate makes requests with: one user agent string, one
+/// redirect policy, one connection pool. Shared with [`crate::translate`] so a
+/// second module cannot quietly acquire a second set of manners.
+pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
         ureq::Agent::new_with_config(

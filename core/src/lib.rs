@@ -20,6 +20,7 @@ pub mod model;
 pub mod opds;
 pub mod sanitize;
 pub mod store;
+pub mod translate;
 
 pub use error::{Error, Result};
 pub use model::{

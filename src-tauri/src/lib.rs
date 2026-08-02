@@ -17,8 +17,9 @@
 //! The ids carried by `rubric://menu` are exactly the `id` fields of the menu
 //! tables below: `about`, `settings`, `add-book`, `add-from-address`,
 //! `open-catalogue`, `stock:<name>` for each of the nine stocks in
-//! `src/types.ts`, `text-larger`, `text-smaller`, `flow`, `library`,
-//! `contents`, `marks`, `reading-log`, `find`, `palette`, `speech`.
+//! `src/types.ts`, `text-larger`, `text-smaller`, `flow`, `spread`,
+//! `contents`, `library`, `marks`, `reading-log`, `find`, `palette`,
+//! `speech`.
 
 mod commands;
 
@@ -81,6 +82,8 @@ pub fn run() {
             commands::search,
             commands::settings,
             commands::set_settings,
+            commands::set_ink,
+            commands::translate,
         ])
         .setup(|app| {
             let dir = rubric_dir(app.handle())?;
@@ -176,10 +179,24 @@ const FILE: &[Line] = &[
 ];
 
 /// The nine stocks, in the order `STOCKS` gives them in `src/types.ts`, then
-/// the two sizes and the choice between a page and a column.
+/// the two sizes, then the three things that decide how the book is set out:
+/// a page or a column, one leaf or an open spread, and whether the contents
+/// stand along the leading edge.
 ///
 /// Larger is Cmd and the key the plus sign sits on, which is what Cmd-plus has
 /// always meant on a Mac keyboard.
+///
+/// Spread and Contents are toggles, and they carry no check mark, for the same
+/// reason Flow carries none: whether the spread is set and whether the contents
+/// are showing is the interface's to know. The shell would have to be told, and
+/// a check mark that lags what is on screen is worse than no check mark. The
+/// item says the name of the thing; choosing it turns that thing over.
+///
+/// Contents used to sit in Go, when it was a page to travel to. It is a panel
+/// that stands open now, so it belongs with the other decisions about how the
+/// book is laid out. The id it emits has not changed, so neither has the
+/// interface. `Ctrl+Cmd+S` is what macOS has meant by a sidebar since Mail, and
+/// an accelerator is physics, not visual language.
 const VIEW: &[Line] = &[
     line("stock:auto", "Automatic", ""),
     line("stock:paper", "Paper", ""),
@@ -195,13 +212,14 @@ const VIEW: &[Line] = &[
     line("text-smaller", "Smaller", "CmdOrCtrl+Minus"),
     RULE,
     line("flow", "Flow", "CmdOrCtrl+R"),
+    line("spread", "Spread", ""),
+    line("contents", "Contents", "Ctrl+Cmd+S"),
 ];
 
 const GO: &[Line] = &[
     line("library", "Library", "CmdOrCtrl+1"),
-    line("contents", "Contents", "CmdOrCtrl+2"),
-    line("marks", "Marks", "CmdOrCtrl+3"),
-    line("reading-log", "Reading Log", "CmdOrCtrl+4"),
+    line("marks", "Marks", "CmdOrCtrl+2"),
+    line("reading-log", "Reading Log", "CmdOrCtrl+3"),
     RULE,
     line("find", "Find", "CmdOrCtrl+F"),
     line("palette", "Palette", "CmdOrCtrl+K"),
@@ -496,6 +514,21 @@ mod tests {
             assert!(!line.text.is_empty(), "{} has no words on it", line.id);
             assert!(seen.insert(line.id), "{} appears twice", line.id);
         }
+    }
+
+    /// The spread and the contents are decisions about how the book is set
+    /// out, so they are in View; and Contents is in one menu only, because an
+    /// id is the whole message and the same message may be sent from one place
+    /// or it is two items pretending to be one.
+    #[test]
+    fn the_view_menu_carries_the_spread_and_the_contents() {
+        let in_view = |wanted: &str| VIEW.iter().any(|line| line.id == wanted);
+        assert!(in_view("spread"), "the spread cannot be turned on");
+        assert!(in_view("contents"), "the contents cannot be put away");
+        assert!(
+            !GO.iter().any(|line| line.id == "contents"),
+            "Contents is still in Go as well"
+        );
     }
 
     /// Every stock the interface offers has to be reachable from the menu, or

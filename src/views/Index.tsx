@@ -11,7 +11,9 @@
  * naming what will go.
  *
  * A shell that routes the doors itself passes `onDoor`. Without one the index
- * shows each room in place, so the doors work whatever the shell knows. */
+ * shows the other pages in place, so the doors work whatever the shell knows.
+ * The settings are the exception, because they are not a page: they are a sheet
+ * laid over whatever is in front, and the shell is what lays it. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
@@ -22,7 +24,6 @@ import { Import, messageFrom, useImport, type PendingImport } from "../component
 import { Quotations, type QuotationChapter } from "../components/Quotations";
 import { Catalogue } from "./Catalogue";
 import { Log } from "./Log";
-import { Settings } from "./Settings";
 import "../styles/index.css";
 
 type Order = "added" | "read" | "author" | "title";
@@ -309,6 +310,17 @@ export function Index({ onDoor }: IndexProps) {
         onDoor(door);
         return;
       }
+      /* The settings are no longer a room. They are a sheet laid on whatever is
+       * in front, and what is in front here is the library, which is exactly
+       * what a reader setting the type wants to still be able to see. Hosting
+       * them in place, as the other three doors are hosted, put a sheet down
+       * the right-hand third of the window and took the library away behind
+       * it — a sheet laid on nothing. The shell lays it instead. DESIGN §6. */
+      if (door === "settings") {
+        setNotice("");
+        go({ kind: "settings", bookId: null });
+        return;
+      }
       if (door === "quotations" && !marked) {
         setNotice("No book has been opened yet, so nothing is marked.");
         return;
@@ -316,7 +328,7 @@ export function Index({ onDoor }: IndexProps) {
       setNotice("");
       setRoom(door);
     },
-    [onDoor, marked],
+    [onDoor, marked, go],
   );
 
   const leaveRoom = useCallback(() => {
@@ -420,7 +432,9 @@ export function Index({ onDoor }: IndexProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [room, stops, cursor, chosen, asking, open, extendTo, desk]);
 
-  if (room === "settings") return <Settings onClose={leaveRoom} />;
+  /* No settings room: the sheet is laid over this page rather than in place of
+   * it, and `enter` sends that door to the shell. The three below are pages,
+   * and a page does replace what it is entered from. */
   if (room === "catalogues") return <Catalogue onLeave={leaveRoom} />;
   if (room === "log") return <Log onClose={leaveRoom} />;
   if (room === "quotations" && marked) {

@@ -1,0 +1,194 @@
+/* The contents page, standing along the leading edge of the reading view.
+ *
+ * It is set as a book sets its contents: the cover and the title at the head,
+ * then the chapters in the reading face at index size, each with its folio at
+ * the right and a leader between. Nothing here is a row in a list — there is
+ * no background of its own, no shadow but the cover's, no corner radius, and
+ * the only thing dividing it from the page is one hairline. DESIGN §5b, §6.
+ *
+ * Every vertical measure is a multiple of --baseline; every colour, size and
+ * face comes from tokens.css. */
+
+.contents {
+  /* Wide enough for an index line of ordinary length and its folio, narrow
+   * enough that the measure beside it is untouched.
+   *
+   * Seventeen baselines was not wide enough. At the index size this file is set
+   * in, half the chapters of an ordinary book — "Down the Rabbit-Hole", "The
+   * Queen's Croquet-Ground" — turned over onto a second line, and the leader
+   * between the name and the folio was squeezed to its four-dot minimum, so the
+   * column read as a ragged list with a stray fleck of dots against each folio
+   * rather than as a contents page. Twenty-one holds those names on one line
+   * and leaves the leader long enough to lead. A name longer than that still
+   * turns over, as it does in print; it is not cut short with an ellipsis. */
+  --contents-width: calc(var(--baseline) * 21);
+
+  position: relative;
+  grid-area: contents;
+  flex: 0 0 auto;
+  width: var(--contents-width);
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: var(--page-inset-top) calc(var(--baseline) * 2) var(--page-inset-bottom);
+  border-inline-end: 1px solid var(--rule);
+  /* A contents page is set in the reading face, at index size — DESIGN §5b.
+   * The furniture inside it keeps the interface face, as it does everywhere. */
+  font-family: var(--family-reading);
+  font-size: var(--size-entry);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink);
+  user-select: none;
+}
+
+/* ---- The head: the cover, the title, the author ----------------------- */
+
+.contents__head {
+  margin-bottom: calc(var(--baseline) * 2);
+}
+
+/* The one object shadow the design permits, because a cover is a real board.
+ * It is drawn at whatever proportion the board has: the height follows the
+ * width, and nothing is cropped to a shape of ours. DESIGN §6. */
+.contents__cover {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: var(--baseline);
+  border-radius: 0;
+  background: var(--surface);
+  box-shadow:
+    0 1px 2px color-mix(in oklab, var(--ink) 18%, transparent),
+    0 calc(var(--baseline) * 0.4) calc(var(--baseline) * 1.4)
+      color-mix(in oklab, var(--ink) 24%, transparent);
+}
+
+/* Set as the index sets a book: the title in ink, the author under it in
+ * italic and muted ink. */
+.contents__title,
+.contents__author {
+  display: block;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+.contents__title {
+  font-weight: 500;
+}
+
+.contents__author {
+  font-style: italic;
+  color: var(--ink-muted);
+}
+
+/* ---- The chapters ------------------------------------------------------ */
+
+.contents__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Nested where the book nests it. One indent of a baseline, at every depth,
+ * because a contents page marks its parts by position and not by a rule or an
+ * arrow. */
+.contents__list .contents__list {
+  padding-inline-start: var(--baseline);
+}
+
+.contents__line {
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 0.5);
+  width: 100%;
+  text-align: start;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  color: var(--ink);
+}
+
+.contents__name {
+  min-width: 0;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+.contents__line:hover .contents__name {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  text-decoration-thickness: from-font;
+}
+
+/* The leader: a run of dots between the chapter and its folio, sitting on the
+ * baseline of the line it belongs to and nowhere else. It carries no text, so
+ * its baseline is the bottom of its own box — which is where the dots are, and
+ * so where the type is. It is not a rule under the whole line. */
+.contents__leader {
+  flex: 1 1 auto;
+  min-width: var(--baseline);
+  height: 0;
+  border-bottom: 1px dotted var(--rule);
+}
+
+/* Folios are furniture: interface face, tabular figures, muted ink. They never
+ * shift as they change. DESIGN §4, §10.12. */
+.contents__folio {
+  flex: 0 0 auto;
+  min-width: 3ch;
+  font-family: var(--family);
+  font-size: var(--size-folio);
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  text-align: end;
+}
+
+/* The chapter in hand. This is where the reader is, which is a trace of the
+ * reader, and it is the only vermilion on this page. DESIGN §3. */
+.contents__line[data-here],
+.contents__line[data-here] .contents__folio {
+  color: var(--rubric);
+}
+
+/* ---- The places kept --------------------------------------------------- */
+
+.contents__kept {
+  margin-top: calc(var(--baseline) * 2);
+  padding-top: var(--baseline);
+  border-top: 1px solid var(--rule);
+}
+
+.contents__heading {
+  display: block;
+  margin-bottom: calc(var(--baseline) * 0.5);
+  font-family: var(--family);
+}
+
+/* A kept place is a line of the words the page began with, so it is set
+ * smaller and quieter than a chapter: the contents proper come first. */
+.contents__line--place {
+  font-size: var(--size-marginalia);
+  line-height: calc(var(--baseline) * 1.5);
+  color: var(--ink-muted);
+}
+
+.contents__line--place:hover {
+  color: var(--ink);
+}
+
+.contents__none {
+  margin: 0;
+  color: var(--ink-muted);
+  text-wrap: pretty;
+}
+
+/* No room for a column and a measure both. The contents are put away by the
+ * window rather than by the reader, and come back with the width; the switch
+ * in the settings is untouched, so nothing has to be turned back on. */
+@media (max-width: 48rem) {
+  .contents {
+    display: none;
+  }
+}

@@ -36,6 +36,12 @@ pub enum Error {
     #[error("no book in the library with that identifier")]
     NoSuchBook,
 
+    #[error("translation needs a DeepL key: paste one in Settings, under Translation")]
+    NoTranslationKey,
+
+    #[error("the passage could not be translated: {detail}")]
+    TranslationFailed { detail: String },
+
     #[error("could not read the file: {0}")]
     Io(#[from] std::io::Error),
 

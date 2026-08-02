@@ -6,7 +6,7 @@
 
 use crate::model::{
     BookManifest, BookMeta, BookSummary, Bookmark, Format, Highlight, LogDay, LogSummary,
-    ParsedBook, Progress, SearchHit, TocEntry,
+    MarkerInk, ParsedBook, Progress, SearchHit, TocEntry,
 };
 use crate::sanitize::{rewrite_refs, text_of};
 use crate::{Error, Result};
@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS highlights (
     end        INTEGER NOT NULL,
     text       TEXT NOT NULL,
     note       TEXT,
+    ink        TEXT NOT NULL DEFAULT 'rubric',
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS highlights_by_book ON highlights (book_id, chapter, start);
@@ -137,10 +138,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_excerpts
     USING fts5(text, tokenize='unicode61 remove_diacritics 2');
 ";
 
+/// Columns [`SCHEMA`] gained after libraries had already been written with it.
+/// `CREATE TABLE IF NOT EXISTS` cannot widen a table that exists, so each of
+/// these is looked for by name and added if it is missing. The default in the
+/// statement is what an existing row means: a mark made before there was a
+/// choice of ink was made in rubric, and it keeps that colour.
+const ADDED_COLUMNS: [(&str, &str, &str); 1] = [(
+    "highlights",
+    "ink",
+    "ALTER TABLE highlights ADD COLUMN ink TEXT NOT NULL DEFAULT 'rubric'",
+)];
+
 /// Bumped when [`SCHEMA`] gains something. Every statement in it is
 /// `IF NOT EXISTS`, so a library file written by an earlier version opens,
-/// gains the new tables, and keeps everything it already held.
-const SCHEMA_VERSION: i32 = 2;
+/// gains the new tables, and keeps everything it already held; anything that
+/// cannot be expressed that way is in [`ADDED_COLUMNS`].
+const SCHEMA_VERSION: i32 = 3;
 
 /// Progress at or past which a book counts as finished in the reading log.
 /// Books end in acknowledgements and indexes that nobody reads to the last
@@ -189,6 +202,7 @@ impl Library {
     fn prepare(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
         conn.execute_batch(INDEXES)?;
+        widen(&conn)?;
         conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(Library { conn })
     }
@@ -476,10 +490,10 @@ impl Library {
         self.conn
             .prepare_cached(
                 "INSERT INTO highlights (id, book_id, chapter, \"start\", \"end\", text, note, \
-                 created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                 ink, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                  ON CONFLICT(id) DO UPDATE SET chapter = excluded.chapter, \
                  \"start\" = excluded.\"start\", \"end\" = excluded.\"end\", \
-                 text = excluded.text, note = excluded.note",
+                 text = excluded.text, note = excluded.note, ink = excluded.ink",
             )?
             .execute(params![
                 highlight.id,
@@ -489,6 +503,7 @@ impl Library {
                 highlight.end as i64,
                 highlight.text,
                 highlight.note,
+                ink_name(highlight.ink),
                 highlight.created_at
             ])?;
         Ok(())
@@ -496,7 +511,7 @@ impl Library {
 
     pub fn highlights(&self, book_id: &str) -> Result<Vec<Highlight>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, book_id, chapter, \"start\", \"end\", text, note, created_at \
+            "SELECT id, book_id, chapter, \"start\", \"end\", text, note, ink, created_at \
              FROM highlights WHERE book_id = ?1 ORDER BY chapter, \"start\", \"end\"",
         )?;
         let rows = stmt.query_map(params![book_id], |row| {
@@ -508,10 +523,24 @@ impl Library {
                 end: count(row.get(4)?),
                 text: row.get(5)?,
                 note: row.get(6)?,
-                created_at: row.get(7)?,
+                ink: ink_from_row(row.get(7)?),
+                created_at: row.get(8)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Change the ink an existing mark is made in. The mark itself does not
+    /// move: a reader recolouring a passage is sorting it, not re-marking it.
+    pub fn set_ink(&mut self, highlight_id: &str, ink: MarkerInk) -> Result<()> {
+        let changed = self
+            .conn
+            .prepare_cached("UPDATE highlights SET ink = ?2 WHERE id = ?1")?
+            .execute(params![highlight_id, ink_name(ink)])?;
+        if changed == 0 {
+            return Err(Error::NoSuchBook);
+        }
+        Ok(())
     }
 
     pub fn set_note(&mut self, highlight_id: &str, note: Option<&str>) -> Result<()> {
@@ -934,6 +963,49 @@ fn format_from_name(name: &str) -> Format {
     serde_json::from_value(serde_json::Value::String(name.to_string())).unwrap_or(Format::Unknown)
 }
 
+/// The ink's wire name, taken from its own serialisation, so the library file
+/// and the interface never disagree about what verdigris is called.
+fn ink_name(ink: MarkerInk) -> String {
+    match serde_json::to_value(ink) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => "rubric".to_string(),
+    }
+}
+
+/// An ink as the file holds it. A name this version does not know is rubric,
+/// not an error: a library written by a later version has to open, and a mark
+/// in an ink we cannot draw is still a mark.
+fn ink_from_row(name: Option<String>) -> MarkerInk {
+    name.map(|name| {
+        serde_json::from_value(serde_json::Value::String(name)).unwrap_or(MarkerInk::Rubric)
+    })
+    .unwrap_or_default()
+}
+
+/// Add any column in [`ADDED_COLUMNS`] the file does not have yet.
+fn widen(conn: &Connection) -> Result<()> {
+    for (table, column, statement) in ADDED_COLUMNS {
+        if !has_column(conn, table, column)? {
+            conn.execute(statement, [])?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a table already carries a column. `PRAGMA table_info` takes no
+/// parameters, so the table is named by interpolation — the names come from
+/// [`ADDED_COLUMNS`], which is a constant in this file.
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1007,6 +1079,7 @@ mod tests {
             end: 13,
             text: "curiouser".to_string(),
             note: None,
+            ink: MarkerInk::Rubric,
             created_at: 1_700_000_000,
         }
     }
@@ -1242,6 +1315,124 @@ mod tests {
             library.set_note("h1", Some("gone")),
             Err(Error::NoSuchBook)
         ));
+    }
+
+    #[test]
+    fn a_mark_keeps_the_ink_it_was_made_in() {
+        let mut library = Library::open_in_memory().expect("library opens");
+        let id = library
+            .insert(&sample(), "alice.epub", b"")
+            .expect("insert");
+
+        let mut first = highlight("h1", &id);
+        library.add_highlight(&first).expect("add");
+        assert_eq!(
+            library.highlights(&id).expect("marks")[0].ink,
+            MarkerInk::Rubric,
+            "a mark made with nothing said about it is vermilion"
+        );
+
+        for ink in [
+            MarkerInk::Ochre,
+            MarkerInk::Verdigris,
+            MarkerInk::Azure,
+            MarkerInk::Rubric,
+        ] {
+            first.ink = ink;
+            library.add_highlight(&first).expect("add");
+            assert_eq!(library.highlights(&id).expect("marks")[0].ink, ink);
+        }
+
+        let mut second = highlight("h2", &id);
+        second.chapter = 0;
+        second.start = 0;
+        second.text = "Alice".to_string();
+        second.ink = MarkerInk::Verdigris;
+        library.add_highlight(&second).expect("add");
+
+        library.set_ink("h2", MarkerInk::Azure).expect("recolour");
+        let marks = library.highlights(&id).expect("marks");
+        assert_eq!(marks[0].id, "h2");
+        assert_eq!(marks[0].ink, MarkerInk::Azure);
+        assert_eq!(marks[0].start, 0, "an ink change does not move the mark");
+        assert_eq!(marks[0].text, "Alice");
+        assert_eq!(marks[1].ink, MarkerInk::Rubric, "one mark at a time");
+
+        // An ink and a note are separate hands; neither erases the other.
+        library.set_note("h2", Some("a doubt")).expect("note");
+        let noted = library.highlights(&id).expect("marks");
+        assert_eq!(noted[0].ink, MarkerInk::Azure);
+        assert_eq!(noted[0].note.as_deref(), Some("a doubt"));
+
+        assert!(matches!(
+            library.set_ink("nope", MarkerInk::Ochre),
+            Err(Error::NoSuchBook)
+        ));
+    }
+
+    /// The other half of the migration: a library written before inks existed
+    /// opens, and every mark in it keeps its colour by keeping the only colour
+    /// there was.
+    #[test]
+    fn a_mark_made_before_there_were_inks_is_vermilion() {
+        let dir = std::env::temp_dir().join(format!("rubric-ink-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch directory");
+        let path = dir.join("library.sqlite");
+        let _ = std::fs::remove_file(&path);
+
+        let id = {
+            let mut library = Library::open(&path).expect("library opens");
+            let id = library
+                .insert(&sample(), "alice.epub", b"")
+                .expect("insert");
+            let mut mark = highlight("h1", &id);
+            mark.ink = MarkerInk::Azure;
+            library.add_highlight(&mark).expect("mark");
+
+            // Narrow the table back to what a version-2 library held: the same
+            // rows, and no ink column at all.
+            library
+                .conn
+                .execute_batch(
+                    "CREATE TABLE narrow AS SELECT id, book_id, chapter, \"start\", \"end\", \
+                     text, note, created_at FROM highlights; \
+                     DROP TABLE highlights; \
+                     ALTER TABLE narrow RENAME TO highlights;",
+                )
+                .expect("table narrows");
+            library
+                .conn
+                .pragma_update(None, "user_version", 2)
+                .expect("version");
+            id
+        };
+
+        let mut library = Library::open(&path).expect("library reopens");
+        let marks = library.highlights(&id).expect("marks");
+        assert_eq!(marks.len(), 1, "the mark itself survived");
+        assert_eq!(marks[0].text, "curiouser");
+        assert_eq!(marks[0].ink, MarkerInk::Rubric);
+
+        // The added column is a real one: it takes an ink and gives it back.
+        library.set_ink("h1", MarkerInk::Ochre).expect("recolour");
+        assert_eq!(
+            library.highlights(&id).expect("marks")[0].ink,
+            MarkerInk::Ochre
+        );
+
+        // And a pigment from a version that keeps more of them than this one
+        // reads as rubric rather than refusing to open the library.
+        library
+            .conn
+            .execute("UPDATE highlights SET ink = 'orpiment'", [])
+            .expect("a later version wrote here");
+        assert_eq!(
+            library.highlights(&id).expect("marks")[0].ink,
+            MarkerInk::Rubric
+        );
+
+        drop(library);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

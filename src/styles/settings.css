@@ -1,52 +1,61 @@
 /* The settings sheet, and the rows it is built from.
  *
- * A type founder's specimen: the proof at the head, the specimens of paper and
- * of face below it, and beneath those a column of rows — the name of a setting
- * at the left, its value at the right, a hairline between. No sliders, no
- * menus, no cards, nothing rounded, nothing that lifts off the page. */
+ * A sheet of the same paper laid over the page: opaque, square, one hairline at
+ * its edge, no shadow and no blur, covering part of the window so the page it
+ * is changing stays in view beside it. DESIGN §6.
+ *
+ * Inside it, a type founder's specimen: the tabs across the head, the proof
+ * under them, and beneath that a column of rows — the name of a setting at the
+ * left, its value at the right, a hairline between. No sliders, no menus, no
+ * cards, nothing rounded, nothing that lifts off the page. */
 
+/* What falls outside the sheet. It paints nothing at all — no tint, no blur,
+ * no scrim; the page is simply still there — and exists so that a click beside
+ * the sheet puts it down and reaches nothing behind it. */
 .settings {
-  --gutter: calc(var(--baseline) * 2);
-
-  height: 100%;
-  overflow-y: auto;
-  overflow-x: hidden;
-  display: grid;
-  grid-template-columns:
-    minmax(var(--gutter), 1fr)
-    minmax(0, 44rem)
-    minmax(var(--gutter), 1fr);
-  align-content: start;
-  padding-bottom: var(--page-inset-bottom);
-  text-wrap: pretty;
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
 }
 
-.settings > * {
-  grid-column: 2;
+/* How much of the window the sheet takes, declared once because two things
+ * need the same number: the sheet's own width, and the room the reading page
+ * gives up while the sheet is down, so that the page re-sets itself into what
+ * is still showing instead of being cut down the middle. See `.reading` in
+ * Reader.tsx. It is stated in vw rather than per cent so that the page, which
+ * is not fixed to the window, can use the same figure. */
+:root {
+  --sheet-settings-width: min(44rem, 72vw);
 }
 
-/* The proof and the way out stay at the head of the page while the rest of the
- * sheet scrolls under them: the reader is changing the setting of this very
- * paragraph, and has to be able to see it while doing so. */
+:root[data-sheet="settings"] {
+  --sheet-width: var(--sheet-settings-width);
+}
+
 .settings__sheet {
-  position: sticky;
-  top: 0;
-  z-index: 1;
+  /* Part of the window, never the whole of it: the book keeps the rest. Wide
+   * enough for four paper specimens across, which is the widest thing the
+   * sheet has to hold. */
+  width: var(--sheet-settings-width);
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  align-content: start;
   background: var(--paper);
-  border-bottom: 1px solid var(--rule);
-  padding-block: var(--page-inset-top) var(--baseline);
-}
+  border-inline-start: 1px solid var(--rule);
+  padding: var(--page-inset-top) calc(var(--baseline) * 2) var(--page-inset-bottom);
+  text-wrap: pretty;
 
-/* A band of paper below the rule. Without it a row half-way under the sheet is
- * guillotined mid-glyph and its descenders hang below the rule like debris. A
- * row is two baselines tall, so one baseline of cover means what shows under
- * the rule is either a whole line or nothing. */
-.settings__sheet::after {
-  content: "";
-  position: absolute;
-  inset: 100% 0 auto;
-  height: var(--baseline);
-  background: var(--paper);
+  /* The specimens are laid out against the sheet, not against the window: the
+   * sheet is a third of a wide screen and the two have nothing to do with one
+   * another. */
+  container: settings / inline-size;
+
+  /* The keyboard is brought into the sheet when it opens, and a focus ring
+   * around the whole sheet would be a rectangle drawn on the paper. */
+  outline: none;
 }
 
 .settings__head {
@@ -65,12 +74,48 @@
   color: var(--ink);
 }
 
-/* Set with whatever is currently chosen. Bounded so that a large size on a
- * short window cannot push the whole sheet off the screen. */
+/* ---- Tabs -------------------------------------------------------------- */
+
+/* The five groups, as words in furniture type across the head. The one in hand
+ * is in ink and the rest are muted: that is the whole of the distinction. No
+ * pill, no underline, and nothing that slides from one to the next — a tab
+ * being chosen is not a physical action. DESIGN §7. */
+.settings__tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(var(--baseline) * 1.5);
+  margin-top: calc(var(--baseline) * 2);
+  padding-bottom: var(--baseline);
+  border-bottom: 1px solid var(--rule);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.settings__tab {
+  cursor: default;
+}
+
+.settings__tab:hover {
+  color: var(--ink);
+}
+
+.settings__tab[aria-selected="true"] {
+  color: var(--ink);
+}
+
+/* ---- The proof --------------------------------------------------------- */
+
+/* Set with whatever is currently chosen, in the reader's own words when a book
+ * is open behind the sheet. Bounded so that a large size on a short window
+ * cannot push the rows off the screen; what will not fit is cut at the trim. */
 .settings__proof {
   margin-top: calc(var(--baseline) * 2);
-  max-width: var(--measure);
-  max-height: calc(var(--baseline) * 16);
+  max-height: calc(var(--baseline) * 10);
+  /* A line of paper under the proof, so that a row scrolled up under it is cut
+   * clear of the descenders rather than through them. Outside the box: the
+   * clip is at ten baselines, which is five lines set at any size. */
+  margin-bottom: var(--baseline);
   overflow: hidden;
   font-family: var(--family-reading);
   font-size: var(--size-body);
@@ -86,26 +131,63 @@
   text-indent: var(--paragraph-indent, 0);
 }
 
-/* A reader's mark, and the only place the vermilion appears on this screen —
- * in the specimens it stands for the mark the reader would make on that stock. */
+/* ---- The reader's inks -------------------------------------------------- */
+
+/* A mark is a wash behind the text, never a colour of type, and the four inks
+ * are the four a rubricator kept. DESIGN §3. The wash is derived from the ink
+ * exactly as tokens.css derives the vermilion's, so all four are the same
+ * strength — which is the whole point of them: they separate an argument from
+ * a fact from a doubt, and none of them shouts louder than another.
+ *
+ * The ink itself is set on whichever element names one, and inherited from
+ * there. The mix cannot be held in a custom property of its own: a var() inside
+ * a custom property is substituted where the property is declared, not where it
+ * is used, so one --wash on the sheet would be the vermilion four times. */
+.settings {
+  --marker: var(--rubric);
+}
+
+[data-ink="rubric"] {
+  --marker: var(--ink-rubric);
+}
+
+[data-ink="ochre"] {
+  --marker: var(--ink-ochre);
+}
+
+[data-ink="verdigris"] {
+  --marker: var(--ink-verdigris);
+}
+
+[data-ink="azure"] {
+  --marker: var(--ink-azure);
+}
+
+/* A reader's mark, and the only place a marker ink appears on this screen. In
+ * the proof it is the ink they have chosen to mark in; in the specimens it
+ * stands for the mark they would make on that stock. */
 .settings__mark {
-  background: var(--rubric-wash);
+  background: color-mix(in oklab, var(--marker) 14%, transparent);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
 
-/* ---- Groups ------------------------------------------------------------ */
+/* ---- The panel --------------------------------------------------------- */
 
-.settings__group {
-  margin-top: calc(var(--baseline) * 3);
-}
-
-.settings__group-head {
-  margin: 0 0 var(--baseline);
+/* One group at a time. It is the only part of the sheet that scrolls: the
+ * proof and the tabs stay where they are, because the reader is changing the
+ * setting of that very paragraph and has to see it while doing so. */
+.settings__panel {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-top: var(--baseline);
 }
 
 .settings__foot {
-  margin: calc(var(--baseline) * 3) 0 0;
+  margin: calc(var(--baseline) * 2) 0 0;
+  padding-top: var(--baseline);
+  border-top: 1px solid var(--rule);
   font-size: var(--size-marginalia);
   line-height: var(--baseline);
   color: var(--ink-muted);
@@ -113,7 +195,7 @@
 
 /* ---- Specimens --------------------------------------------------------- */
 
-/* Four across, or two on a narrow window — never three. Auto-fill was giving
+/* Four across, or two on a narrow sheet — never three. Auto-fill was giving
  * three at some widths, and three equal columns is the one arrangement
  * DESIGN §10.6 refuses. */
 .specimens {
@@ -122,7 +204,7 @@
   gap: calc(var(--baseline) * 2) calc(var(--baseline) * 1.5);
 }
 
-@media (max-width: 46rem) {
+@container settings (max-width: 32rem) {
   .specimens {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -138,7 +220,7 @@
   margin-bottom: calc(var(--baseline) * 2);
 }
 
-@media (max-width: 46rem) {
+@container settings (max-width: 32rem) {
   .specimens--faces {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -253,6 +335,46 @@
 .control__value {
   justify-self: stretch;
   text-align: end;
+}
+
+/* ---- The four inks, as one row ------------------------------------------ */
+
+/* Four names, each in its own wash, at the right of a row like any other
+ * value. The row gives the names whatever width they need — they are words,
+ * and a word that has been cut in half is not a name. */
+.control--inks {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.control--inks:hover {
+  background: none;
+}
+
+.control__value--inks {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 calc(var(--baseline) * 1.5);
+}
+
+.ink {
+  cursor: default;
+}
+
+.ink__name {
+  display: inline-block;
+  background: color-mix(in oklab, var(--marker) 14%, transparent);
+  color: var(--ink-muted);
+  border-bottom: 1px solid transparent;
+}
+
+.ink[aria-checked="true"] .ink__name,
+.ink:hover .ink__name {
+  color: var(--ink);
+}
+
+.ink[aria-checked="true"] .ink__name {
+  border-bottom-color: var(--ink);
 }
 
 /* ---- Values that are their own example ---------------------------------- */

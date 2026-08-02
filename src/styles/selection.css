@@ -1,0 +1,208 @@
+/* What a selection offers, and the sheet TRANSLATE opens.
+ *
+ * Two surfaces, one grammar: the same paper, opaque, square cornered, one
+ * hairline at the edge, no shadow and no blur (DESIGN §6). Every colour comes
+ * from tokens.css, every vertical dimension is a multiple of --baseline, and
+ * nothing here animates — the line appears where the passage is and that is
+ * all it does. */
+
+/* ---- The line ----------------------------------------------------------- */
+
+/* Set clear of the passage, never over it: the position is measured in
+ * Selection.tsx and arrives as left and top, on the grid the column is set on.
+ *
+ * The border box is exactly one leading — two baselines — so the line stands in
+ * a line slot of the column and covers one line of prose rather than the halves
+ * of two. That is what the hairline is subtracted for: the paper above and
+ * below the words is half a baseline less the rule that closes it, which puts
+ * the outside of the box on the grid rather than the inside. On a window too
+ * narrow to hold six words the line wraps, and it wraps by a whole leading for
+ * the same reason. */
+.selection {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  max-width: 100%;
+  /* Down the grid, across by the space between two words. */
+  gap: var(--baseline) calc(var(--baseline) * 0.75);
+  padding-block: calc(var(--baseline) * 0.5 - 1px);
+  padding-inline: calc(var(--baseline) * 0.75);
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  line-height: var(--baseline);
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* ---- The four inks ------------------------------------------------------ */
+
+/* The ink is set on whichever element names one and inherited from there. It
+ * cannot be held in a custom property of its own: a var() inside a custom
+ * property is substituted where the property is declared, not where it is used,
+ * so one --wash on the line would be the vermilion four times over.
+ *
+ * The four pigments are named in base.css, from DESIGN §3. */
+.selection {
+  --marker: var(--rubric);
+}
+
+.selection [data-ink="rubric"] {
+  --marker: var(--ink-rubric);
+}
+
+.selection [data-ink="ochre"] {
+  --marker: var(--ink-ochre);
+}
+
+.selection [data-ink="verdigris"] {
+  --marker: var(--ink-verdigris);
+}
+
+.selection [data-ink="azure"] {
+  --marker: var(--ink-azure);
+}
+
+.selection__inks {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--baseline) * 0.5);
+}
+
+/* A block of the wash the mark will actually wear — the same low strength as a
+ * mark in the text, because that is the promise the block is making. At that
+ * strength a bare block of it would barely be there, so each carries a hairline
+ * like everything else on this paper, and the ink in hand carries its hairline
+ * in ink. */
+.selection__ink {
+  width: var(--baseline);
+  height: var(--baseline);
+  background: color-mix(in oklab, var(--marker) 14%, transparent);
+  border: 1px solid var(--rule);
+}
+
+.selection__ink[aria-current="true"] {
+  border-color: var(--ink);
+}
+
+.selection__ink:hover {
+  border-color: var(--ink-muted);
+}
+
+.selection__ink[aria-current="true"]:hover {
+  border-color: var(--ink);
+}
+
+/* ---- The words ---------------------------------------------------------- */
+
+/* Words, not icons: DESIGN §9. They inherit the furniture role — uppercase at
+ * the tracking of a running head — and they are divided by a middot, as a
+ * printed line of headings would be. */
+.selection__action {
+  color: var(--ink-muted);
+}
+
+.selection__action:hover,
+.selection__action:focus-visible {
+  color: var(--ink);
+}
+
+.selection__action + .selection__action::before {
+  content: "·";
+  margin-inline-end: calc(var(--baseline) * 0.75);
+  color: var(--ink-muted);
+  letter-spacing: 0;
+}
+
+/* ---- The translation sheet ---------------------------------------------- */
+
+/* What falls outside the sheet paints nothing at all: no tint, no scrim, no
+ * blur. The page is simply still there, and a click on it puts the sheet
+ * down. */
+.translation {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Declared once, for the same reason the settings sheet declares its own: the
+ * reading page gives this width up while the sheet is down and re-sets itself
+ * into the paper that is left, so the sheet covers margin rather than cutting
+ * a page in half. See `.reading` in Reader.tsx. */
+:root {
+  --sheet-translation-width: min(34rem, 60vw);
+}
+
+:root[data-sheet="translation"] {
+  --sheet-width: var(--sheet-translation-width);
+}
+
+.translation__sheet {
+  /* Part of the window, never the whole of it: the book keeps the rest, and a
+   * passage set at the reading measure needs no more than this. */
+  width: var(--sheet-translation-width);
+  height: 100%;
+  overflow-y: auto;
+  background: var(--paper);
+  border-inline-start: 1px solid var(--rule);
+  padding: var(--page-inset-top) calc(var(--baseline) * 2) var(--page-inset-bottom);
+  text-wrap: pretty;
+  hanging-punctuation: first last;
+
+  /* The keyboard is brought into the sheet when it opens, and a focus ring
+   * around the whole sheet would be a rectangle drawn on the paper. */
+  outline: none;
+}
+
+.translation__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(var(--baseline) * 2);
+  min-height: var(--baseline);
+}
+
+.translation__exit:hover,
+.translation__exit:focus-visible {
+  color: var(--ink);
+}
+
+/* The passage as it stands. It is the thing being asked about rather than the
+ * thing being read, so it is set in the muted ink and the translation below it
+ * is not. */
+.translation__passage {
+  margin: calc(var(--baseline) * 2) 0 0;
+  font-family: var(--family-reading);
+  font-size: var(--size-body);
+  line-height: calc(var(--baseline) * 2);
+  color: var(--ink-muted);
+}
+
+/* One hairline between the two languages, and nothing else dividing them. */
+.translation__result {
+  margin-top: calc(var(--baseline) * 2);
+  padding-top: calc(var(--baseline) * 2);
+  border-top: 1px solid var(--rule);
+}
+
+.translation__text {
+  margin: 0;
+  font-family: var(--family-reading);
+  font-size: var(--size-body);
+  line-height: calc(var(--baseline) * 2);
+}
+
+.translation__note,
+.translation__service {
+  margin: calc(var(--baseline) * 2) 0 0;
+  font-size: var(--size-marginalia);
+  line-height: var(--baseline);
+  color: var(--ink-muted);
+}
+
+.translation__note {
+  margin-top: 0;
+}

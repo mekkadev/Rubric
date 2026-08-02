@@ -56,6 +56,98 @@
   text-overflow: ellipsis;
 }
 
+/* ---- The spread --------------------------------------------------------- */
+
+/* Two pages on one sheet of paper, and it is the page's own paper: nothing is
+ * drawn between them but a hairline at the fold. The paginator sets
+ * data-spread on the frame once it has measured that both pages can still hold
+ * the measure the reader asked for, and publishes --leaf-width — the width of
+ * the open spread — from the same measurement. DESIGN §5b.
+ *
+ * The outer margin is given up here. A spread leaves no room for marginalia
+ * beside it, so the reader's notes collapse to reference marks in the text and
+ * their band at the foot — which is what §5 already asks of a page whose outer
+ * margin has run out. The margin track is kept at zero rather than removed, so
+ * the page around it measures the collapse for itself. */
+.reader:has(> .reader__frame[data-spread="true"]) {
+  grid-template-columns: minmax(0, 1fr) 0;
+  grid-template-areas:
+    "head   margin"
+    "text   margin"
+    "notes  margin"
+    "folio  margin";
+  column-gap: 0;
+  justify-items: center;
+}
+
+/* Everything on the page is held to the width of the spread, so the running
+ * head, the notes and the strip at the foot end where the trim margins begin
+ * and the leaf reads as one open book rather than as type on a wide sheet. */
+.reader:has(> .reader__frame[data-spread="true"]) > .running-head,
+.reader:has(> .reader__frame[data-spread="true"]) > .reader__frame,
+.reader:has(> .reader__frame[data-spread="true"]) > .reader__notes,
+.reader:has(> .reader__frame[data-spread="true"]) > .speech,
+.reader:has(> .reader__frame[data-spread="true"]) > .reader__foot {
+  width: 100%;
+  max-width: var(--leaf-width);
+}
+
+/* The measure the reader asked for, held as a live length so the paginator can
+ * read it off the page instead of resolving `ch` itself. It draws nothing.
+ *
+ * `.reader__floor` is the narrowest measure a spread may set. A page of an
+ * octavo runs to about fifty-five characters, so a spread that gives each page
+ * a little less than the reader asked for is a book, not a compromise —
+ * refusing the second page entirely on a laptop, which is what an exact
+ * threshold does, is the worse answer. */
+.reader__gauge,
+.reader__floor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--measure);
+  height: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* The fold: one hairline down the middle of the gutter, the depth of the text
+ * block. The gutter itself is the column gap, so the two pages are continuous
+ * paper — there is no band of another colour between them. */
+.reader__fold {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 0;
+  border-left: 1px solid var(--rule);
+  pointer-events: none;
+}
+
+/* Each page carries its own folio, set at its outer corner as a book sets
+ * them: the verso's at the left trim, the recto's at the right. The recto is
+ * blank where the chapter ended on the verso. */
+.reader__folios {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-between;
+  height: calc(var(--baseline) * 2);
+  font-family: var(--family);
+  font-size: var(--size-folio);
+  line-height: calc(var(--baseline) * 2);
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  pointer-events: none;
+}
+
+.reader__frame[data-spread="false"] > .reader__fold,
+.reader__frame[data-spread="false"] > .reader__folios {
+  display: none;
+}
+
 /* ---- Text column ------------------------------------------------------- */
 
 .reader__frame {
@@ -67,11 +159,12 @@
   contain: layout paint style;
 }
 
-/* The only element that moves during a turn, and it is three pages wide
- * however long the chapter is: the page being left, the page being entered,
- * and the one after it. Paint containment keeps the rest of the column strip
- * out of the layer, so the cost of a turn stops depending on the length of the
- * chapter. Width, height and offset come from the paginator's measurement.
+/* The only element that moves during a turn, and it is three leaves wide
+ * however long the chapter is: the leaf being left, the leaf being entered,
+ * and the one after it — where a leaf is one page, or both pages of a spread.
+ * Paint containment keeps the rest of the column strip out of the layer, so the
+ * cost of a turn stops depending on the length of the chapter. Width, height
+ * and offset come from the paginator's measurement.
  *
  * `will-change` is set only while it moves — a layer held permanently costs
  * memory on every chapter nobody is turning. */
@@ -246,13 +339,21 @@
 
 /* Too narrow for an outer margin: the notes drop to the foot of the page and
  * are keyed to reference marks in the text. Not a sidebar, not a modal. */
+/* The band is a fixed four baselines deep, because a band that grew would take
+ * depth from the text above it, which would re-set the page, which would change
+ * which marks fall on it. But three lines is not always enough: four marks made
+ * on one page put four reference marks in the type and only three notes under
+ * it, and a call with nothing to call on is worse than a band that has to be
+ * run down. It keeps its depth and gives up what will not fit to a scroll. */
 .reader__notes {
   grid-area: notes;
   height: calc(var(--baseline) * 4);
   margin-top: calc(var(--baseline) * 2);
   padding-top: var(--baseline);
   border-top: 1px solid var(--rule);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   font-family: var(--family);
   font-size: var(--size-marginalia);
   line-height: var(--baseline);
@@ -299,33 +400,10 @@
   border-top: 1px solid var(--rule);
 }
 
-/* ---- The one action a selection offers ---------------------------------- */
+/* What a selection offers is set in selection.css. It is a line of words and
+ * four inks now, laid on the paper as a sheet; the rules that used to place a
+ * single word in the inner margin went with the word. */
 
-.reader__offer {
-  position: absolute;
-  z-index: 2;
-  line-height: calc(var(--baseline) * 2);
-  font-family: var(--family);
-  color: var(--ink);
-  cursor: default;
-}
-
-/* In the inner margin, on the line the passage ends on. Nothing else is ever
- * set there, so it can be a word on the paper: no ground, no border, nothing
- * covered. */
-.reader__offer[data-over="margin"] {
-  left: calc(var(--baseline) * 2);
-  transform: translateY(calc(var(--baseline) * -2));
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
-  text-decoration-thickness: from-font;
-}
-
-/* No margin left to use, so it goes on the page. Then it needs its own ground
- * and a hairline, or the words beneath would be read through it. */
-.reader__offer[data-over="text"] {
-  transform: translateY(calc(var(--baseline) * 0.5));
-  padding-inline: calc(var(--baseline) * 0.75);
-  background: var(--paper);
-  border: 1px solid var(--rule);
+.reader__floor {
+  width: var(--measure-floor, var(--measure));
 }

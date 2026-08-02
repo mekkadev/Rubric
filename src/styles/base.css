@@ -14,6 +14,62 @@
   --size-furniture: calc(var(--size-body) * 0.58); /* 11px */
 }
 
+/* The four marker inks DESIGN §3 names, which tokens.css does not yet carry.
+ * Every surface that offers them — the settings sheet, the line a selection
+ * offers, the wash on a mark in the text — was reaching for these names and
+ * falling back to plain ink, so three of the four pigments were the same grey
+ * and the reader was being offered a choice that did not exist.
+ *
+ * The vermilion is the stock's own, so a mark made in it is the same red as
+ * the reader's other traces on that paper. The other three are the values in
+ * DESIGN §3, in their light and dark castings. They are never text colour and
+ * never the interface's: they are washed behind a passage the reader chose,
+ * at the one strength every wash in the product is mixed at. These belong in
+ * tokens.css beside the stocks. */
+:root {
+  --ink-rubric: var(--rubric);
+  --ink-ochre: #b8860b;
+  --ink-verdigris: #2f6b4f;
+  --ink-azure: #2a4b8d;
+}
+
+:root[data-stock="slate"],
+:root[data-stock="night"],
+:root[data-stock="ink"] {
+  --ink-ochre: #d9a441;
+  --ink-verdigris: #4e9b77;
+  --ink-azure: #5b84d6;
+}
+
+/* A sheet is laid on the page and the page gives up the room it takes.
+ *
+ * Every sheet in the product — the settings, a translation — stands against the
+ * trailing edge and publishes its width as `--sheet-width` while it is down
+ * (settings.css and selection.css declare the widths; the components set
+ * `data-sheet` on this element). Without this the sheet lands halfway across
+ * whatever is behind it and leaves a column of three-letter line ends and
+ * cut-off furniture against its edge: half a recto on the reading page, the
+ * count of books and CHOOSE A FILE on the library.
+ *
+ * Giving the room up is also the point of setting the type from a sheet rather
+ * than from a screen of its own. What is being proofed is the reader's own
+ * page, whole and at its own measure, and it re-sets under them as they set it.
+ *
+ * The pages are named rather than selected structurally, so that the sheets
+ * themselves — which are also children of the root — are not given a margin
+ * against their own edge. A page never gives up so much that it has nothing
+ * left to set.
+ *
+ * A fixed-layout book is not in this list. It is a stack of pictures of paper
+ * with no type of ours to cut, and the sheet simply covers part of a picture. */
+.index,
+.catalogue,
+.log,
+.colophon,
+.reading {
+  padding-inline-end: min(var(--sheet-width, 0px), calc(100% - var(--baseline) * 12));
+}
+
 /* Reset, but only as far as a reading application needs. */
 *,
 *::before,
