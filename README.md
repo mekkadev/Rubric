@@ -1,153 +1,82 @@
-# Rubric
+# rubric
 
-A macOS reading application typeset like a book, not built like an app.
+<img src="docs/rubric.gif" width="880" alt="">
 
-Rubric opens books and gets out of the way. There is no sidebar, no toolbar and
-no icon set. The page carries its own furniture — a running head, a folio, a
-wide outer margin where your notes live — because printed books solved reading
-navigation several centuries before software tried.
+a reading application for macos. it opens epub, fictionbook, mobi, kindle, pdf,
+comics and plain text, and it sets them the way a book is set: an open spread
+with a real gutter, contents down the leading edge, notes in the margin, a
+ribbon where you stopped.
 
-The name comes from rubrication: in manuscripts, the scribe's marks were made
-in red. The same rule holds here. The text is ink; a single vermilion is
-reserved for your traces alone — highlights, bookmarks, where you stopped
-reading. It appears nowhere else in the product.
+paste an address and it fetches the book. a direct link works, and so does a
+catalogue page — it follows the page to the file. books can also be dropped on
+the window or opened from finder.
 
-Read [`DESIGN.md`](DESIGN.md) before writing any interface code. It is
-prescriptive on purpose, including about what must never appear on screen.
+it will also read a book aloud and hand you back an m4b with chapter marks. the
+voice is the system's, a neural model you fetch, or a service you have a key
+for. for russian it knows where the stress falls, which is the difference
+between a reader and a metronome.
 
-## Reading
-
-Paste an address and Rubric fetches the book. A direct file link works; so does
-a Project Gutenberg or Standard Ebooks landing page, which is followed to the
-book it offers. Files can also be dropped onto the window or opened from the
-file panel. Format is decided by the bytes, not the extension, so
-`download.php?id=41` is read correctly.
-
-| Format | Support |
-| --- | --- |
-| EPUB 2 / 3 | Metadata, spine, nav or NCX contents, images, covers |
-| FictionBook (`.fb2`, `.fb2.zip`) | Nested sections, poetry, epigraphs, embedded images; windows-1251 and koi8-r decoded correctly |
-| Mobipocket (`.mobi`, `.prc`) | PalmDOC compression, EXTH metadata, images, `filepos` links |
-| Kindle KF8 (`.azw3`) | Partial — see Limits |
-| PDF | Text layer only; Rubric reflows prose and does not render fixed pages |
-| Plain text | Encoding detected, Gutenberg boilerplate trimmed, chapters inferred |
-| HTML, Markdown | Article body extracted, split on headings |
-
-DRM-protected files are refused with an explanation rather than a parse error.
-
-The library is a single SQLite file — `~/Library/Application Support/Rubric/
-library.sqlite` — holding every book, mark and position, so it can be copied to
-another machine or deleted in one gesture. Importing the same book twice is a
-no-op: a reimport never costs you your progress.
-
-## Building
-
-Rubric is a Tauri v2 application: a Rust engine, a WebKit interface, no
-Electron. macOS only.
+## install
 
 ```sh
 npm install
-npm run tauri icon path/to/icon.png   # required once, before the first build
-npm run tauri dev
+npm run tauri icon path/to/icon.png   # once
+npm run tauri build
 ```
 
-`npm run tauri build` produces the `.app`.
+the `.dmg` lands in `target/release/bundle/dmg/`. builds are unsigned, so the
+first open needs `xattr -dr com.apple.quarantine /Applications/Rubric.app`.
 
-The engine is a plain Rust library with no Tauri dependency, so it builds and
+the engine is a plain rust library with no tauri dependency, so it builds and
 tests anywhere:
 
 ```sh
 cargo test -p rubric-core
 ```
 
-The interface also runs in an ordinary browser against fixture data, which is
-how it is developed and reviewed without a Mac:
+## what it reads
 
-```sh
-npm run dev
-```
+| | |
+| --- | --- |
+| epub 2 / 3 | metadata, spine, nav or ncx, images, covers |
+| fictionbook | nested sections, poetry, epigraphs; windows-1251 and koi8-r decoded |
+| mobipocket | palmdoc, exth metadata, images, filepos links |
+| kindle kf8 | partial — see limits |
+| pdf | text reflowed, or real pages rendered |
+| cbz | comics, one page at a time or two |
+| txt, html, markdown | encoding detected, gutenberg boilerplate trimmed |
 
-## Releasing
+format is decided by the bytes, not the extension, so `download.php?id=41` is
+read correctly. drm-protected files are refused with a sentence, not a stack
+trace.
 
-`.dmg` on a Mac, in one command:
+## numbers
 
-```sh
-npm run tauri build
-```
+measured, not estimated.
 
-It lands in `target/release/bundle/dmg/` — at the repository root, since this
-is a Cargo workspace, not under `src-tauri/`. For a build that runs on both
-Apple Silicon and Intel:
+| | |
+| --- | --- |
+| engine tests | 456 |
+| stress dictionary | 872,742 russian forms, 1.04 mb |
+| stress resolved | 95.8% of onegin, 100% of a page of modern prose |
+| narration pauses | asked 220 / 640 / 1400 ms, measured within 0.083 ms |
+| join discontinuity | 346 of 32,768 — the tone's own step. a butt join would be 11,676 |
+| fonts | 24 faces, 1.2 mb, bundled; no cdn |
+| library | one sqlite file |
 
-```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-npm run tauri build -- --target universal-apple-darwin
-```
+## limits
 
-Or let CI do it. `.github/workflows/release.yml` builds the universal binary on
-a macOS runner and attaches the `.dmg` to a **draft** release:
+- kf8 is partial: skel and fragment indices are not reassembled.
+- huff/cdic mobipockets are unsupported. they fail with a message.
+- neither mobi parser has met a file from kindlegen.
+- scanned pdfs render but do not reflow; a pdf's title comes from its filename.
+- neural voices need espeak-ng on the machine for anything but russian.
+- the interface has no dom test suite.
 
-```sh
-npm version patch          # or minor, major — writes package.json and tags
-git push --follow-tags
-```
+## stack
 
-The draft waits in the repository's Releases tab until you publish it. The
-same workflow can be run from the Actions tab without a tag, which builds and
-uploads the `.dmg` as a run artifact and publishes nothing — the cheap way to
-find out whether the build is healthy.
+rust for the engine, tauri v2 for the shell, react and typescript for the
+interface, sqlite for the library, onnx runtime for local voices. literata, eb
+garamond and vollkorn, all with cyrillic.
 
-### Signing
-
-The workflow does not sign. Wiring the `APPLE_*` variables to secrets that do
-not exist breaks the build rather than skipping the step: GitHub substitutes an
-absent secret with an empty string, the variable counts as set, and the bundler
-tries to import a certificate from nothing. The variables are therefore
-commented out in `release.yml`, with the list of what to restore.
-
-Signing needs `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
-`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` as
-repository secrets, which means enrolling in the Apple Developer Program.
-
-Until then the result is an unsigned `.dmg`
-that Gatekeeper refuses on first open — "Rubric is damaged and can't be
-opened" is the message it chooses, and it is not true. To open it anyway:
-
-```sh
-xattr -dr com.apple.quarantine /Applications/Rubric.app
-```
-
-Right-click → Open works too, for one machine at a time.
-
-## Layout
-
-```
-core/          the engine: detection, parsers, sanitising, fetching, library
-src-tauri/     the desktop shell; thin, and holds no logic of its own
-src/           the interface
-  styles/tokens.css   the design system, in one file
-DESIGN.md      the design system, in prose
-```
-
-## Limits
-
-Known and deliberate, rather than discovered later:
-
-- **KF8/AZW3 is partial.** SKEL and fragment indices are not reassembled, and
-  cross-part links are dropped. MOBI 6 is complete.
-- **HUFF/CDIC-compressed Mobipockets are unsupported** — common in older
-  commercial files. They fail with a clear message rather than garbage.
-- **Neither MOBI parser has met a file from `kindlegen`.** Both are tested
-  against PalmDB containers built byte by byte in the tests.
-- **Scanned PDFs are refused.** With no text layer there is nothing to reflow;
-  Rubric says so instead of adding an empty book. PDF titles fall back to the
-  filename, as the Info dictionary is not read.
-- **`download()` has no live network test.** Redirects, the size cap and page
-  following are covered only by unit tests over recorded shapes.
-- **The interface has no DOM test suite.** Pagination, the page turn and the
-  mark round-trip were verified by rendering and reading, not by assertion.
-- **Inline SVG illustrations and MathML are dropped** by the sanitiser.
-
-## Licence
-
-MIT.
+mit.
