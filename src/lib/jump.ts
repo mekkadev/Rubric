@@ -1,12 +1,7 @@
-/* Asking the reading page to move while it is already on screen.
- *
- * App's View union addresses a book by id and nothing finer, so navigating to
- * the book already open re-renders nothing: the Reader's effects are keyed on
- * that id and do not run a second time. Writing the position through the
- * engine first covers the case where the Reader is about to mount and reads it
- * as its starting place; this covers the case where it is already reading.
- *
- * When the View union grows a position, this file goes away. */
+/* Asking the reading page to move while it is already on screen. App's View
+ * union addresses a book by id and nothing finer, so navigating to the book
+ * already open re-renders nothing. Writing the position through the engine
+ * covers a Reader about to mount; this covers one already reading. */
 
 export interface Jump {
   bookId: string;

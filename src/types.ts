@@ -62,8 +62,7 @@ export interface BookManifest {
   progress: Progress | null;
 }
 
-/** The inks a reader may mark in. A scribe kept more than one; see DESIGN §3.
- * The interface never uses any of them for itself. */
+/** The inks a reader may mark in. The interface never uses any for itself. */
 export type MarkerInk = "rubric" | "ochre" | "verdigris" | "azure";
 
 export const INKS: readonly { key: MarkerInk; name: string }[] = [
@@ -94,12 +93,9 @@ export interface SearchHit {
   excerpt: string;
 }
 
-/** Paper stocks, not "themes". `auto` follows the system appearance, which is
- * what a Mac application is expected to do and therefore the default.
- *
- * Every stock is a real paper: a ground, an ink, and one vermilion that belongs
- * to the reader's marks. They are ordered light to dark, which is the order the
- * settings page shows them in. */
+/** Paper stocks. Each is a ground, an ink, and one vermilion reserved for the
+ * reader's marks. Ordered light to dark, which is the order the settings page
+ * shows them in. */
 export type Stock =
   | "auto"
   | "paper"
@@ -191,8 +187,7 @@ export interface Settings {
   voice: string | null;
   /** What a footnote does to a reading aloud. */
   footnoteSpeech: FootnoteSpeech;
-  /** Silence after a sentence, a paragraph and a section, in milliseconds.
-   * These are the difference between a robot and a reader. */
+  /** Silence after a sentence, a paragraph and a section, in milliseconds. */
   pauseSentence: number;
   pauseParagraph: number;
   pauseSection: number;
@@ -225,8 +220,7 @@ export const DEFAULT_SETTINGS: Settings = {
   pauseSection: 1500,
 };
 
-/** A place kept, as distinct from a passage marked. In the interface this is a
- * ribbon at the head of the page, not a highlight. */
+/** A place kept, as distinct from a passage marked. */
 export interface Bookmark {
   id: string;
   book_id: string;
@@ -237,7 +231,7 @@ export interface Bookmark {
   created_at: number;
 }
 
-/** The reading log, kept as a page of the colophon rather than a dashboard. */
+/** The reading log. */
 export interface LogSummary {
   /** Unix day → minutes read that day, most recent last. */
   days: { day: number; minutes: number }[];
@@ -287,8 +281,6 @@ export interface Translation {
   service: string;
 }
 
-/* ---- Narration ---------------------------------------------------------- */
-
 /** Where a voice comes from, which is also what it costs. */
 export type VoiceKind = "system" | "neural" | "cloud";
 
@@ -296,12 +288,10 @@ export interface Voice {
   id: string;
   name: string;
   /** BCP-47 tags it speaks well. A voice is never offered for a language it
-   * cannot hold — an English voice reading Russian is the worst thing this
-   * feature can do. */
+   * cannot hold. */
   languages: string[];
   kind: VoiceKind;
-  /** Stated plainly to the reader: "on this Mac", "needs a DeepL-style key",
-   * "460 MB to download". */
+  /** Stated plainly to the reader: "on this Mac", "460 MB to download". */
   note: string;
   /** Set for a voice that must be fetched before it can speak. */
   download: { bytes: number; installed: boolean } | null;
@@ -322,8 +312,7 @@ export interface NarrationStatus {
   message: string | null;
 }
 
-/** One spoken span, tying the audio back to the text it came from. This is what
- * lets the page follow the voice, and the voice resume where the eye stopped. */
+/** One spoken span, tying the audio back to the text it came from. */
 export interface Timing {
   /** Character offsets into the chapter's visible text. */
   start: number;

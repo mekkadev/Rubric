@@ -1,10 +1,6 @@
-//! FictionBook parsing.
-//!
-//! A single XML document. Beware encoding: a great many FB2 files in the
-//! wild are windows-1251 or koi8-r and declare it only in the XML prologue.
+//! FictionBook parsing: a single XML document. Beware encoding — many FB2 files
+//! are windows-1251 or koi8-r and declare it only in the XML prologue.
 //! `.fb2.zip` and `.fbz` are zipped single documents and arrive here too.
-//!
-//! See the contract in [`super`] — it is binding, not advisory.
 
 use crate::model::{BookMeta, Chapter, Format, ParsedBook, Resource, TocEntry};
 use crate::sanitize;
@@ -18,9 +14,9 @@ use std::io::{Cursor, Read};
 const FORMAT: &str = "FictionBook";
 const XML: XmlVersion = XmlVersion::Implicit1_0;
 
-/// How deep the element tree may nest. Past this a document is generated or
-/// hostile rather than typeset, and the rendering walk has to stay off the
-/// stack's edge; deeper subtrees are dropped.
+/// Past this depth a document is generated or hostile rather than typeset, and
+/// the rendering walk must stay off the stack's edge; deeper subtrees are
+/// dropped.
 const MAX_DEPTH: usize = 64;
 
 /// How deep the table of contents may nest before we stop following it.
@@ -29,9 +25,9 @@ const MAX_TOC_DEPTH: usize = 12;
 /// Deepest heading a nested section can reach.
 const MAX_HEADING: usize = 6;
 
-/// Elements dropped with their contents. None of these are FictionBook; they
-/// arrive when someone has pasted a web page into a book, and their text is
-/// markup rather than prose. Anything else unrecognised keeps its contents.
+/// Dropped with their contents: none are FictionBook, they arrive when a web
+/// page has been pasted into a book. Anything else unrecognised keeps its
+/// contents.
 const DROPPED: [&str; 20] = [
     "script", "style", "link", "meta", "base", "iframe", "object", "embed", "applet", "form",
     "input", "button", "select", "textarea", "noscript", "svg", "canvas", "video", "audio",
@@ -47,10 +43,6 @@ const BASE64: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::n
         .with_decode_allow_trailing_bits(true),
 );
 
-/// Parse a FictionBook file into the normalised model.
-///
-/// `source_name` is the original filename or the last path segment of the URL;
-/// use it only as a fallback title.
 pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     let unzipped;
     let bytes = if bytes.starts_with(b"PK\x03\x04") {
@@ -137,8 +129,8 @@ pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     })
 }
 
-/// A `.fb2.zip` or `.fbz` holds exactly one document. Anything else is a
-/// collection, and we have no way to choose from it.
+/// A `.fb2.zip` or `.fbz` holds exactly one document; anything else is a
+/// collection we cannot choose from.
 fn unzip(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| Error::malformed(FORMAT, format!("the archive could not be opened ({e})")))?;
@@ -174,10 +166,8 @@ fn unzip(bytes: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-// ---- document tree ---------------------------------------------------------
-
-/// The parsed document, with the base64 payloads lifted out of the tree so a
-/// book of plates does not carry its art twice.
+/// Base64 payloads are lifted out of the tree so a book of plates does not
+/// carry its art twice.
 struct Document {
     root: Element,
     binaries: Vec<Binary>,
@@ -436,8 +426,6 @@ fn guess_mime(id: &str) -> String {
     .to_string()
 }
 
-// ---- metadata --------------------------------------------------------------
-
 fn read_meta(root: &Element) -> BookMeta {
     let description = root.element("description");
     let title_info = description.and_then(|d| d.element("title-info"));
@@ -534,23 +522,16 @@ fn image_target(image: &Element) -> Option<String> {
     (!id.is_empty()).then(|| id.to_string())
 }
 
-// ---- chapters --------------------------------------------------------------
-
-/// One chapter before it is rendered: the nodes it covers and the identity it
-/// will be addressed by.
+/// One chapter before it is rendered.
 struct ChapterSource<'a> {
     id: String,
     title: Option<String>,
     nodes: Vec<&'a Node>,
 }
 
-/// Split the bodies into chapters.
-///
 /// The first body is the book: each top-level `<section>` is a chapter, and
-/// anything standing in front of the first section — an epigraph, a dedication
-/// — becomes the front matter. Later bodies are footnote apparatus and stay
-/// whole, so a book with four hundred notes does not become four hundred
-/// chapters.
+/// anything before the first section becomes front matter. Later bodies are
+/// footnote apparatus and stay whole.
 fn chapter_sources<'a>(bodies: &[&'a Element], names: &mut Names) -> Vec<ChapterSource<'a>> {
     let mut sources: Vec<ChapterSource<'a>> = Vec::new();
     for (index, body) in bodies.iter().enumerate() {
@@ -614,8 +595,8 @@ fn lines_of_title(section: &Element) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Record which chapter each `id` lives in, so a reference can be told from a
-/// dangling one and pointed at the right chapter.
+/// Which chapter each `id` lives in, so a live reference can be told from a
+/// dangling one.
 fn register_anchors(node: &Node, chapter: usize, anchors: &mut HashMap<String, usize>) {
     let Node::Element(e) = node else { return };
     if let Some(id) = e.attr("id") {
@@ -666,8 +647,6 @@ fn extension(name: &str) -> String {
         .map(|(_, ext)| ext.to_lowercase())
         .unwrap_or_default()
 }
-
-// ---- table of contents -----------------------------------------------------
 
 fn build_toc(sources: &[ChapterSource], anchors: &HashMap<String, usize>) -> Vec<TocEntry> {
     let mut toc = Vec::new();
@@ -746,8 +725,6 @@ fn entries_of(
     }]
 }
 
-// ---- chapter html ----------------------------------------------------------
-
 struct Renderer<'a> {
     chapter: usize,
     anchors: &'a HashMap<String, usize>,
@@ -806,9 +783,8 @@ impl Renderer<'_> {
         }
     }
 
-    /// A section's id belongs on its heading, which is where a reader arriving
-    /// from the contents should land. Only an untitled section keeps it on the
-    /// wrapper.
+    /// A section's id belongs on its heading, where a reader arriving from the
+    /// contents should land. Only an untitled section keeps it on the wrapper.
     fn section(&mut self, e: &Element, depth: usize, out: &mut String) {
         let mut head = String::new();
         if let Some(title) = e.element("title") {
@@ -834,8 +810,8 @@ impl Renderer<'_> {
         out.push_str("</section>");
     }
 
-    /// An FB2 title holds paragraphs; a heading cannot. The lines are joined
-    /// with breaks so a two-line chapter title still reads as two lines.
+    /// An FB2 title holds paragraphs and a heading cannot, so lines are joined
+    /// with breaks.
     fn heading(&mut self, title: &Element, level: usize, id: Option<&str>, out: &mut String) {
         let mut inner = String::new();
         for child in &title.children {
@@ -854,8 +830,6 @@ impl Renderer<'_> {
             return;
         }
         out.push_str(&format!("<h{level}"));
-        // The section carries the id, but its heading is where a reader
-        // arriving from the contents should land.
         if let Some(id) = id {
             self.push_named_id(id, out);
         }
@@ -923,8 +897,7 @@ impl Renderer<'_> {
         out.push_str(" />");
     }
 
-    /// FB2 links are internal or they are the web, and the web does not belong
-    /// in a chapter. An unresolvable link keeps its text and loses its tag.
+    /// An unresolvable link keeps its text and loses its tag.
     fn anchor(&mut self, e: &Element, depth: usize, out: &mut String) {
         match e.attr("href").and_then(|href| self.href(href)) {
             Some(href) => {
@@ -1010,8 +983,6 @@ fn collapse(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-// ---- xml and text ----------------------------------------------------------
-
 fn xml_reader(text: &str) -> Reader<&[u8]> {
     let mut reader = Reader::from_reader(text.as_bytes());
     let config = reader.config_mut();
@@ -1079,12 +1050,9 @@ fn reference_text(r: &quick_xml::events::BytesRef) -> String {
     }
 }
 
-/// Decode a document, believing the prologue only as far as it is believable.
-///
-/// The declaration is the best evidence there is — windows-1251 and koi8-r
-/// files are otherwise indistinguishable from each other — but it is written
-/// by whichever tool last touched the file, and converters routinely rewrite
-/// the bytes to UTF-8 while leaving the old declaration in place.
+/// The declaration is the best evidence there is — windows-1251 and koi8-r are
+/// otherwise indistinguishable — but converters routinely rewrite the bytes to
+/// UTF-8 and leave the old declaration in place.
 fn decode(bytes: &[u8]) -> String {
     if let Some((encoding, bom)) = encoding_rs::Encoding::for_bom(bytes) {
         return encoding
@@ -1111,9 +1079,8 @@ fn decode(bytes: &[u8]) -> String {
     sniff(bytes)
 }
 
-/// Whether the bytes are UTF-8 and actually use it. Legacy Cyrillic text is
-/// almost never valid UTF-8, so this settles a wrong declaration; text that is
-/// pure ASCII proves nothing either way and is left to the declaration.
+/// Legacy Cyrillic is almost never valid UTF-8, so this settles a wrong
+/// declaration. Pure ASCII proves nothing and is left to the declaration.
 fn is_wide_utf8(bytes: &[u8]) -> bool {
     std::str::from_utf8(bytes).is_ok() && bytes.iter().any(|b| *b >= 0x80)
 }
@@ -1128,9 +1095,8 @@ fn sniff(bytes: &[u8]) -> String {
         .into_owned()
 }
 
-/// The `encoding` pseudo-attribute of the XML declaration. Read from raw bytes
-/// because the encoding is what we are trying to learn; the declaration itself
-/// is ASCII in every encoding a book uses.
+/// Read from raw bytes, since the encoding is what we are trying to learn; the
+/// declaration itself is ASCII in every encoding a book uses.
 fn declared_encoding(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
     let head = &bytes[..bytes.len().min(1024)];
     let head: String = head

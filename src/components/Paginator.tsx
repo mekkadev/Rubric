@@ -1,102 +1,20 @@
-/* Pagination by CSS multi-column, moved one leaf at a time.
+/* Pagination by CSS multi-column. A "leaf" is one page, or the two pages of an
+ * open spread; everything outside this file counts in leaves. Positions are
+ * character offsets into the chapter's visible text, which survive a reflow;
+ * page numbers do not.
  *
- * The chapter is laid out in columns exactly as wide as a page; the frame clips
- * all but the leaf in hand and the flow slides sideways to turn. Nothing
- * scrolls.
+ * Two invariants hold the turn's frame budget, and both are easy to break:
  *
- * A leaf is one page, or — above the threshold in THE SPREAD below — the two
- * pages of an open spread. Everything outside this file counts in leaves: a
- * turn moves a leaf, and on a spread that is both its pages at once.
+ * 1. The column strip is tens of thousands of pixels wide, so it never moves
+ *    during a turn. It sits in a deck exactly WINDOW leaves wide and only the
+ *    deck's origin is animated; the strip catches up in `reanchor`, at rest.
+ *    `anchoredRef` is the leaf the strip is set for and `placedRef` the leaf on
+ *    the glass — between a commit and the rest they differ by one, and `base`
+ *    carries exactly that difference so the two writes cancel on screen.
  *
- * Every position is addressed as a character offset into the chapter's visible
- * text — the concatenation of its text nodes, in document order. Page numbers
- * are a property of the current layout and do not survive a change of window,
- * face or size; offsets do.
- *
- * THE SPREAD
- *
- * A book open on a desk is two pages, not one. Two columns are set side by side
- * when — and only when — each of them can still hold the measure the reader
- * asked for, with a fold between them and a trim margin outside each. The
- * measure is never narrowed to make a second column fit: below that width the
- * page is single, and the reader loses nothing.
- *
- * The gutter is the column gap, so the two pages are one strip of paper with
- * nothing drawn between them but a hairline at the fold. The fold margin is two
- * baselines on each page; the trim margin is the Van de Graaf 1.618 of it and
- * takes whatever the window has over, so the type crowds the binding exactly as
- * it does in print. Each page carries its own folio at its own outer corner.
- *
- * WHAT MOVES, AND WHY IT IS SMALL
- *
- * A long chapter is a column strip tens of thousands of pixels wide. Animating
- * that strip means asking the compositor to hold — and on a turn, to re-raster
- * — a layer the width of the whole chapter, which is what made turning feel
- * slow. So the strip does not move. It sits inside a deck exactly three leaves
- * wide, painted and clipped to that size:
- *
- *     strip offset  F = −(anchor − 1) · step    set when the deck is repainted
- *     deck offset   D = base + offset           the only animated value
- *
- * where the step is one leaf of travel — a column and its gap on a single page,
- * two of them on a spread — `offset` is the gesture's own coordinate, zero when
- * the page is at rest, and `base` is where the deck sits with the leaf on the
- * glass square in the frame. The deck therefore never has to hold more than the
- * leaf being left, the leaf being entered, and the one after it, whatever the
- * length of the chapter.
- *
- * AND WHY THE STRIP WAITS
- *
- * Moving the strip is the one genuinely expensive thing this file does: the
- * deck's contents change under it and three leaves of type have to be painted
- * again, at whatever the display rasterises at. So it is never done while the
- * page is moving. A turn commits into a leaf the deck is already holding — the
- * slot the page has just been carried over — and only the deck's own origin
- * moves, which costs a transform and nothing else. The strip catches up when
- * the page has come to rest, or at the start of the next gesture if a hand
- * arrives before the spring has finished. `anchor` is the leaf the strip is set
- * for and `placed` the leaf on the glass; between the commit and the rest they
- * differ by one, and `base` carries exactly that difference so that the two
- * writes are, on screen, no write at all.
- *
- * THE TURN IS A GESTURE, NOT AN ANIMATION
- *
- * Every turn — a flick across the trackpad, a finger on the glass, an arrow
- * key, a jump from the palette — goes through the one engine in
- * hooks/useTurnGesture.ts. While a hand is on the page the page is the hand's;
- * when it lets go the spring in lib/physics.ts carries the speed it was given
- * and either finishes the turn or brings it back. There is no second path and
- * no cancelled animation, which is why a flick that arrives mid-turn takes the
- * page over where it is rather than snapping it somewhere.
- *
- * The engine hands this file one number a frame and this file writes one
- * transform with it. It writes nothing else on a frame: `will-change` goes on
- * from the event that begins a gesture and comes off from the engine's `onRest`
- * — never from the frame callback, where a write that is not a transform would
- * cost a style pass the turn cannot afford.
- *
- * The leaf changes at the moment the turn commits, not when the animation ends:
- * the folio is written and the engine shifts its own coordinate by a step in
- * the same task, so nothing on screen moves at the changeover and the reader's
- * next gesture is already about the new page. The page around this one is told
- * through `onPage` at that same moment.
- *
- * NO LAYOUT READS DURING A TURN
- *
- * Geometry is measured once per reflow, in the ResizeObserver or after a
- * settings change, and cached. Placement arithmetic uses the cache. So does
- * every question this surface answers: the first character of every leaf is
- * resolved in `boundsFor` at the end of a measurement, in the same batch that
- * is already reading the layout, and `offsetForPage` and `pageForOffset` are
- * afterwards lookups in that table. They used to be a binary search over range
- * boxes, which put about fifteen forced layouts of the whole column strip on
- * the frame path of every single turn. No frame callback, no gesture handler
- * and no turn reads the layout at all.
- *
- * A measurement is expensive enough that it is also worth not repeating: a
- * resize that leaves the column geometry exactly as it was cannot have changed
- * a line break, and everything that could change one without changing the
- * geometry bumps the revision `measure` stamps its findings with. */
+ * 2. Nothing on the frame path reads the layout. All geometry is measured in
+ *    `measure` and cached, and the first character of every leaf is resolved
+ *    there too, so `offsetForPage` and `pageForOffset` are table lookups. */
 
 import {
   forwardRef,
@@ -119,18 +37,15 @@ import type { Highlight } from "../types";
 const FALLBACK_BASELINE = 15.5;
 /** Leaves held by the moving element: the one being read, and one either side. */
 const WINDOW = 3;
-/** The margin at the fold, on each page of a spread, in baselines. */
 const FOLD_BASELINES = 2;
-/** The trim margin against the fold margin: the canon of DESIGN §5, which sets
- * the single page's inner margin at 1fr and its outer at 1.618fr. */
+/** The trim margin against the fold margin: the 1.618 of the Van de Graaf
+ * canon. */
 const TRIM_RATIO = 1.618;
-/** The turn's damping ratio: a touch under one, so the arriving page settles
- * rather than stops. The duration it is sized against is `--turn-duration`. */
+/** Damping ratio, a touch under one so the arriving page settles rather than
+ * stops. Sized against `--turn-duration`. */
 const TURN_DAMPING = 0.82;
-/** A pause this long ends one two-finger gesture — the same figure the engine
- * reads a trackpad's ending with, because it is the same ending. It is here so
- * that a gesture handed to the page around this surface, because the chapter
- * ran out under it, is handed over whole. */
+/** A pause this long ends one two-finger gesture. Must stay the same figure the
+ * turn engine reads a trackpad's ending with. */
 const GESTURE_END = 140;
 
 export interface MarkBox {
@@ -144,12 +59,10 @@ export interface MarkBox {
 export interface Layout {
   /** Leaves the chapter runs to — what a turn steps through. */
   pages: number;
-  /** Characters in the chapter's visible text. */
   length: number;
   marks: MarkBox[];
-  /** Pages set on one leaf: two on a spread, one otherwise. */
   leaves?: number;
-  /** Pages the chapter runs to, which is `pages` × `leaves` all but the last. */
+  /** Pages the chapter runs to: `pages` × `leaves` but for the last. */
   columns?: number;
 }
 
@@ -162,9 +75,8 @@ export interface Selected {
   y: number;
 }
 
-/** What a reading surface offers the page around it. Paginator and Scroller
- * both implement it, so the reader view can hold either without knowing
- * which. */
+/** What a reading surface offers the page around it. Scroller implements it
+ * too, so the reading page can hold either without knowing which. */
 export interface SurfaceHandle {
   pageForOffset(offset: number): number;
   offsetForPage(page: number): number;
@@ -184,16 +96,13 @@ export interface SurfaceProps {
   /** Changes whenever the typography changes, forcing a re-measure. */
   revision: string;
   onLayout: (layout: Layout) => void;
-  /** The surface moved of its own accord and the page it shows has changed.
-   * Scrolling calls this every time the reader's own hand carries it to another
-   * screenful; pagination calls it the moment a gesture commits a turn, which
-   * is before the page has finished arriving — the turn is the gesture's, and
-   * React is told about it rather than asked to run it. */
+  /** The surface moved of its own accord. Pagination calls this the moment a
+   * gesture commits, before the page has finished arriving; scrolling calls it
+   * on every screenful the reader's hand carries it to. */
   onPage?: (page: number) => void;
-  /** `settings.spread`: whether two pages may be set at once where the window
-   * is wide enough for both at the reader's measure. Left out, the document
-   * element's `data-spread` is read instead, and failing that a spread is
-   * allowed and the width alone decides. */
+  /** Whether two pages may be set at once where the window is wide enough.
+   * Left out, the document element's `data-spread` decides; failing that, the
+   * width alone. */
   spread?: boolean;
 }
 
@@ -208,7 +117,6 @@ interface Geometry {
   unit: number;
   /** One leaf of travel: every column the leaf holds. */
   step: number;
-  /** Pages set side by side: two on a spread, one otherwise. */
   leaves: number;
   baseline: number;
   /** Pages the chapter runs to. */
@@ -243,29 +151,24 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     pages: 1,
     turnMs: 340,
   });
-  /** First character of each leaf. Resolved whole, once per re-setting of the
-   * type, so that nothing has to be measured to answer a turn. */
+  /** First character of each leaf, resolved whole once per re-setting of the
+   * type so that nothing has to be measured to answer a turn. */
   const boundsRef = useRef<number[]>([0]);
   const placedRef = useRef(page);
-  /** The leaf the strip is set for, which is the leaf in the deck's middle
-   * slot. Equal to `placedRef` at rest; one behind it while a turn that has
-   * committed is still arriving, because the strip waits for the quiet. */
+  /** The leaf the strip is set for: the deck's middle slot. Equal to
+   * `placedRef` at rest, one behind it while a committed turn is arriving. */
   const anchoredRef = useRef(page);
-  /** The first character of the leaf in hand. A re-setting of the type — a new
-   * measure, a new face, the spread turned on under the reader — finds the leaf
-   * again from this, so the reader keeps their sentence rather than a number
-   * the old layout gave that page. */
+  /** The first character of the leaf in hand; a re-setting of the type finds
+   * the leaf again from this rather than from a page number. */
   const heldRef = useRef(0);
-  /** Whether a spread is permitted at all; the width decides the rest. */
   const allowRef = useRef(true);
   const chapterRef = useRef<string | null>(null);
   /** Bumped by everything that can change a line break without changing the
    * frame: a chapter, a mark, a face, a size, the spread, a font arriving. */
   const revisedRef = useRef(0);
-  /** That revision and the column geometry it was measured at. */
   const stampRef = useRef("");
-  /** What the last full measurement found, kept so that a resize which changed
-   * no geometry does not have to find it again. */
+  /** What the last full measurement found, so a resize that changed no geometry
+   * does not have to find it again. */
   const foundRef = useRef<{ columns: number; pages: number; marks: MarkBox[] } | null>(null);
   // False from a re-measure until the next frame, so a reflow never animates.
   const settledRef = useRef(false);
@@ -275,32 +178,27 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
   const pagedRef = useRef(onPage);
   pagedRef.current = onPage;
 
-  /** Where the deck sits with the leaf on the glass square in the frame. −step
-   * whenever the strip is anchored under it, one step further out while a
-   * committed turn is still arriving. The gesture's offset is added to it and
-   * nothing else ever is. */
+  /** Where the deck sits with the leaf square in the frame: −step when the strip
+   * is anchored under it, one step further out while a committed turn arrives.
+   * The gesture's offset is added to it and nothing else ever is. */
   const baseRef = useRef(0);
-  /** Whether the deck is promoted at the moment. */
   const hintedRef = useRef(false);
-  /** Set while a turn that the `page` prop has already been told about is being
-   * run, so the page around this one is not told about it twice. */
+  /** Set while running a turn the `page` prop already knows about, so the page
+   * around this one is not told about it twice. */
   const silentRef = useRef(false);
-  /** Set for the rest of a gesture that ran off the end of the chapter, which
-   * makes it the reading page's gesture and not this one's: the page steps the
-   * chapter, and this surface must not also take a leaf out of the new one. */
+  /** Set for the rest of a gesture that ran off the end of the chapter: the
+   * reading page steps the chapter, and this surface must not also take a leaf
+   * out of the new one. */
   const givenRef = useRef(false);
   const gestureRef = useRef<TurnGesture | null>(null);
-  /* One options object for the life of the surface, so that a re-render cannot
-   * hand the engine a new closure and a measurement can put the new step and
-   * the new springs straight into it — the engine reads it at the moment of the
-   * event, and a measurement does not re-render this component. */
+  /* One options object for the life of the surface: a measurement writes the
+   * new step and springs straight into it without re-rendering, and the engine
+   * reads it at the moment of the event. */
   const optionsRef = useRef<TurnGestureOptions | null>(null);
 
-  /** The folio of each page of the leaf in hand. A page number is written, not
-   * rendered: a turn must not wait on React, and these two numbers sit outside
-   * the deck's containment where a text change costs nothing the turn can see.
-   * The recto is left blank where the chapter ends on the verso — a book leaves
-   * that page blank too. */
+  /** The folio of each page of the leaf in hand. Written, not rendered: a turn
+   * must not wait on React. The recto is left blank where the chapter ends on
+   * the verso. */
   const writeFolios = useCallback((leaf: number) => {
     const verso = versoRef.current;
     const recto = rectoRef.current;
@@ -316,10 +214,9 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     recto.textContent = first + 1 <= columns ? String(first + 1) : "";
   }, []);
 
-  /** The compositor hint, on for the length of a gesture and off again after
-   * it. A layer held permanently costs memory on every chapter nobody is
-   * turning, and this is the only property other than the transform that this
-   * file ever writes — never from a frame callback. */
+  /** The compositor hint, on for the length of a gesture and off after. The
+   * only property other than the transform this file writes, and never from a
+   * frame callback. */
   const hint = useCallback((on: boolean) => {
     const deck = deckRef.current;
     if (!deck || hintedRef.current === on) return;
@@ -327,24 +224,17 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     deck.style.willChange = on ? "transform" : "auto";
   }, []);
 
-  /** The one thing a frame is allowed to do. One transform, no reads, no other
-   * property, no React. */
+  /** All a frame may do: one transform, no reads, no other property, no React. */
   const write = useCallback((offset: number, _phase: TurnPhase) => {
     const deck = deckRef.current;
     if (!deck) return;
     deck.style.transform = `translate3d(${baseRef.current + offset}px, 0, 0)`;
   }, []);
 
-  /** Put the strip back under the leaf on the glass, so that leaf is in the
-   * deck's middle slot again and there is a painted leaf either side of it.
-   *
-   * Nothing on screen moves: the deck's own origin is moved back by exactly
-   * what the strip moved forward, in the same task. What does happen is a
-   * repaint — the deck's contents have changed under it, three leaves of type
-   * at whatever the display rasterises at — and that is the single most
-   * expensive thing this file does. So it is never done while the page is
-   * moving. It is done when the page has come to rest, and at the start of a
-   * gesture if a previous turn has not rested yet. */
+  /** Put the strip back under the leaf on the glass. Nothing on screen moves —
+   * the deck's origin moves back by exactly what the strip moved forward, in
+   * the same task — but three leaves of type repaint, which is the most
+   * expensive thing here. Never call it while the page is moving. */
   const reanchor = useCallback(() => {
     const leaf = placedRef.current;
     if (anchoredRef.current === leaf) return;
@@ -360,17 +250,10 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     }
   }, []);
 
-  /** The turn has committed.
-   *
-   * The leaf being entered is already in the deck — it is the slot the page has
-   * just been carried over — so the strip does not move and nothing repaints.
-   * The deck's origin takes the step instead, and the engine shifts its own
-   * coordinate by the same step in the same task, so the glass does not change.
-   * The strip catches up at `onRest`, when it is free.
-   *
-   * The page around this one is told now rather than when the spring has
-   * finished, because by now the turn has happened: the reader's next gesture
-   * is already about the new page. */
+  /** The turn has committed. The leaf being entered is already in the deck, so
+   * the deck's origin takes the step and nothing repaints; the strip catches up
+   * at `onRest`. The page around this one is told now, not when the spring
+   * finishes. */
   const onTurn = useCallback(
     (direction: TurnDirection) => {
       const next = placedRef.current + direction;
@@ -387,18 +270,13 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     [hint, reanchor, writeFolios],
   );
 
-  /* The page has arrived and the main thread has nothing to do. This is where
-   * the repaint the turn did not pay for is paid for, and where the compositor
-   * hint goes — the two things the engine's documentation says belong here. */
   const onRest = useCallback(() => {
     reanchor();
     hint(false);
   }, [hint, reanchor]);
 
-  /** Whether there is another leaf that way in this chapter, and whether this
-   * gesture is still this surface's to answer. There may be another chapter,
-   * and the page around this one is the only thing that can step to it; see the
-   * wheel guard below. */
+  /** Whether there is another leaf that way, and whether this gesture is still
+   * this surface's to answer. */
   const canTurn = useCallback((direction: TurnDirection) => {
     if (givenRef.current) return false;
     const next = placedRef.current + direction;
@@ -423,12 +301,10 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     [hint, writeFolios],
   );
 
-  /** Which column a character sits in, measured against the strip itself. The
-   * strip and the character move together — under the deck's transform and the
-   * strip's own — so the difference between them is the position in the
-   * chapter whatever either of them is doing at the time. One read of the
-   * strip's box serves a whole search, and every search this file makes happens
-   * inside a measurement. */
+  /** Which column a character sits in, measured against the strip's own left
+   * edge: the strip and the character move together under both transforms, so
+   * the difference between them holds whatever either is doing. `origin` is one
+   * read of the strip's box, reused across a whole search. */
   const columnAt = useCallback((offset: number, origin: number): number => {
     const map = mapRef.current;
     const total = map.text.length;
@@ -449,25 +325,19 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     const leading = baseline * 2;
     const frameBox = frame.getBoundingClientRect();
 
-    /* The measure the reader asked for, resolved against the face actually in
-     * use. The gauge is set to `var(--measure)` and to nothing else, so its
-     * width is the column a page owes the reader whatever the window is doing
-     * — which the frame's own width cannot say, since on a single page the
-     * frame is the measure and would answer that a spread never fits. */
+    /* The gauge is set to `var(--measure)` and nothing else, so its width is the
+     * column a page owes the reader. The frame's own width cannot answer that:
+     * on a single page the frame *is* the measure, and asking it would say a
+     * spread never fits. */
     const gauged = gaugeRef.current?.getBoundingClientRect().width ?? 0;
     const asked = gauged > 0 ? gauged : frameBox.width;
     const gaugedFloor = floorRef.current?.getBoundingClientRect().width ?? 0;
     const floor = gaugedFloor > 0 ? Math.min(gaugedFloor, asked) : asked;
 
-    /* Two pages wherever each can still be set at a measure a book would own.
-     *
-     * The threshold was the asked measure exactly, and on a laptop that meant
-     * the spread never appeared: two pages at sixty-six characters need more
-     * paper than a 14-inch screen has once the contents are standing. A printed
-     * octavo runs to about fifty-five characters a page, so a spread set a
-     * little under what was asked is a book and not a squeeze — and refusing
-     * the second page outright was the worse answer. Below the floor there is
-     * no spread; the measure is never taken past it. */
+    /* Two pages wherever each can still hold the floor measure — about the
+     * fifty-five characters of a printed octavo. Testing against the asked
+     * measure instead meant a spread never appeared on a 14-inch screen. The
+     * measure is never narrowed past the floor to make a second column fit. */
     const inner = baseline * FOLD_BASELINES;
     const fold = inner * 2;
     const trim = inner * TRIM_RATIO;
@@ -478,16 +348,14 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     const leaves = two ? 2 : 1;
 
     const width = Math.max(1, Math.floor(two ? Math.min(asked, each) : frameBox.width));
-    // The gutter is the column gap: the pages are one strip of paper, and the
-    // only thing between them is the hairline at the fold.
     const gap = Math.round(two ? fold : leading);
     const unit = width + gap;
     const step = unit * leaves;
-    // A spread carries a folio on each of its pages, so the type stops one line
-    // short of the foot and the numbers stand in the space it leaves.
+    // A spread carries a folio on each page, so the type stops one line short of
+    // the foot and the numbers stand in the space it leaves.
     const band = two ? leading : 0;
-    // Snap the column to whole lines so text sits on the baseline grid and no
-    // line is cut in half by the bottom of the frame.
+    // Whole lines only, so text sits on the baseline grid and no line is cut in
+    // half by the bottom of the frame.
     const height = Math.max(leading, Math.floor((frameBox.height - band) / leading) * leading);
 
     flow.style.width = `${width}px`;
@@ -513,9 +381,8 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
       turnMs,
     };
 
-    /* What the gesture engine has to be told, and the only things it is ever
-     * told: how far one leaf is, and the two springs, both sized from the token
-     * that names the turn's duration. The engine never measures anything. */
+    /* All the gesture engine is ever told: how far one leaf is, and the two
+     * springs. It never measures anything itself. */
     const options = optionsRef.current;
     if (options) {
       options.width = step;
@@ -524,23 +391,14 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     }
 
     /* A resize that did not change the column geometry cannot have changed a
-     * line break, so the boundaries and the marks are still the ones already
-     * measured and none of the work below is worth doing again. Everything that
-     * could change a line break without changing the geometry bumps the
-     * revision in the stamp, so this is a comparison and not a guess.
+     * line break, so the boundaries and marks below need not be found again.
+     * Everything that could change a line break without changing the geometry
+     * bumps the revision in the stamp.
      *
-     * It matters because a ResizeObserver on the reading page fires for things
-     * that are not resizes of anything this file cares about — a selection
-     * offered, a note opened, a voice line appearing — and a full measurement
-     * is the most expensive thing here.
-     *
-     * It is settled here, before the page is placed, because placing it writes
-     * the folios and a folio is a question about the column count: the recto of
-     * a spread is blank exactly where the chapter has no page to put there. Ask
-     * it against the `columns: 1` the geometry was just reset to and the last
-     * page of every chapter is answered for every page — which is what a
-     * measurement that took this shortcut used to do, leaving the reader
-     * looking at an open spread numbered `1` and nothing. */
+     * It must be settled here, before `place`: placing writes the folios, and a
+     * folio asks the column count. Answered against the `columns: 1` the
+     * geometry was just reset to, every leaf reads as the chapter's last and a
+     * spread comes out numbered `1` and blank. */
     const stamp = `${revisedRef.current}|${width}|${gap}|${height}|${leaves}`;
     const found = foundRef.current;
     const reused = found && stamp === stampRef.current ? found : null;
@@ -586,17 +444,14 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     const pages = Math.max(1, Math.ceil(columns / leaves));
     geomRef.current.pages = pages;
 
-    /* Every leaf's first character, found here and never again. This is the
-     * whole reason a turn can be free: the reading page asks for the offset of
-     * the leaf it has just landed on, and the answer is already written down. */
     boundsRef.current = boundsFor(pages, leaves, columns, total, (offset) =>
       columnAt(offset, stripBox.left),
     );
 
     const boxes = markBoxes(flow, stripBox, geomRef.current);
 
-    // The reader keeps their sentence across a re-setting of the type, and that
-    // includes the spread being turned on or off under them.
+    // The reader keeps their sentence across a re-setting of the type, the
+    // spread being turned on or off under them included.
     const held =
       total > 0
         ? Math.min(Math.floor(columnAt(heldRef.current, stripBox.left) / leaves), pages - 1)
@@ -624,8 +479,8 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     return at;
   }, []);
 
-  /** And its inverse, over the same table: the last leaf that begins at or
-   * before this character. */
+  /** Its inverse over the same table: the last leaf beginning at or before this
+   * character. */
   const pageOf = useCallback((offset: number): number => {
     const bounds = boundsRef.current;
     let lo = 0;
@@ -650,20 +505,11 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     [pageOf, offsetOfPage],
   );
 
-  /* The hint, and the one thing the page around this surface still has to be
-   * left to do.
-   *
-   * This listener is attached before the engine's — effects run in the order
-   * their hooks were declared — so it sees every wheel event first. Where this
-   * surface can answer the gesture itself it stops the event travelling any
-   * further, because the reading page has a wheel handler of its own and two
-   * handlers would turn two pages. At the ends of the chapter it cannot answer:
-   * there is no leaf that way, the engine rubber-bands, and the event is let
-   * through so that the page around it steps to the next chapter, which is the
-   * only thing that knows how.
-   *
-   * `will-change` goes on here, from an event, and comes off from the engine's
-   * `onRest` or from a press that turned out to be a tap. */
+  /* This listener must stay declared before `useTurnGesture` below: effects run
+   * in hook order, so it sees every wheel event first. Where this surface can
+   * answer the gesture it stops the event, because the reading page has a wheel
+   * handler of its own and two handlers would turn two pages. At the ends of a
+   * chapter it lets the event through, so the page can step to the next one. */
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
@@ -673,12 +519,10 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
       const delta = horizontal ? event.deltaX : event.deltaY;
       if (delta === 0) return;
       if (!canTurn(delta > 0 ? 1 : -1)) {
-        /* There is no leaf that way. The rest of this gesture belongs to the
-         * page around this surface — it is the only thing that knows there is
-         * another chapter — and none of it belongs here, or the chapter it
-         * steps to would lose its first page to the tail of the same flick.
-         * The engine still sees it and still rubber-bands, because `canTurn`
-         * says no in both directions until the hand stops. */
+        /* The rest of this gesture belongs to the reading page, or the chapter
+         * it steps to would lose its first page to the tail of the same flick.
+         * The engine still rubber-bands, because `canTurn` now says no in both
+         * directions until the hand stops. */
         givenRef.current = true;
         window.clearTimeout(quiet);
         quiet = window.setTimeout(() => {
@@ -693,9 +537,8 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
       hint(true);
     };
     const onDown = (event: PointerEvent) => {
-      // What the engine's own `claim` takes. A mouse drag across prose is a
-      // selection, and promoting the deck for it would be a repaint for
-      // nothing.
+      // Matches the engine's own `claim`: a mouse drag across prose is a
+      // selection, and promoting the deck for it would repaint for nothing.
       if (event.pointerType === "mouse") return;
       reanchor();
       hint(true);
@@ -751,8 +594,6 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     remeasure();
   }, [revision, remeasure]);
 
-  /* settings.spread, however it reaches this surface. Toggled while reading it
-   * is only another reflow, and a reflow already keeps the reader's place. */
   useLayoutEffect(() => {
     allowRef.current = allowed(spread);
     remeasure();
@@ -773,10 +614,9 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     return () => observer.disconnect();
   }, [spread, remeasure]);
 
-  /* The frame and the page it sits on are both watched. The frame alone is not
-   * enough: on a spread it is held to the width of the spread, so a window that
-   * narrows past the threshold changes the page around it without changing the
-   * frame at all. */
+  /* Both the frame and the page it sits on. The frame alone is not enough: on a
+   * spread it is held to the spread's width, so a window narrowing past the
+   * threshold changes the page around it without changing the frame at all. */
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame || typeof ResizeObserver === "undefined") return;
@@ -798,14 +638,11 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
     };
   }, [remeasure]);
 
-  /* The page prop, which is React's opinion of where the reader is.
-   *
-   * A step of one leaf is a turn and is run by the same engine a flick runs
-   * through, so a key and a trackpad produce the same motion and either can
-   * interrupt the other. Anything else — a jump, a reflow that moved the
-   * reader, a chapter — is not a turn and lands with no motion at all. A turn
-   * this effect asks for is silent: the page prop is already the answer, and
-   * telling it again would be a second render for nothing. */
+  /* A step of one leaf goes through the same engine a flick does, so a key and
+   * a trackpad produce the same motion and either can interrupt the other.
+   * Anything further — a jump, a chapter, a reflow that moved the reader —
+   * lands with no motion. A turn asked for here is silent: the `page` prop is
+   * already the answer. */
   useLayoutEffect(() => {
     if (page === placedRef.current) return;
     const delta = page - placedRef.current;
@@ -832,9 +669,8 @@ export const Paginator = forwardRef<PaginatorHandle, SurfaceProps>(function Pagi
 
   return (
     <div className="reader__frame" ref={frameRef} data-spread="false">
-      {/* The measure the reader asked for, held as a live length. It draws
-        * nothing; it exists so the threshold is decided against the column a
-        * page owes them rather than against the window. */}
+      {/* Draws nothing: these hold the asked measure and the floor measure as
+        * live lengths, for the spread threshold. */}
       <span className="reader__gauge" ref={gaugeRef} aria-hidden="true" />
       <span className="reader__floor" ref={floorRef} aria-hidden="true" />
       <div className="reader__deck" ref={deckRef}>
@@ -856,30 +692,17 @@ function strip(leaf: number, step: number): number {
 
 /** Steps of a search between two forced bisections. Interpolation alone can be
  * fooled by a chapter of very uneven pages; bisection alone is fifteen probes
- * every time. Two guesses and a halving keeps the good case at three or four
- * and the bad case logarithmic. */
+ * every time. */
 const BISECT_EVERY = 3;
 
 /**
- * The first character of every leaf, resolved once, here, and never again.
+ * The first character of every leaf. Call only from inside a measurement:
+ * `columnAt` touches the layout.
  *
- * This is the whole reason a turn can be free. The reading page asks for the
- * offset of the leaf it has just landed on — it is how the reader's place
- * survives a re-setting of the type — and that question used to be answered by
- * a binary search over range boxes, fifteen forced layouts of the entire column
- * strip, on the frame path of every turn. Answered here it costs nothing a turn
- * can feel: this runs inside a measurement, in the same batch that is already
- * reading the layout for the geometry and the marks.
- *
- * Both searches below lean on the same fact: the column a character sits in
- * never decreases as the character moves through the chapter, and it rises very
- * nearly in step with it, because a page holds about as many characters as the
- * page before it. So each leaf is looked for where the leaf before it says it
- * should be — one guess, checked, then a bracket that closes by interpolation
- * rather than by halving. A chapter costs a handful of probes a page instead of
- * a search's worth.
- *
- * `columnAt` is the only thing here that touches the layout.
+ * Both searches lean on the column of a character being non-decreasing in the
+ * character, and rising very nearly in step with it. So each leaf is looked for
+ * where the one before it says it should be, and the bracket closes by
+ * interpolation rather than halving.
  */
 function boundsFor(
   pages: number,
@@ -892,9 +715,8 @@ function boundsFor(
   if (pages <= 1 || total <= 1 || leaves <= 0) return bounds;
 
   const last = total - 1;
-  /** Characters a leaf runs to, as the chapter as a whole would have it. Kept
-   * up to date from the leaves actually resolved, so a chapter of short pages
-   * converges after the first one rather than guessing long every time. */
+  /** Characters a leaf runs to, kept up to date from the leaves resolved so
+   * far. */
   let stride = Math.max(8, Math.ceil((total / Math.max(1, columns)) * leaves));
   let previous = 0;
 
@@ -904,9 +726,8 @@ function boundsFor(
       bounds[p] = last;
       continue;
     }
-    /* The bracket: `a` is known to sit before the leaf and `b` on or after it.
-     * `a` starts at the leaf before this one, whose column is known exactly
-     * without asking, and `b` is looked for a stride further on. */
+    /* `a` sits before the leaf and `b` on or after it. `a` starts at the leaf
+     * before this one, whose column is known without asking. */
     let a = previous;
     let colA = target - leaves;
     let b = Math.min(last, previous + stride);
@@ -926,11 +747,9 @@ function boundsFor(
       if (++steps % BISECT_EVERY === 0 || colB <= colA) {
         guess = (a + b) >> 1;
       } else {
-        /* Aimed half a column short of the target, which is what keeps this
-         * from degenerating. A column is a plateau: interpolating at the
-         * target itself, when `b` already sits on it, always guesses `b` and
-         * the bracket closes one character at a time — a search that took
-         * three probes takes three hundred. */
+        /* Aimed half a column short of the target. A column is a plateau:
+         * interpolating at the target itself, when `b` already sits on it,
+         * always guesses `b` and the bracket closes one character at a time. */
         guess = a + Math.round(((target - 0.5 - colA) / (colB - colA)) * (b - a));
         if (guess <= a) guess = a + 1;
         if (guess >= b) guess = b - 1;
@@ -962,17 +781,17 @@ function boundsFor(
   return bounds;
 }
 
-/** Whether a spread is permitted. The page around the surface says so; failing
- * that the document element does; failing that, the width alone decides. */
+/** Whether a spread is permitted: the prop, then `data-spread` on the document
+ * element, then yes. */
 function allowed(given: boolean | undefined): boolean {
   if (given !== undefined) return given;
   if (typeof document === "undefined") return true;
   return document.documentElement.dataset.spread !== "false";
 }
 
-/** How much paper the reading page has across it, however it is set. Read from
- * the page rather than from the frame: on a single page the frame is exactly
- * the measure, and asking it would answer that a spread never fits. */
+/** How much paper the reading page has across it. Read from the page, not the
+ * frame: on a single page the frame is exactly the measure, and asking it would
+ * answer that a spread never fits. */
 function roomFor(frame: HTMLElement, fallback: number): number {
   const region = frame.closest(".reader");
   if (!(region instanceof HTMLElement)) return fallback;
@@ -982,12 +801,10 @@ function roomFor(frame: HTMLElement, fallback: number): number {
   return room > 0 ? room : fallback;
 }
 
-/** The width of the open spread, published to the page around it so the running
- * head and the strip at the foot end where the trim margins begin. Written only
- * when it differs from what is already there — a write that changes nothing
- * cannot start a resize loop — and the comparison is against the page itself
- * rather than a remembered value, which a remount would leave stale. Reading an
- * inline style costs no layout. */
+/** Publish the spread's width so the running head and foot strip end where the
+ * trim margins begin. Written only when it differs, or the ResizeObserver above
+ * loops; the comparison is against the element rather than a remembered value,
+ * which a remount would leave stale. */
 function publishLeaf(frame: HTMLElement, value: number | null): void {
   const region = frame.closest(".reader");
   if (!(region instanceof HTMLElement)) return;
@@ -1062,7 +879,7 @@ export function rectFor(map: TextMap, offset: number): DOMRect | null {
   return null;
 }
 
-/** Offset of a DOM position, for positions the browser hands us in a Selection. */
+/** Offset of a DOM position, as the browser hands them out in a Selection. */
 function offsetOf(map: TextMap, node: Node, within: number): number | null {
   if (node.nodeType === Node.TEXT_NODE) {
     const index = map.nodes.indexOf(node as Text);
@@ -1154,18 +971,14 @@ function markBoxes(flow: HTMLElement, origin: DOMRect, geom: Geometry): MarkBox[
   return boxes;
 }
 
-/* ---- Frame timing, in development only ---------------------------------- */
-
 /** What the last turn cost, in milliseconds between presented frames. */
 export interface TurnFrames {
-  /** Interval between consecutive animation frames, in order. */
   durations: number[];
-  /** Any frame the engine itself reported as long, over the same window. */
   longFrames: number[];
   /** The display's own interval, as observed: 8.3 on ProMotion, 16.7 on 60 Hz. */
   median: number;
-  /** Longest interval, and how many ran half again past the display's. */
   worst: number;
+  /** Frames that ran half again past the display's own interval. */
   dropped: number;
 }
 

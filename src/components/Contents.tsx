@@ -1,31 +1,7 @@
-/* The contents, standing permanently along the leading edge of the book.
- *
- * A book's contents page, not a sidebar: the cover at the head with the title
- * and the author under it, then the chapters in the reading face at index
- * size, each with its folio and a leader of dots between. Where the book nests
- * its parts, the contents nest with it. There are no disclosure arrows and no
- * icons — DESIGN §5b, §9.
- *
- * Each chapter is a Row from components/ui.tsx: the whole width of the column
- * is one target and it fills under the pointer, which is what DESIGN §6b asks
- * of a line that leads somewhere. It is still set as a contents page — the
- * reading face, the leader of dots, the folio in furniture figures at the
- * trailing edge — because a Row is a shape, not a look; what it brings is that
- * the reader can see where the line begins and ends before they press it. The
- * places kept below the chapters are the same.
- *
- * One thing here is vermilion: the chapter in hand. That is where the reader
- * is, which is a trace of the reader and the only thing on this page the
- * accent is allowed to mark — DESIGN §3.
- *
- * Under the chapters are the places kept, as their own short list: the first
- * words of the page a ribbon was laid in, and its folio.
- *
- * The element is a column of its own width with a hairline down its inner
- * edge, meant to be placed first on the reading page. It scrolls by itself,
- * keeps the chapter in hand in view, and never takes the focus off the page —
- * the reader's hands stay where the words are. `settings.contents` decides
- * whether it is drawn; the word that toggles it is at the foot of the page. */
+/* The contents, standing along the leading edge of the book. A column of its
+ * own width, meant to be placed first on the reading page; it scrolls by
+ * itself, keeps the chapter in hand in view, and never takes the focus off the
+ * page. `settings.contents` decides whether it is drawn. */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
@@ -36,11 +12,8 @@ import type { BookManifest, Bookmark, TocEntry } from "../types";
 import { Row } from "./ui";
 import "../styles/contents.css";
 
-/** Characters a page of a reflowed book holds, near enough to reckon a folio
- * from. Nothing in an EPUB has a fixed number of pages; the contents still
- * owes the reader a number to aim at, and a page whose reckoning only ever
- * grows down the column is honest about what it is. A page that knows better —
- * one that has laid the book out — passes its own folios instead. */
+/** Characters a page of a reflowed book holds, for reckoning a folio when the
+ * caller has not laid the book out and passed real ones. */
 const CHARS_PER_PAGE = 1_800;
 
 /** One line of the contents. */
@@ -55,8 +28,8 @@ interface Line {
 export interface ContentsProps {
   /** The book in hand, for the cover and the places kept. */
   bookId: string;
-  /** The book as the engine describes it. Null while it is being opened: the
-   * column is still drawn, so nothing on the page moves when it arrives. */
+  /** Null while the book is being opened; the column is still drawn, so
+   * nothing on the page moves when it arrives. */
   manifest: BookManifest | null;
   /** The chapter the reader is in. */
   chapter: number;
@@ -191,10 +164,8 @@ export function Contents({
     return list.sort((a, b) => a.chapter - b.chapter || a.offset - b.offset);
   }, [bookmarks, kept]);
 
-  // The chapter in hand is kept in view, by moving this column alone and by as
-  // little as will do it. Nothing is focused and nothing is animated: the
-  // reader is reading, and a contents that scrolled smoothly under them would
-  // be a fourth animation. DESIGN §7.
+  // This column alone moves, by as little as will do it. Nothing is focused:
+  // the reader's hands stay on the page.
   useEffect(() => {
     if (!drawn) return;
     const root = column.current;
@@ -217,9 +188,8 @@ export function Contents({
   const title = manifest?.meta.title ?? "";
   const authors = manifest?.meta.authors ?? [];
 
-  /** The name and the leader that runs from it to the folio. The leader is the
-   * contents page's own furniture and it is drawn inside the row's title, so
-   * the row keeps one shape and the dots still end where the folio begins. */
+  /** The name and the leader of dots that runs from it to the folio. Drawn
+   * inside the row's title, so the row keeps one shape. */
   const named = (title: string, leader: boolean) => (
     <>
       <span className="contents__name">{title}</span>

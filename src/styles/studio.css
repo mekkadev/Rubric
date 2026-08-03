@@ -1,19 +1,3 @@
-/* The studio.
- *
- * A page of the book's apparatus: a column of prose with lists under it, set
- * the way a publisher's list is set — a name at the left, what it costs or what
- * it needs at the right, and a hairline between one entry and the next.
- *
- * What changed in this round is what an action looks like. Every one of them —
- * fetch a voice, keep a key, begin the rendering, write the audiobook out — was
- * a word in ink with a hairline under it, which is to say it looked like the
- * prose beside it, which is to say a reader could not find it. They are Buttons
- * now, and the voices are Rows: ui.css draws all of them, so nothing on this
- * page is a control this file invented. DESIGN §6b.
- *
- * Every vertical dimension is a multiple of --baseline, which is half the
- * reading leading and moves when the reader changes it. */
-
 .studio {
   --gutter: calc(var(--baseline) * 2);
 
@@ -29,8 +13,6 @@
   padding-block: var(--page-inset-top) var(--page-inset-bottom);
   text-wrap: pretty;
 
-  /* Word counts, sizes, prices, durations and chapter numbers, all of which
-   * change under the reader while they watch. DESIGN §4, §10.12. */
   font-variant-numeric: tabular-nums;
 }
 
@@ -38,9 +20,6 @@
   grid-column: 2;
 }
 
-/* The heading and the way out. Centred rather than set on a common baseline,
- * because the way out is a control with a boundary and a boundary aligns on
- * its box. */
 .studio__head {
   display: flex;
   align-items: center;
@@ -53,11 +32,6 @@
   margin: 0;
 }
 
-/* ---- Prose -------------------------------------------------------------- */
-
-/* The sentence that says what will happen, and the line that says where the
- * rendering has got to. Both are prose, set in the reading face, because both
- * are statements about the book rather than labels on a machine. */
 .studio__prose {
   margin: calc(var(--baseline) * 3) 0 0;
   font-family: var(--family-reading);
@@ -72,17 +46,12 @@
   color: var(--ink-muted);
 }
 
-/* The same voice, standing on its own as a paragraph: the cost estimate, the
- * space a discard frees, the path an audiobook was written to. */
 .studio__aside--block {
   display: block;
   margin: var(--baseline) 0 0;
   overflow-wrap: anywhere;
 }
 
-/* Why a voice cannot be used, what a service still wants, what went wrong.
- * Smaller than the aside and set tight under whatever it explains, so it reads
- * as a footnote to that line and not as a line of its own. */
 .studio__reason {
   margin: 0;
   font-size: var(--size-marginalia);
@@ -91,26 +60,14 @@
   color: var(--ink-muted);
 }
 
-/* Where a reason stands in a list rather than under the prose, it lines up with
- * the rows around it. */
 .ui-group__rows > .studio__reason {
   padding-inline: var(--control-gap);
 }
 
-/* ---- The lists and the sections ----------------------------------------- */
-
-/* Two baselines of air over every list, which is what separates one run of
- * entries from the prose or the list above it — and none under, so the air
- * between two lists is that two and not four. */
 .studio > .ui-group {
   margin-block: calc(var(--baseline) * 2) 0;
 }
 
-/* A heading over a run of groups — the services, the rendering, the ways out.
- * The groups themselves carry their own headings and their own hairlines; this
- * only says which part of the page they belong to, so it is ruled by nothing
- * and takes the same furniture type. The list directly under one is its own,
- * and sits against it rather than two baselines below. */
 .studio__section {
   margin: calc(var(--baseline) * 2) 0 var(--baseline);
 }
@@ -120,15 +77,6 @@
   margin-block-start: 0;
 }
 
-/* ---- A key -------------------------------------------------------------- */
-
-/* A field and the button that keeps what is in it, on one line. The key is
- * written and never read back: the field is emptied the moment it is kept, and
- * the heading above says only whether one is there.
- *
- * Ranged at the top rather than centred, because the field carries a hint line
- * and sometimes an error line under it, and the button belongs beside the field
- * itself and not beside the average of the three. */
 .studio__keying {
   display: flex;
   align-items: flex-start;
@@ -141,15 +89,10 @@
   min-width: 0;
 }
 
-/* The field gives way, never the button: a word broken over two lines is not a
- * word, and a control that changes height as the line beside it wraps is not a
- * control the eye can rely on. */
 .studio__keying .ui-button {
   flex: none;
   white-space: nowrap;
 }
-
-/* ---- Acting ------------------------------------------------------------- */
 
 .studio__actions {
   display: flex;

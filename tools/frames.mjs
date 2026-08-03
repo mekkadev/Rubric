@@ -2,11 +2,11 @@
 /* frames.mjs — the frame-timing harness for the page turn.
  *
  * One command, three scenarios, ten numbers each, printed in a fixed format so
- * that two runs can be diffed and the difference read off. Everyone working on
- * the turn runs this, on the same machine, against the same build, so that the
- * figures are comparable to each other and to the baseline in tools/README.md.
+ * that two runs can be diffed and the difference read off. Run it on the same
+ * machine against the same build as the baseline in tools/README.md, or the
+ * figures do not compare.
  *
- * What it measures, and why those things:
+ * What it measures:
  *
  *   The interval between presented frames. A turn that follows the hand is a
  *   turn whose frames arrive on the display's cadence; every interval past one
@@ -19,12 +19,12 @@
  *   thread holding the frame path.
  *
  *   Forced layout. Element.prototype.getBoundingClientRect and the offsetWidth
- *   getter are counted — those are the two the rules name — and every other
- *   way of asking the engine for a box is counted beside them, by patching
- *   them all before any of the application's own script runs. The counter is
- *   armed only for the window being recorded. Nothing on the frame path may
- *   read layout, so the honest target is zero, and whatever the number is it
- *   explains the rest of the line it is printed on.
+ *   getter are the headline, and every other way of asking the engine for a
+ *   box is counted beside them, by patching them all before any of the
+ *   application's own script runs. The counter is armed only for the window
+ *   being recorded. Nothing on the frame path may read layout, so the target
+ *   is zero, and whatever the number is it explains the rest of the line it is
+ *   printed on.
  *
  * Each scenario runs three times into fresh contexts and the frames are
  * pooled. Once is not a measurement on a four-core VM.
@@ -38,7 +38,7 @@
  *   npx vite preview --port 4173 --strictPort &
  *   node tools/frames.mjs
  *
- * Flags, all of them for iteration and none of them for a claim:
+ * Flags, all of them for iteration and none of them fit to quote:
  *   --port=4173  --only=keys,flick,drag,chapter  --repeat=3  --out=tools/frames.json
  *   --headed
  *
@@ -59,21 +59,19 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, "..");
 
 /* playwright-core is not a dependency of this project and must not become one:
- * a reading application does not ship a browser automation library. It is
- * borrowed from the scratchpad the round is being worked in. */
-const PW_ROOT =
-  process.env.RUBRIC_PW_ROOT ??
-  "/tmp/claude-0/-home-user-web/2843542f-6ed7-5607-845a-094ee00419b0/scratchpad";
+ * a reading application does not ship a browser automation library. Point
+ * RUBRIC_PW_ROOT at a directory that has it installed. */
+const PW_ROOT = process.env.RUBRIC_PW_ROOT ?? ROOT;
 
 const BROWSERS = process.env.RUBRIC_BROWSERS ?? "/opt/pw-browsers";
 
 /* The harness is only comparable if it is the same harness. These are the
  * constants of the experiment and they are not flags. */
 const VIEWPORT = { width: 1512, height: 950 };
-/* Rasterise at 2x, as the round's first baseline did and as every Mac this
- * product will run on does. It is not a detail: at 1x this VM presents the
- * whole run at a flat 60Hz and the turn looks perfect, which is only a
- * statement about how few pixels it was asked to paint. tools/README.md. */
+/* Rasterise at 2x, as every Mac this product will run on does. It is not a
+ * detail: at 1x this VM presents the whole run at a flat 60Hz and the turn
+ * looks perfect, which is only a statement about how few pixels it was asked
+ * to paint. See tools/README.md. */
 const DEVICE_SCALE = 2;
 const KEY_TURNS = 24;
 const KEY_INTERVAL = 420;
@@ -169,7 +167,7 @@ try {
 } catch (error) {
   note(`Could not load playwright-core from ${PW_ROOT}.`);
   note("It is deliberately not a dependency of this project. Point the harness at a");
-  note("directory that has it installed:  RUBRIC_PW_ROOT=/path/to/scratchpad node tools/frames.mjs");
+  note("directory that has it installed:  RUBRIC_PW_ROOT=/path/to/dir node tools/frames.mjs");
   note(String(error && error.message ? error.message : error));
   process.exit(2);
 }
@@ -239,9 +237,9 @@ function instrument() {
     return rect.call(this);
   };
 
-  /* The two the rules name are counted as the headline. The rest are counted
-   * beside them so that a read cannot be hidden by reaching for a different
-   * spelling of the same thing: they all flush layout. */
+  /* getBoundingClientRect and offsetWidth are the headline. The rest are
+   * counted beside them so that a read cannot be hidden by reaching for a
+   * different spelling of the same thing: they all flush layout. */
   const method = (holder, name, key) => {
     if (!holder || typeof holder[name] !== "function") return;
     const original = holder[name];
@@ -291,8 +289,8 @@ function instrument() {
           duration: entry.duration,
           blocking: entry.blockingDuration ?? 0,
           /* Where the frame went. A long frame that is mostly script is one
-           * problem; a long frame that is mostly style and layout is this
-           * round's problem, and these two marks are what tell them apart. */
+           * problem and a long frame that is mostly style and layout is
+           * another, and these two marks are what tell them apart. */
           renderStart: entry.renderStart ?? 0,
           styleAndLayoutStart: entry.styleAndLayoutStart ?? 0,
         });
@@ -362,8 +360,8 @@ function instrument() {
 
 /* ---- Statistics ---------------------------------------------------------- */
 
-/* Nearest-rank on the sorted sample, index floor(n*q), which is the convention
- * the round's first baseline was taken with. Keep it. */
+/* Nearest-rank on the sorted sample, index floor(n*q). The baseline in
+ * tools/README.md was taken with this convention; keep it. */
 function percentile(sorted, q) {
   if (sorted.length === 0) return 0;
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))];
@@ -422,8 +420,8 @@ function summarise(name, samples) {
      * usually 0 and the duration is the number that moves. */
     worstBlocking: round2(Math.max(0, ...sample.loaf.map((e) => e.blocking))),
     worstLongFrame: round2(Math.max(0, ...sample.loaf.map((e) => e.duration))),
-    /* How much of the worst long frame was style and layout — the work this
-     * round is trying to get off the frame path altogether. */
+    /* How much of the worst long frame was style and layout — the work that
+     * has no business on the frame path at all. */
     worstStyleAndLayout: round2(
       Math.max(
         0,
@@ -432,9 +430,8 @@ function summarise(name, samples) {
         ),
       ),
     ),
-    /* Forced layout during the recorded window. The headline number is the one
-     * the rules name — getBoundingClientRect and offsetWidth — with the rest
-     * broken out beside it. */
+    /* Forced layout during the recorded window: getBoundingClientRect and
+     * offsetWidth, with the rest broken out beside it. */
     forcedLayout: forced.getBoundingClientRect + forced.offsetWidth,
     /* Every counted way of asking the engine for a box, added up. Ranges are
      * in here, and on this application they are most of it. */
@@ -631,7 +628,7 @@ async function flick(page, hand) {
   }
 }
 
-/** 8 slow pointer drags across the page, 60 moves each. The point is the
+/** 8 slow pointer drags across the page, 60 moves each. This measures the
  *  gesture path — every move is a frame the hand is asking to be followed —
  *  not whatever animation runs when the gesture is let go. */
 async function drag(page, hand) {

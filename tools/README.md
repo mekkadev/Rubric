@@ -1,10 +1,8 @@
-# tools/frames.mjs — the page turn, measured
+# tools/frames.mjs — frame timing for the page turn
 
-The turn is meant to feel like an object with mass and to be fast on a 120Hz
-display. Those are the same requirement: a turn that follows the hand cannot
-afford a frame of layout. This is the instrument the requirement is checked
-with. Everyone working on the turn runs this one, on this machine, against a
-build, so that the numbers can be put next to each other.
+The turn has to feel like an object with mass and be fast on a 120Hz display.
+Those are the same requirement: a turn that follows the hand cannot afford a
+frame of layout. This harness measures whether it does.
 
 ## Running it
 
@@ -14,9 +12,9 @@ npx vite preview --port 4173 --strictPort &
 node tools/frames.mjs
 ```
 
-It does not build and it does not serve. It measures the built application, not
-a dev server serving unbundled modules through a transform pipeline, and if
-nothing answers on 4173 it says so and stops.
+It neither builds nor serves. It measures the built application, not a dev
+server serving unbundled modules through a transform pipeline, and if nothing
+answers on 4173 it says so and stops.
 
 The three scenario lines go to **stdout** and nothing else does. Everything
 else — progress, metadata, warnings — goes to stderr. So a comparison is:
@@ -31,9 +29,8 @@ diff before.txt after.txt
 The raw numbers — every frame interval, every long-animation-frame entry, the
 full breakdown of layout reads — are written to `tools/frames.json`.
 
-Flags, all of which are for iteration and none of which belong in a claim:
-`--port=4173`, `--only=keys,flick,drag`, `--repeat=3`, `--out=<path>`,
-`--headed`.
+Flags, all for iteration and none of them fit to quote: `--port=4173`,
+`--only=keys,flick,drag`, `--repeat=3`, `--out=<path>`, `--headed`.
 
 ## The three scenarios
 
@@ -47,11 +44,11 @@ measurement on a four-core VM.
 | `flick` | 12 trackpad flicks: a burst of 12 horizontal wheel events over ~120ms, 500ms apart | the gesture that commits a turn, and the work that lands between the last event and the animation |
 | `drag` | 8 slow pointer drags across the page, 60 moves each over ~600ms | the gesture path itself — every move is a frame the hand is asking to be followed — rather than the animation it ends in |
 
-`drag` reports `the folio did not change` on the current tree. That is correct
-and it is the point: there is no drag-to-turn gesture yet, so what the scenario
-measures today is what the page costs while a pointer is dragged across it. When
-a gesture is added, the warning goes away by itself and the numbers become the
-numbers for that gesture.
+`drag` reports `the folio did not change` on the current tree. That is expected:
+there is no drag-to-turn gesture yet, so what the scenario measures today is
+what the page costs while a pointer is dragged across it. When a gesture is
+added, the warning goes away by itself and the numbers become the numbers for
+that gesture.
 
 ## The line
 
@@ -65,13 +62,11 @@ Fixed columns, fixed widths, so two runs diff.
   comparable; the column is there so that mistake is visible in the diff.
 - **frames** — frame intervals recorded, pooled over the runs.
 - **p50 / p95 / p99 / max** — the interval between presented frames, in ms.
-  Nearest rank on the pooled sample, index `floor(n·q)`, which is the
-  convention the round's first baseline was taken with.
+  Nearest rank on the pooled sample, index `floor(n·q)`.
 - **over16.7 / over8.34** — count and share of intervals past one 60Hz frame
   and one 120Hz frame. Read `over16.7` with care: a healthy 60Hz tick is
   reported as 16.7 or 16.8 by turns, so a flawless run still puts a quarter to
-  a half of its frames over the line. It is in the line because it was asked
-  for; `drop` is the honest version.
+  a half of its frames over the line. `drop` is the more honest column.
 - **drop** — intervals longer than 1.5×p50: a frame the display did not get.
   Self-calibrating, so it means the same thing on a 60Hz VM and a 120Hz panel.
 - **loaf** — long-animation-frame entries inside the recorded window.
@@ -87,11 +82,11 @@ Fixed columns, fixed widths, so two runs diff.
   `styleAndLayoutStart`. Zero means the engine reported no style-and-layout
   phase in it, i.e. the long frame was not layout.
 - **layout** — how many times layout was forced during the recorded window,
-  counting the two the rules name: `Element.prototype.getBoundingClientRect`
-  and the `offsetWidth` getter. Both are monkey-patched from an init script, so
-  the patch is in place before any of the application's own script runs and a
-  module that captured the method at import time is still counted. The counter
-  is armed only for the window being recorded.
+  counting `Element.prototype.getBoundingClientRect` and the `offsetWidth`
+  getter. Both are monkey-patched from an init script, so the patch is in place
+  before any of the application's own script runs and a module that captured
+  the method at import time is still counted. The counter is armed only for the
+  window being recorded.
 - **reads** — every counted way of asking the engine for a box, added up:
   the two above plus `offsetHeight`, `offsetTop/Left`, `clientWidth/Height`,
   `scrollTop/Height`, `getComputedStyle`, `Element.getClientRects`, and
@@ -99,13 +94,13 @@ Fixed columns, fixed widths, so two runs diff.
   cannot be moved out of sight by reaching for a different spelling of the same
   thing. `tools/frames.json` breaks it down by name.
 
-The honest target for `layout` and `reads` on the frame path is zero.
+The target for `layout` and `reads` on the frame path is zero.
 
 ## The baseline on this machine
 
 Taken at commit `fe29932`, Chromium 141.0.7390.37, viewport 1512x950 at a 2x
-device scale, on the four-core Linux VM this round is being worked on, against
-`npm run build` + `vite preview`. `tools/frames.json` holds its raw numbers.
+device scale, on a four-core Linux VM, against `npm run build` + `vite
+preview`. `tools/frames.json` holds its raw numbers.
 
 ```
 keys   runs=3 frames=1609 p50= 16.70 p95= 33.30 p99= 49.90 max=  50.10 over16.7= 607/ 37.7% over8.34=1609/100.0% drop= 191/ 11.9% loaf=  4 block=   0.0 long=  63.1 s&l=   0.6 layout=  138 reads= 1326
@@ -113,7 +108,7 @@ flick  runs=3 frames=1006 p50= 16.70 p95= 33.30 p99= 33.40 max=  50.00 over16.7=
 drag   runs=3 frames=1462 p50= 16.70 p95= 16.80 p99= 16.80 max=  50.00 over16.7= 391/ 26.7% over8.34=1462/100.0% drop=   4/  0.3% loaf=  2 block=   0.0 long=  57.3 s&l=   0.0 layout=   45 reads=  110
 ```
 
-### What the noise floor is
+### The noise floor
 
 The same command again, immediately, on the same build, nothing changed:
 
@@ -150,8 +145,8 @@ that is only being pointed at should look like.
 
 The number that explains it is on the same line. `reads=1326` over the three
 pooled runs is **442 layout reads per 24-turn run — about 18 per page turn**,
-and the two the rules name are the small half of it. The pooled breakdown, from
-`scenarios.keys.forcedLayoutDetail`:
+and `getBoundingClientRect` and `offsetWidth` are the small half of it. The
+pooled breakdown, from `scenarios.keys.forcedLayoutDetail`:
 
 | | pooled over 3 runs | per turn |
 |---|---|---|
@@ -163,27 +158,17 @@ and the two the rules name are the small half of it. The pooled breakdown, from
 | `offsetHeight`, `offsetTop`/`Left` | 9 + 9 | 0.25 |
 | `offsetWidth` | 0 | 0 |
 
-Fifteen range measurements per turn is the finding. It is invisible if only the
-two named accessors are counted, which is why `reads` is on the line beside
+Fifteen range measurements per turn is the finding, and it is invisible if only
+the two named accessors are counted, which is why `reads` is on the line beside
 `layout`.
-
-### Against the figures the round was given
-
-The owner's baseline was `frames 536, p50 16.70, p95 33.40, p99 50.00, max
-50.10, 211/536 over 16.7ms, 6 long frames, worst blocking 155.5ms`, from a
-single 24-turn run of the keys. A single `--repeat=1 --only=keys` run of this
-harness reproduces it: `frames 509–543, p50 16.70, p95 33.30–33.40, p99 50.00,
-max 50.10`. The counts differ where they must — the frames of three runs are
-pooled here, and `block` is small because real key events are sent rather than
-synthesised ones.
 
 ## Two things about the browser it drives
 
-**It rasterises at 2x** (`--force-device-scale-factor=2`), as the round's first
-baseline did and as every Mac this product runs on does. This is not a detail.
-At 1x, the same 24 turns on this VM present at a flat 60Hz with a `max` of
-16.80ms and the turn looks perfect — which is only a statement about how few
-pixels it was asked to paint. Measure at 1x and there is nothing to fix.
+**It rasterises at 2x** (`--force-device-scale-factor=2`), as every Mac this
+product runs on does. This is not a detail. At 1x, the same 24 turns on this VM
+present at a flat 60Hz with a `max` of 16.80ms and the turn looks perfect —
+which is only a statement about how few pixels it was asked to paint. Measure
+at 1x and there is nothing to fix.
 
 **It sends input over CDP without waiting for each event.** Playwright's mouse
 API awaits every event, and Chromium answers a wheel or a move only once the
@@ -201,7 +186,7 @@ the travel intended, in the units the page reasons in.
   produce; produce it.
 - Compare like with like: same `runs`, same build, same machine, preview server
   restarted after a rebuild.
-- `playwright-core` is borrowed from the round's scratchpad and is deliberately
-  not a dependency of this project. Point it elsewhere with
+- `playwright-core` is deliberately not a dependency of this project. Point the
+  harness at a directory that has it installed with
   `RUBRIC_PW_ROOT=/path/to/a/dir/with/node_modules`, and the browser with
   `RUBRIC_BROWSERS=/opt/pw-browsers`.

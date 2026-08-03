@@ -1,19 +1,10 @@
-/* A PDF, shown as pages rather than extracted as text.
+/* A PDF, drawn as pages, with a selectable text layer over each where the file
+ * carries one.
  *
- * A scanned book has no text to reflow: it is a stack of pictures of paper, and
- * the only honest thing to do with it is to print it again. This surface draws
- * the real page — at the display's own resolution, on the stock the reader
- * chose — and keeps a selectable text layer over it where the file carries one,
- * so a mark and a lookup still work.
- *
- * MEMORY. A canvas is expensive and a scan can run to five hundred pages, so
- * only the page in view and the two beside it are ever drawn. The rest are
- * boxes of the right height and nothing else; a page that leaves that window
- * has its canvas emptied and its pdf.js page released on the spot.
- *
- * MOTION. Turning is a cut. DESIGN §7 gives the Turn to the reflowed column,
- * which slides because a line of type moves; one photograph of a page replacing
- * another is a cut, and a cut is also what makes it feel immediate. */
+ * A canvas is expensive and a scan can run to five hundred pages, so only the
+ * page in view and the two beside it are ever drawn. The rest are boxes of the
+ * right height; a page leaving that window has its canvas emptied and its
+ * pdf.js page released on the spot. */
 
 import {
   useCallback,
@@ -46,13 +37,9 @@ const ZOOM_STEP = 1.25;
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 8;
 
-/** Trackpad travel across the page that commits a turn. */
 const SWIPE = 42;
-/** A pause this long ends one two-finger gesture. */
 const GESTURE_END = 140;
-/** Pointer travel beyond this was a drag across text, not a click. */
 const DRAG_SLOP = 6;
-/** The share of the width on each side that turns when clicked. */
 const TURN_ZONE = 0.28;
 /** A page whose top has passed this far up the frame is the one being read. */
 const READING_LINE = 0.3;
@@ -71,9 +58,8 @@ export interface PdfPagesProps {
   onPage?: (page: number, pages: number) => void;
   /** Text the reader has selected on the page, for a mark or a lookup. */
   onSelect?: (text: string, page: number) => void;
-  /** The line of controls at the foot. On unless the page around this one
-   * already carries them: a page cannot be turned by a shortcut nobody can
-   * see. */
+  /** The line of controls at the foot. Off if the page around this one already
+   * carries them. */
   controls?: boolean;
 }
 
@@ -109,8 +95,6 @@ export function PdfPages({
 
   const scroll = settings.flow === "scroll";
   const pages = file?.pages ?? 0;
-
-  /* ---- The file ---------------------------------------------------------- */
 
   useEffect(() => {
     let live = true;
@@ -182,8 +166,6 @@ export function PdfPages({
     [password],
   );
 
-  /* ---- Stock, frame, geometry -------------------------------------------- */
-
   // The stock is on the document element, and `auto` changes it without anyone
   // touching the settings.
   useEffect(() => {
@@ -235,8 +217,8 @@ export function PdfPages({
     [sizes],
   );
 
-  // Every page is set at one scale, taken from the first page, so a file with
-  // one odd leaf in it does not change size as the reader passes it.
+  // One scale for the whole file, taken from the first page, so an odd leaf
+  // does not change the size as the reader passes it.
   const column = Math.max(1, frame.width - gap * 2);
   const scale = Math.max(0.02, (column / first.width) * zoom);
 
@@ -251,8 +233,6 @@ export function PdfPages({
   }, [pages, scale, gap, sizeOf]);
 
   const topOf = useCallback((at: number) => geometry.tops[at] ?? 0, [geometry]);
-
-  /* ---- Where the reader is ----------------------------------------------- */
 
   const goTo = useCallback(
     (at: number) => {
@@ -275,8 +255,8 @@ export function PdfPages({
     if (pages > 0) onPage?.(index, pages);
   }, [index, pages, onPage]);
 
-  // Open where the reader left off. This runs on the arrival of a file and on
-  // nothing else — `initialPage` is where the book was left, not where it is.
+  // Runs on the arrival of a file and nothing else: `initialPage` is where the
+  // book was left, not where it is now.
   const arriveAt = useRef(initialPage);
   arriveAt.current = initialPage;
   const arrivedIn = useRef<PdfFile | null>(null);
@@ -323,11 +303,7 @@ export function PdfPages({
     };
   }, [scroll, pages, scale, sizeOf, topOf]);
 
-  /* ---- Zoom -------------------------------------------------------------- */
-
   const setZoomAt = useCallback((next: number) => setZoom(clampZoom(next)), []);
-
-  /* ---- Hands ------------------------------------------------------------- */
 
   // Pinch on a trackpad arrives as a wheel event with `ctrlKey` set; a
   // two-finger swipe across a paged file turns it, and a wheel notch on a page
@@ -349,8 +325,8 @@ export function PdfPages({
 
     const onWheel = (event: WheelEvent) => {
       if (event.ctrlKey || event.metaKey) {
-        // A pinch on the trackpad. Exponential so that the same travel is the
-        // same proportion at every zoom, and never a negative factor.
+        // Exponential, so the same travel is the same proportion at every zoom
+        // and the factor is never negative.
         event.preventDefault();
         setZoom((held) => clampZoom(held * Math.exp(-event.deltaY / 200)));
         return;
@@ -382,8 +358,7 @@ export function PdfPages({
     };
   }, [phase, scroll, turn]);
 
-  // The outer thirds turn, as they do in the reflowed page — unless the click
-  // was the end of a drag across text, which is a selection.
+  // Unless the click was the end of a drag across text, which is a selection.
   useEffect(() => {
     const box = frameRef.current;
     if (!box || phase !== "ready") return;
@@ -418,9 +393,9 @@ export function PdfPages({
     };
   }, [phase, settings.clickToTurn, turn, onSelect]);
 
-  // The keys are the book's, and they belong to this surface rather than to the
-  // window, so nothing else on the page answers them twice. Up and down are
-  // left alone: on a page taller than the frame they scroll it.
+  // Bound to this surface rather than the window, so nothing else answers them
+  // twice. Up and down are left alone: on a page taller than the frame they
+  // scroll it.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
     if (target instanceof HTMLInputElement) return;
@@ -460,16 +435,12 @@ export function PdfPages({
     event.preventDefault();
   };
 
-  // Reading is what this surface is for, so it takes the keys as soon as the
-  // file is open rather than waiting to be clicked.
   useEffect(() => {
     if (phase === "ready" && !focusedRef.current) {
       focusedRef.current = true;
       rootRef.current?.focus({ preventScroll: true });
     }
   }, [phase]);
-
-  /* ---- The page ---------------------------------------------------------- */
 
   const shown: number[] = [];
   for (let at = index - 1; at <= index + 1; at++) {
@@ -516,8 +487,7 @@ export function PdfPages({
         )}
 
         {/* Nothing is drawn until the frame has been measured: the scale comes
-          * from its width, and a page drawn at the wrong one is a page drawn
-          * twice. */}
+          * from its width. */}
         {phase === "ready" && file && frame.width > 0 && (
           <div
             className="pdf__stack"
@@ -568,8 +538,7 @@ export function PdfPages({
             </Button>
           </span>
 
-          {/* The one place in the product where a sentence is set around a
-            * field, so its two halves are two keys rather than one. */}
+          {/* A sentence set around a field, so its halves are two keys. */}
           <span className="pdf__place">
             {t("page.before")}{" "}
             <input
@@ -587,9 +556,7 @@ export function PdfPages({
             </span>
           </span>
 
-          {/* Not a Stepper: the zoom doubles rather than counts, so a step of
-            * it is not a fixed figure and the value between the two controls is
-            * a report and not a number to drag. */}
+          {/* Not a Stepper: the zoom doubles rather than counts. */}
           <span className="pdf__group">
             <Button
               tone="quiet"
@@ -616,8 +583,6 @@ export function PdfPages({
   );
 }
 
-/* ---- One page ----------------------------------------------------------- */
-
 interface SheetProps {
   file: PdfFile;
   index: number;
@@ -627,8 +592,8 @@ interface SheetProps {
   size: PageSize;
   top: number;
   shown: boolean;
-  /** What is set where the page will not draw. Handed down already written:
-   * one sheet of a five-hundred-page scan has no business holding the hook. */
+  /** What is set where the page will not draw. Handed down already written, so
+   * one sheet of a five-hundred-page scan does not hold the hook. */
   torn: string;
   onSize: (index: number, size: PageSize) => void;
 }
@@ -659,9 +624,8 @@ function Sheet({ file, index, scale, ground, dark, size, top, shown, torn, onSiz
     return () => {
       live = false;
       drawing.cancel();
-      // Emptied here rather than left to the collector: the whole point of the
-      // three-page window is that a long file holds three canvases, and a
-      // canvas the collector has not reached yet is still megabytes of memory.
+      // Emptied rather than left to the collector: a canvas the collector has
+      // not reached yet is still megabytes of memory.
       canvas.width = 0;
       canvas.height = 0;
       textRef.current?.replaceChildren();
@@ -685,8 +649,8 @@ function Sheet({ file, index, scale, ground, dark, size, top, shown, torn, onSiz
   );
 }
 
-/** The baseline in pixels. It is a token, but the geometry of a fixed page has
- * to be arithmetic, so it is read rather than written. */
+/** The baseline in pixels, read off the token because a fixed page's geometry
+ * has to be arithmetic. */
 function useBaseline(ref: RefObject<HTMLElement | null>): number {
   const [baseline, setBaseline] = useState(15.5);
   useLayoutEffect(() => {

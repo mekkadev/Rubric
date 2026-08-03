@@ -1,9 +1,5 @@
-//! Markdown parsing.
-//!
-//! CommonMark via pulldown-cmark. Split into chapters on level-1 and
-//! level-2 headings.
-//!
-//! See the contract in [`super`] — it is binding, not advisory.
+//! Markdown parsing: CommonMark via pulldown-cmark, split into chapters on
+//! level-1 and level-2 headings.
 
 use pulldown_cmark::{CowStr, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
@@ -13,10 +9,6 @@ use crate::{Error, Result};
 
 const FORMAT: &str = "Markdown";
 
-/// Parse a Markdown file into the normalised model.
-///
-/// `source_name` is the original filename or the last path segment of the URL;
-/// use it only as a fallback title.
 pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     let text = super::txt::decode(bytes);
     let mut events: Vec<Event> = Parser::new_ext(&text, options()).collect();
@@ -43,8 +35,8 @@ pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
         .and_then(|level| headings.iter().find(|h| h.divides(level)))
         .map_or(events.len(), |h| h.start);
     let front = render(&events[..opening]);
-    // With one level-1 heading and level-2 chapters, that heading is the
-    // book's title page and holds nothing else.
+    // With one level-1 heading and level-2 chapters, that heading is the book's
+    // title page and holds nothing else.
     if !front.is_empty() && sanitize::text_of(&front).trim() != meta.title.trim() {
         chapters.push(Chapter {
             id: "1".to_string(),
@@ -128,10 +120,9 @@ impl Heading {
     }
 }
 
-/// Read the headings, giving each one an anchor. A file that carries its own
-/// heading identifiers keeps them; the rest are named after their text, which
-/// is what every other Markdown renderer does and so what any link written
-/// against the file will expect.
+/// A file's own heading identifiers are kept; the rest are named after their
+/// text, which is what other Markdown renderers do and so what any link written
+/// against the file expects.
 fn headings(events: &mut [Event]) -> Vec<Heading> {
     let mut out: Vec<Heading> = Vec::new();
     let mut open: Option<(usize, HeadingLevel, String, bool)> = None;
@@ -242,15 +233,13 @@ fn sub_entries(
 fn render(events: &[Event]) -> String {
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.iter().cloned());
-    // A Markdown file names images and links by path or URL; we hold neither
-    // the files nor the network, so images go and links become their own text.
+    // Images and links name paths or URLs we hold nothing for, so images go and
+    // links become their own text.
     sanitize::clean_fragment(&sanitize::rewrite_refs(&html, &|_| None))
 }
 
-/// Read and remove a YAML front-matter block.
-///
-/// Only the flat `key: value` shape is understood, plus a `- item` list under
-/// a key. Anything richer is dropped rather than guessed at.
+/// Reads and removes a YAML front-matter block. Only flat `key: value` and a
+/// `- item` list under a key are understood; anything richer is dropped.
 fn take_metadata(events: &mut Vec<Event>) -> BookMeta {
     let Some(start) = events
         .iter()

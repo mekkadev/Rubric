@@ -1,20 +1,7 @@
-/* The rail: a narrow panel down the leading edge, and everything in the
- * application that is not a book.
- *
- * It floats slightly inside the window rather than touching its edges, on a
- * ground a shade darker than the shell around it, so it reads as a panel laid
- * on the shell rather than as a border of it.
- *
- * Two groups, separated by space rather than by a rule. Above: the places you
- * go — the library, the reading log, the catalogues, the quotations — with the
- * one you are on carrying a filled ground and the rest quiet until the pointer
- * finds them. Below, against the foot: the three errands — find, import, set —
- * which take you nowhere and so are never marked as current.
- *
- * Every button is square, holds one mark from src/components/Icon.tsx, and
- * carries its name twice: as a tooltip a moment after the pointer arrives, and
- * as its accessible label, which is the same string. A drawing nobody can name
- * is a drawing nobody can use. */
+/* The rail: everything in the application that is not a book. Above, the places
+ * you go, one of them marked as current; below, the three errands, which take
+ * you nowhere and so are never marked. Every button carries its name twice — as
+ * a tooltip and as its accessible label, from the same string. */
 
 import { useLang } from "../hooks/useLang";
 import { Icon, type IconName } from "./Icon";
@@ -26,8 +13,7 @@ export type Place = "library" | "log" | "catalogues" | "quotations";
 /** Something the rail does to the page you are already on. */
 export type Errand = "find" | "import" | "settings";
 
-/* The name beside each mark is a key, not a word: it is read out, it is the
- * tooltip, and it is the only thing that says what a drawing is. */
+/* A key, not a word: it is read out and it is the tooltip. */
 const PLACES: readonly { key: Place; name: string; icon: IconName }[] = [
   { key: "library", name: "nav.library", icon: "library" },
   { key: "log", name: "nav.log", icon: "log" },
@@ -70,9 +56,8 @@ function Seat({
       >
         <Icon name={icon} />
       </button>
-      {/* The same words the label carries, for the reader who is looking rather
-        * than listening. Hidden from the reader who is listening, since they
-        * have already been told. */}
+      {/* The same string the label carries, hidden from a reader who is
+        * listening since the button already said it. */}
       <span className="rail__tip" aria-hidden="true">
         {name}
       </span>

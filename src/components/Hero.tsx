@@ -1,20 +1,7 @@
-/* The hero: the book the reader is in the middle of, at the top of the library.
- *
- * One panel, in two halves. On the leading side the cover art fills a wide
- * board with the title set over it; beside it the title again, a row of chips
- * saying what kind of book it is and how far in the reader has got, the book's
- * own description where it has one, and the single action this page exists
- * for — Continue reading. It is the one primary control on the library, which
- * is what a primary control means.
- *
- * Under the panel, a row of dots for the other books in progress. Pressing one
- * changes the hero; it does not open anything, because a dot is too small a
- * target to open a book with.
- *
- * The description is the publisher's own, taken from the manifest, and it is
- * fetched only for the book actually being shown. A book whose file carries no
- * description simply has none, and the paragraph is not there — nothing here
- * writes a sentence on a book's behalf. */
+/* The book the reader is in the middle of, at the top of the library, with a
+ * row of dots for the others in progress. Pressing a dot changes the hero and
+ * opens nothing. The description is the publisher's own out of the manifest,
+ * fetched only for the book being shown; a book with none has none. */
 
 import { useEffect, useState } from "react";
 import { api } from "../lib/ipc";
@@ -43,9 +30,8 @@ export function Hero({ books, at, onAt, covers, onOpen }: HeroProps) {
 
   const id = book?.id ?? null;
 
-  /* The book's own description. One manifest, for the one book showing; the
-   * answer is kept, so walking back and forth along the dots asks the engine
-   * once for each book and no more. */
+  /* Kept, so walking back and forth along the dots asks the engine once per
+   * book and no more. */
   useEffect(() => {
     if (!id) return;
     let live = true;
@@ -72,8 +58,7 @@ export function Hero({ books, at, onAt, covers, onOpen }: HeroProps) {
   ].filter(Boolean);
 
   const description = said[book.id];
-  /* A book already begun is continued; one never opened is begun. The word on
-   * the control says which of the two this is. */
+  /* A book already begun is continued; one never opened is begun. */
   const begun = book.progress !== null;
 
   return (
@@ -88,8 +73,8 @@ export function Hero({ books, at, onAt, covers, onOpen }: HeroProps) {
           }
         >
           <Plate book={book} cover={covers[book.id] ?? null} />
-          {/* Over the art, as in a jacket. The column beside it names the book
-            * for anyone listening, so this is not read out twice. */}
+          {/* The column beside it names the book for anyone listening, so this
+            * is hidden rather than read out twice. */}
           {covers[book.id] && (
             <span className="hero__over" aria-hidden="true">
               {book.title}

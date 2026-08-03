@@ -1,8 +1,5 @@
-//! The library: one SQLite file holding every book, mark and position.
-//!
-//! Single-file storage on purpose. A reader's library should be one object they
-//! can copy to another machine, back up, or delete — not a directory of opaque
-//! caches.
+//! The library: one SQLite file holding every book, mark and position, so a
+//! reader's library is one object they can copy, back up or delete.
 
 use crate::model::{
     BookManifest, BookMeta, BookSummary, Bookmark, Format, Highlight, LogDay, LogSummary,
@@ -188,11 +185,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS temp.search_excerpts
     USING fts5(text, tokenize='unicode61 remove_diacritics 2');
 ";
 
-/// Columns [`SCHEMA`] gained after libraries had already been written with it.
-/// `CREATE TABLE IF NOT EXISTS` cannot widen a table that exists, so each of
-/// these is looked for by name and added if it is missing. The default in the
-/// statement is what an existing row means: a mark made before there was a
-/// choice of ink was made in rubric, and it keeps that colour.
+/// Columns [`SCHEMA`] gained after libraries had been written with it.
+/// `CREATE TABLE IF NOT EXISTS` cannot widen an existing table, so each is
+/// looked for by name and added if missing. The default in the statement is
+/// what an existing row means.
 const ADDED_COLUMNS: [(&str, &str, &str); 1] = [(
     "highlights",
     "ink",
@@ -200,22 +196,18 @@ const ADDED_COLUMNS: [(&str, &str, &str); 1] = [(
 )];
 
 /// Bumped when [`SCHEMA`] gains something. Every statement in it is
-/// `IF NOT EXISTS`, so a library file written by an earlier version opens,
-/// gains the new tables, and keeps everything it already held; anything that
-/// cannot be expressed that way is in [`ADDED_COLUMNS`].
+/// `IF NOT EXISTS`, so an older library file opens and gains the new tables;
+/// anything that cannot be expressed that way goes in [`ADDED_COLUMNS`].
 const SCHEMA_VERSION: i32 = 4;
 
-/// Progress at or past which a book counts as finished in the reading log.
-/// Books end in acknowledgements and indexes that nobody reads to the last
-/// character, so the last few percent are not withheld from the reader.
+/// Progress at which a book counts as finished: books end in acknowledgements
+/// and indexes nobody reads to the last character.
 const FINISHED_PERCENT: f64 = 0.97;
 
-/// Seconds in a day. Days in the log are Unix days in UTC — the reader's
-/// timezone is a display decision, not a storage one.
+/// Days in the log are Unix days in UTC; the timezone is a display decision.
 const DAY_SECONDS: i64 = 86_400;
 
-/// More hits than this is not a result the reader can use; it is a word that
-/// wanted a different tool.
+/// Past this a search is not a result the reader can use.
 const MAX_HITS: usize = 200;
 
 /// Tokens of context around a match in an excerpt.
@@ -228,22 +220,19 @@ const SUMMARY_SELECT: &str = "SELECT b.id, b.title, b.authors, b.format, b.langu
      p.chapter, p.\"offset\", p.percent, p.updated_at \
      FROM books b LEFT JOIN progress p ON p.book_id = b.id";
 
-/// A search result as it comes off the FTS query, before its excerpt is cut:
-/// search rowid, book id, book title, chapter index, chapter title, chapter
-/// text.
+/// Off the FTS query, before the excerpt is cut: search rowid, book id, book
+/// title, chapter index, chapter title, chapter text.
 type Hit = (i64, String, String, usize, Option<String>, String);
 
-/// An open library.
 pub struct Library {
     conn: rusqlite::Connection,
 }
 
-/// What is known about a rendered chapter without its samples: the row in
-/// `narration` with the audio left out.
+/// The row in `narration` with the audio left out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rendered {
-    /// The voice that read it, so a book asked for in another voice is known to
-    /// need rendering again.
+    /// The voice that read it, so a request in another voice is known to need
+    /// rendering again.
     pub voice: String,
     pub rate: u32,
     pub seconds: f64,
@@ -251,12 +240,11 @@ pub struct Rendered {
 }
 
 impl Library {
-    /// Open or create the library file, applying [`SCHEMA`].
+    /// Opens or creates the library file, applying [`SCHEMA`].
     pub fn open(path: &Path) -> Result<Self> {
         Self::prepare(Connection::open(path)?)
     }
 
-    /// An in-memory library, for tests.
     pub fn open_in_memory() -> Result<Self> {
         Self::prepare(Connection::open_in_memory()?)
     }
@@ -269,14 +257,12 @@ impl Library {
         Ok(Library { conn })
     }
 
-    /// Store a parsed book and return its identifier. Idempotent: storing
-    /// content already present returns the existing id and changes nothing,
-    /// preserving the reader's progress and marks.
+    /// Idempotent: content already present returns the existing id and changes
+    /// nothing, preserving the reader's progress and marks.
     ///
-    /// `bytes` are the file the book was parsed from. For the formats the
-    /// interface shows rather than reflows they are kept whole, and read back
-    /// by [`Library::document`]; for everything else they only identify the
-    /// book. Pass an empty slice if the source file is not to hand.
+    /// `bytes` are the file the book was parsed from. For fixed-layout formats
+    /// they are kept whole and read back by [`Library::document`]; otherwise
+    /// they only identify the book. Pass an empty slice if not to hand.
     pub fn insert(&mut self, book: &ParsedBook, source: &str, bytes: &[u8]) -> Result<String> {
         let texts: Vec<String> = book.chapters.iter().map(|c| text_of(&c.html)).collect();
         let id = content_id(&book.meta.title, &book.meta.authors, &texts, bytes);
@@ -355,9 +341,8 @@ impl Library {
         Ok(id)
     }
 
-    /// The original file, for a book the interface shows rather than reflows.
-    /// `None` when none was kept, which is every format but PDF and CBZ, and
-    /// also any identifier the library does not hold.
+    /// `None` unless the book is fixed-layout, since only those keep their
+    /// original file.
     pub fn document(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
         Ok(self
             .conn
@@ -368,7 +353,7 @@ impl Library {
             .optional()?)
     }
 
-    /// Every book, most recently added first, with progress attached.
+    /// Most recently added first, with progress attached.
     pub fn list(&self) -> Result<Vec<BookSummary>> {
         let sql = format!("{SUMMARY_SELECT} ORDER BY b.added_at DESC, b.rowid DESC");
         let mut stmt = self.conn.prepare_cached(&sql)?;
@@ -385,7 +370,6 @@ impl Library {
             .ok_or(Error::NoSuchBook)
     }
 
-    /// Everything needed to open the reading view, without the prose.
     pub fn manifest(&self, id: &str) -> Result<BookManifest> {
         let (meta, format, toc) = self
             .conn
@@ -435,12 +419,9 @@ impl Library {
         })
     }
 
-    /// One chapter's HTML with `res:` references resolved to `data:` URIs, so
-    /// the reading view can insert it directly.
-    ///
-    /// A `res:` reference that names no resource is left alone: parsers use the
-    /// same form for chapter-to-chapter links, which the reading view resolves
-    /// itself.
+    /// `res:` references are resolved to `data:` URIs. One naming no resource
+    /// is left alone: parsers use the same form for chapter-to-chapter links,
+    /// which the reading view resolves itself.
     pub fn chapter_html(&self, id: &str, index: usize) -> Result<String> {
         let html: String = self
             .conn
@@ -471,13 +452,9 @@ impl Library {
         }))
     }
 
-    /// One chapter's HTML exactly as it was stored, with its `res:` references
-    /// left alone.
-    ///
-    /// [`Library::chapter_html`] is for the reading page and inlines every
-    /// image the chapter names, which for a plate-heavy book is megabytes of
-    /// base64. Narration reads the words and never looks at the pictures, so it
-    /// asks for this instead.
+    /// HTML exactly as stored, `res:` references left alone. Narration uses
+    /// this rather than [`Library::chapter_html`], which would inline megabytes
+    /// of base64 art it never looks at.
     pub fn chapter_source(&self, id: &str, index: usize) -> Result<String> {
         self.conn
             .prepare_cached("SELECT html FROM chapters WHERE book_id = ?1 AND idx = ?2")?
@@ -486,7 +463,6 @@ impl Library {
             .ok_or(Error::NoSuchBook)
     }
 
-    /// Cover image as `(mime, bytes)`.
     pub fn cover(&self, id: &str) -> Result<Option<(String, Vec<u8>)>> {
         let row = self
             .conn
@@ -607,8 +583,7 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Change the ink an existing mark is made in. The mark itself does not
-    /// move: a reader recolouring a passage is sorting it, not re-marking it.
+    /// Changes the ink only; the mark's span and note are untouched.
     pub fn set_ink(&mut self, highlight_id: &str, ink: MarkerInk) -> Result<()> {
         let changed = self
             .conn
@@ -660,8 +635,6 @@ impl Library {
         Ok(())
     }
 
-    /// A book's bookmarks in reading order, which is the order the reader will
-    /// meet them again.
     pub fn bookmarks(&self, book_id: &str) -> Result<Vec<Bookmark>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT id, book_id, chapter, \"offset\", label, created_at \
@@ -687,14 +660,13 @@ impl Library {
         Ok(())
     }
 
-    /// Add time to today's total for a book. Called on a timer while a book is
-    /// open, so it accumulates rather than replaces.
+    /// Accumulates rather than replaces: called on a timer while a book is
+    /// open.
     pub fn log_reading(&mut self, book_id: &str, seconds: i64) -> Result<()> {
         self.log_reading_on(now_secs() / DAY_SECONDS, book_id, seconds)
     }
 
-    /// The same, for an explicit day. Private because the only day a reader can
-    /// be reading on is today; the tests need the others.
+    /// The same for an explicit day. Private: only the tests need another.
     fn log_reading_on(&mut self, day: i64, book_id: &str, seconds: i64) -> Result<()> {
         if !self.exists(book_id)? {
             return Err(Error::NoSuchBook);
@@ -712,8 +684,8 @@ impl Library {
         Ok(())
     }
 
-    /// What the reading log adds up to. Days with no reading are absent rather
-    /// than zero, so the interface decides how to draw a gap.
+    /// Days with no reading are absent rather than zero, so the interface
+    /// decides how to draw a gap.
     pub fn reading_log(&self) -> Result<LogSummary> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT day, sum(seconds) FROM reading_log GROUP BY day ORDER BY day",
@@ -727,8 +699,8 @@ impl Library {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
-        // Started and finished are read from progress, not from the log: a book
-        // is started because it was read into, not because a timer fired.
+        // Started and finished come from progress, not from the log: a book is
+        // started by being read into, not by a timer firing.
         let started = self.count_of("SELECT count(*) FROM progress WHERE percent > 0.0")?;
         let finished = self.count_of(&format!(
             "SELECT count(*) FROM progress WHERE percent >= {FINISHED_PERCENT}"
@@ -751,12 +723,9 @@ impl Library {
         ))
     }
 
-    /// Full-text search. `book_id` of `None` searches the whole library.
-    /// Excerpts delimit the match with `\u{2}` and `\u{3}`.
-    ///
-    /// The query is read as one phrase — a reader searching a book is looking
-    /// for a passage, not for documents containing some words — and is reduced
-    /// to alphanumeric runs first, so nothing the reader types can be FTS5
+    /// `book_id` of `None` searches the whole library. Excerpts delimit the
+    /// match with `\u{2}` and `\u{3}`. The query is read as one phrase and
+    /// reduced to alphanumeric runs first, so nothing typed can be FTS5
     /// syntax.
     pub fn search(&self, query: &str, book_id: Option<&str>) -> Result<Vec<SearchHit>> {
         let Some(phrase) = fts_phrase(query) else {
@@ -806,11 +775,9 @@ impl Library {
             .collect())
     }
 
-    /// Cut one excerpt per hit with `snippet()`.
-    ///
-    /// The stored index holds no text, so `snippet()` over it returns nothing;
-    /// the matched chapters are re-indexed into a scratch table that does hold
-    /// text, with the same tokenizer, and snipped there.
+    /// The stored index is content-less, so `snippet()` over it returns
+    /// nothing; matched chapters are re-indexed into a scratch table with the
+    /// same tokenizer and snipped there.
     fn excerpts(&self, phrase: &str, hits: &[Hit]) -> Result<HashMap<i64, String>> {
         self.conn.execute_batch(EXCERPT_TABLE)?;
         self.conn.execute("DELETE FROM search_excerpts", [])?;
@@ -850,13 +817,8 @@ impl Library {
         Ok(())
     }
 
-    /* ---- Narration ------------------------------------------------------ */
-
-    /// What is known about a rendered chapter without reading its audio back:
-    /// which voice made it, at what rate, how long it is. Every question the
-    /// studio asks before deciding whether to render a chapter again is
-    /// answered from here, so a resumed book does not pull megabytes of samples
-    /// off disk to look at them.
+    /// Everything the studio needs before deciding whether to render a chapter
+    /// again, without pulling its samples off disk.
     pub fn narration(&self, book_id: &str, chapter: usize) -> Result<Option<Rendered>> {
         Ok(self
             .conn
@@ -875,8 +837,7 @@ impl Library {
             .optional()?)
     }
 
-    /// One chapter's audio, or `None` when this chapter has not been rendered.
-    /// What `audioUrl` is served from.
+    /// `None` when the chapter has not been rendered. What `audioUrl` serves.
     pub fn audio(&self, book_id: &str, chapter: usize) -> Result<Option<Pcm>> {
         Ok(self
             .conn
@@ -892,8 +853,8 @@ impl Library {
             .optional()?)
     }
 
-    /// Keep a chapter's audio, replacing whatever was there. Replacing rather
-    /// than refusing: a chapter re-read in another voice is the same chapter.
+    /// Replaces whatever was there: a chapter re-read in another voice is the
+    /// same chapter.
     pub fn set_audio(
         &mut self,
         book_id: &str,
@@ -924,7 +885,6 @@ impl Library {
         Ok(())
     }
 
-    /// Which chapters of a book have audio, in reading order.
     pub fn narrated_chapters(&self, book_id: &str) -> Result<Vec<usize>> {
         let mut stmt = self
             .conn
@@ -933,9 +893,8 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// The rate this book's audio is already at, if any of it is. A book
-    /// resumed after a voice was swapped is joined at the rate it started at,
-    /// rather than changing pitch half way through.
+    /// The rate this book's existing audio is at, so a book resumed after a
+    /// voice swap does not change pitch half way through.
     pub fn narration_rate(&self, book_id: &str) -> Result<Option<u32>> {
         Ok(self
             .conn
@@ -963,10 +922,9 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
-    /// Keep a chapter's timings, replacing whatever was there. Written as one
-    /// unit with the audio they address: a chapter whose timings belonged to an
-    /// earlier rendering would put the highlight in the wrong place for the
-    /// whole chapter.
+    /// Must be written as one unit with the audio they address: timings from an
+    /// earlier rendering put the highlight in the wrong place for the whole
+    /// chapter.
     pub fn set_timings(&mut self, book_id: &str, chapter: usize, timings: &[Timing]) -> Result<()> {
         if !self.exists(book_id)? {
             return Err(Error::NoSuchBook);
@@ -995,9 +953,8 @@ impl Library {
         Ok(())
     }
 
-    /// How far a book's narration has got. A book that has never been narrated
-    /// answers [`NarrationState::None`] with its chapter count, which is what
-    /// the interface needs to offer to render it.
+    /// A book never narrated answers [`NarrationState::None`] with its chapter
+    /// count.
     pub fn narration_status(&self, book_id: &str) -> Result<NarrationStatus> {
         let total: usize = count(
             self.conn
@@ -1036,8 +993,7 @@ impl Library {
         }))
     }
 
-    /// Record how far the narration has got. Called after every chapter, which
-    /// is what the interface is watching.
+    /// Called after every chapter; the interface watches this row.
     pub fn set_narration_status(&mut self, status: &NarrationStatus) -> Result<()> {
         if !self.exists(&status.book_id)? {
             return Err(Error::NoSuchBook);
@@ -1062,8 +1018,7 @@ impl Library {
         Ok(())
     }
 
-    /// Throw a book's narration away: every chapter of audio, every timing, and
-    /// the record of how far it got.
+    /// Every chapter of audio, every timing, and the record of how far it got.
     pub fn clear_narration(&mut self, book_id: &str) -> Result<()> {
         let tx = self.conn.transaction()?;
         for sql in [
@@ -1077,8 +1032,6 @@ impl Library {
         Ok(())
     }
 
-    /// The same for one chapter, which is what a chapter with nothing left to
-    /// say needs when the book is rendered again under different settings.
     pub fn clear_narration_chapter(&mut self, book_id: &str, chapter: usize) -> Result<()> {
         let tx = self.conn.transaction()?;
         for sql in [
@@ -1092,15 +1045,9 @@ impl Library {
         Ok(())
     }
 
-    /* ---- Secrets -------------------------------------------------------- */
-
-    /// Keep a key for a service the reader signed up to.
-    ///
-    /// There is deliberately no method that lists these and no method that
-    /// returns them all: a key is read by the one engine that needs it, by
-    /// name. Nothing that crosses to the interface carries a value from this
-    /// table — [`Library::has_secret`] answers whether one is set, which is the
-    /// only thing a settings sheet has any business knowing.
+    /// Deliberately no method lists these or returns them all: a key is read by
+    /// name, by the one engine that needs it, and nothing crossing to the
+    /// interface carries a value from this table.
     pub fn set_secret(&mut self, name: &str, value: &str) -> Result<()> {
         self.conn
             .prepare_cached(
@@ -1111,7 +1058,7 @@ impl Library {
         Ok(())
     }
 
-    /// Whether a key is set. The answer the interface is given.
+    /// The only thing about a key the interface is given.
     pub fn has_secret(&self, name: &str) -> Result<bool> {
         Ok(self
             .conn
@@ -1119,7 +1066,6 @@ impl Library {
             .exists(params![name])?)
     }
 
-    /// The key itself, for the engine that is about to use it.
     pub fn secret(&self, name: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -1128,7 +1074,6 @@ impl Library {
             .optional()?)
     }
 
-    /// Forget a key, for a reader who has stopped paying for the service.
     pub fn remove_secret(&mut self, name: &str) -> Result<()> {
         self.conn
             .prepare_cached("DELETE FROM secrets WHERE name = ?1")?
@@ -1172,16 +1117,12 @@ impl Library {
     }
 }
 
-/// The identifier: the first 16 hex characters of the sha256 of the normalised
-/// content. Two files that yield the same title, authors and prose are the same
-/// book however they were packaged, so reimporting cannot orphan a reader's
-/// marks. Each field is length-prefixed so no rearrangement of them collides.
+/// First 16 hex characters of the sha256 of the normalised content, so two
+/// files with the same title, authors and prose are one book however they were
+/// packaged. Each field is length-prefixed so no rearrangement of them collides.
 ///
-/// A comic has no prose to be identified by — every page is an image — so when
-/// there is no text at all the source file stands in for it. That is a weaker
-/// promise (the same comic repackaged is a second entry) but the only one
-/// available, and it applies to no book that could have been stored before it,
-/// since a parse with no text was rejected as unreadable.
+/// A book with no text at all — a comic — is identified by its source file
+/// instead, which is weaker: the same comic repackaged becomes a second entry.
 fn content_id(title: &str, authors: &[String], texts: &[String], source: &[u8]) -> String {
     let mut hasher = Sha256::new();
     let mut field = |bytes: &[u8]| {
@@ -1213,9 +1154,8 @@ fn hex_digit(nibble: u8) -> char {
     char::from_digit(nibble as u32, 16).unwrap_or('0')
 }
 
-/// Reduce a reader's query to a single FTS5 phrase. Everything that is not a
-/// letter or a digit is a separator — which is also how the index tokenises —
-/// so the result can never carry quoting or operator syntax.
+/// Everything that is not a letter or digit is a separator, which is also how
+/// the index tokenises, so the result can never carry FTS5 operator syntax.
 fn fts_phrase(query: &str) -> Option<String> {
     let mut phrase = String::with_capacity(query.len() + 2);
     phrase.push('"');
@@ -1274,14 +1214,14 @@ fn count(value: i64) -> usize {
     value.max(0) as usize
 }
 
-/// Seconds to whole minutes, rounded. A day's reading is totalled before it is
-/// converted, so a run of short sittings is not rounded away one at a time.
+/// A day's reading must be totalled before conversion, or a run of short
+/// sittings is rounded away one sitting at a time.
 fn minutes_of(seconds: i64) -> i64 {
     (seconds.max(0) + 30) / 60
 }
 
-/// The longest run of consecutive days in an ascending list of them. A gap of
-/// one day ends the run: this is a record of reading, not an encouragement.
+/// Longest run of consecutive days in an ascending list; a gap of one day ends
+/// the run.
 fn longest_streak(days: &[LogDay]) -> usize {
     let mut longest = 0usize;
     let mut run = 0usize;
@@ -1313,8 +1253,8 @@ fn json_from<T: serde::de::DeserializeOwned + Default>(text: &str) -> T {
     serde_json::from_str(text).unwrap_or_default()
 }
 
-/// The format's wire name, taken from its own serialisation so the library file
-/// and the interface never disagree about what an EPUB is called.
+/// Taken from the type's own serialisation, so the library file and the
+/// interface cannot disagree about the name.
 fn format_name(format: Format) -> String {
     match serde_json::to_value(format) {
         Ok(serde_json::Value::String(name)) => name,
@@ -1326,8 +1266,8 @@ fn format_from_name(name: &str) -> Format {
     serde_json::from_value(serde_json::Value::String(name.to_string())).unwrap_or(Format::Unknown)
 }
 
-/// The ink's wire name, taken from its own serialisation, so the library file
-/// and the interface never disagree about what verdigris is called.
+/// Taken from the type's own serialisation, so the library file and the
+/// interface cannot disagree about the name.
 fn ink_name(ink: MarkerInk) -> String {
     match serde_json::to_value(ink) {
         Ok(serde_json::Value::String(name)) => name,
@@ -1335,9 +1275,8 @@ fn ink_name(ink: MarkerInk) -> String {
     }
 }
 
-/// An ink as the file holds it. A name this version does not know is rubric,
-/// not an error: a library written by a later version has to open, and a mark
-/// in an ink we cannot draw is still a mark.
+/// An unknown name reads as rubric rather than failing: a library written by a
+/// later version has to open.
 fn ink_from_row(name: Option<String>) -> MarkerInk {
     name.map(|name| {
         serde_json::from_value(serde_json::Value::String(name)).unwrap_or(MarkerInk::Rubric)
@@ -1345,9 +1284,8 @@ fn ink_from_row(name: Option<String>) -> MarkerInk {
     .unwrap_or_default()
 }
 
-/// The narration state's wire name, taken from its own serialisation so the
-/// library file and the interface never disagree about what "rendering" is
-/// called.
+/// Taken from the type's own serialisation, so the library file and the
+/// interface cannot disagree about the name.
 fn state_name(state: NarrationState) -> String {
     match serde_json::to_value(state) {
         Ok(serde_json::Value::String(name)) => name,
@@ -1355,15 +1293,14 @@ fn state_name(state: NarrationState) -> String {
     }
 }
 
-/// A state as the file holds it. A name this version does not know means no
-/// narration rather than an error: a library written by a later version has to
-/// open, and the worst that follows is an offer to render the book again.
+/// An unknown name reads as no narration rather than failing: a library written
+/// by a later version has to open.
 fn state_from_row(name: String) -> NarrationState {
     serde_json::from_value(serde_json::Value::String(name)).unwrap_or(NarrationState::None)
 }
 
-/// A sample rate as the file holds it. Negative or absurd is no rate at all,
-/// which [`Pcm`] already treats as a duration of zero rather than a division.
+/// Negative or absurd reads as no rate, which [`Pcm`] treats as a duration of
+/// zero rather than dividing by it.
 fn rate_of(value: i64) -> u32 {
     u32::try_from(value).unwrap_or_default()
 }
@@ -1377,8 +1314,8 @@ fn samples_to_blob(samples: &[i16]) -> Vec<u8> {
     blob
 }
 
-/// And back. An odd trailing byte is a truncated write, not half a sample, so
-/// it is dropped rather than read as one.
+/// An odd trailing byte is a truncated write, so it is dropped rather than read
+/// as half a sample.
 fn samples_from_blob(blob: &[u8]) -> Vec<i16> {
     blob.chunks_exact(2)
         .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
@@ -1395,9 +1332,8 @@ fn widen(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Whether a table already carries a column. `PRAGMA table_info` takes no
-/// parameters, so the table is named by interpolation — the names come from
-/// [`ADDED_COLUMNS`], which is a constant in this file.
+/// `PRAGMA table_info` takes no parameters, so the table is interpolated; the
+/// names come from [`ADDED_COLUMNS`], a constant in this file.
 fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool> {
     let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
     let mut rows = stmt.query([])?;
@@ -1498,17 +1434,16 @@ mod tests {
         }
     }
 
-    /// One page of a comic. Not a real PNG — nothing in the engine decodes it —
-    /// but distinct per page, so the reading order can be checked.
+    /// Not a real PNG — nothing in the engine decodes one — but distinct per
+    /// page, so the reading order can be checked.
     fn page_bytes(page: usize) -> Vec<u8> {
         let mut data = b"\x89PNG".to_vec();
         data.extend_from_slice(format!(" page {page}").as_bytes());
         data
     }
 
-    /// A comic archive built member by member, so the test depends on no file
-    /// we did not write here. The pages go in back to front and unpadded, so
-    /// only a natural sort of the names recovers the reading order.
+    /// Pages go in back to front and unpadded, so only a natural sort of the
+    /// names recovers the reading order.
     fn comic(pages: usize) -> Vec<u8> {
         use std::io::Write;
         let options = zip::write::SimpleFileOptions::default()
@@ -1773,9 +1708,8 @@ mod tests {
         ));
     }
 
-    /// The other half of the migration: a library written before inks existed
-    /// opens, and every mark in it keeps its colour by keeping the only colour
-    /// there was.
+    /// A library written before inks existed opens, and its marks keep the only
+    /// colour there was.
     #[test]
     fn a_mark_made_before_there_were_inks_is_vermilion() {
         let dir = std::env::temp_dir().join(format!("rubric-ink-{}", std::process::id()));
@@ -2180,8 +2114,8 @@ mod tests {
             .is_none());
     }
 
-    /// Two comics can share a title — it comes off the filename — and neither
-    /// has a word of prose to tell them apart, so the file has to.
+    /// Two comics can share a title and have no prose to tell them apart, so
+    /// the source file has to.
     #[test]
     fn two_comics_with_the_same_name_are_two_books() {
         let mut library = Library::open_in_memory().expect("library opens");
@@ -2377,8 +2311,8 @@ mod tests {
         assert_eq!(library.reading_log().expect("log").books_finished, 2);
     }
 
-    /// The migration itself: a file written before these tables existed opens,
-    /// keeps everything it held, and gains the new ones.
+    /// A file written before these tables existed opens, keeps everything it
+    /// held, and gains the new ones.
     #[test]
     fn a_library_from_an_earlier_version_opens_and_gains_the_new_tables() {
         let dir = std::env::temp_dir().join(format!("rubric-migrate-{}", std::process::id()));
@@ -2562,9 +2496,8 @@ mod tests {
         );
     }
 
-    /// A short piece of audio with the awkward values in it: full scale both
-    /// ways, zero, and something negative that a byte-order mistake would
-    /// mangle.
+    /// Full scale both ways, zero, and a negative value a byte-order mistake
+    /// would mangle.
     fn tone_pcm() -> Pcm {
         Pcm {
             samples: vec![0, 1, -1, i16::MAX, i16::MIN, 4_321, -4_321],
@@ -2745,8 +2678,8 @@ mod tests {
         ));
     }
 
-    /// A state written by a version that knows more of them than this one reads
-    /// as no narration, rather than refusing to open the library.
+    /// A state written by a later version reads as no narration rather than
+    /// refusing to open the library.
     #[test]
     fn an_unknown_narration_state_is_no_narration() {
         let mut library = Library::open_in_memory().expect("library opens");

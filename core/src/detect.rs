@@ -1,35 +1,17 @@
-//! Format detection.
-//!
-//! Content first, filename last. Books arrive from the web with wrong or
-//! missing extensions constantly — `?download=1`, `book.php`, `attachment` —
-//! so the magic bytes are the truth and the name is only a hint.
+//! Format detection: content first, filename last. Books arrive from the web
+//! with wrong or missing extensions constantly, so magic bytes are the truth
+//! and the name is only a hint.
 
 use std::io::{Cursor, Read};
 
 use crate::formats::cbz;
 use crate::model::Format;
 
-/// How much of a file we look at. Enough for a character-set guess to be worth
-/// anything, small enough that detecting a 400 MB scan is still instant.
+/// Enough for a character-set guess to be worth anything, small enough that
+/// detecting a 400 MB scan is still instant.
 const SAMPLE: usize = 64 * 1024;
 
-/// Identify a book by its bytes, using `name_hint` (a filename or URL segment)
-/// only to break ties.
-///
-/// Signals to use, in order:
-///
-/// * `PK\x03\x04` plus a `mimetype` member reading `application/epub+zip`, or a
-///   `META-INF/container.xml` member → [`Format::Epub`]
-/// * a zip containing exactly one `.fb2` → [`Format::Fb2`]
-/// * a zip whose members are overwhelmingly images → [`Format::Cbz`]
-/// * `%PDF-` → [`Format::Pdf`]
-/// * `BOOKMOBI` or `TEXtREAd` at offset 60 → [`Format::Mobi`]; the KF8 marker
-///   → [`Format::Azw3`]
-/// * an XML prologue with a `<FictionBook` root → [`Format::Fb2`]
-/// * `<!DOCTYPE html` or `<html` early in the text → [`Format::Html`]
-/// * otherwise, if the bytes decode as text, [`Format::Markdown`] when the
-///   extension says so, else [`Format::Txt`]
-/// * binary with no match → [`Format::Unknown`]
+/// `name_hint` is a filename or URL segment, used only to break ties.
 pub fn detect(bytes: &[u8], name_hint: &str) -> Format {
     let ext = extension_of(name_hint);
     let ext = ext.as_deref();
@@ -57,8 +39,8 @@ pub fn detect(bytes: &[u8], name_hint: &str) -> Format {
             if name == "html" || HTML_ELEMENTS.contains(&name.as_str()) {
                 return Format::Html;
             }
-            // Some other XML dialect. The extension is the only thing left
-            // that can tell an FB2 with an odd root from a text file.
+            // Some other XML dialect: only the extension can now tell an FB2
+            // with an odd root from a text file.
             if matches!(ext, Some("fb2" | "fb2z" | "fbz")) {
                 return Format::Fb2;
             }
@@ -74,9 +56,6 @@ pub fn detect(bytes: &[u8], name_hint: &str) -> Format {
     }
 }
 
-/// Whether a byte slice looks like text rather than a binary container. Used by
-/// detection and by the import pipeline's "this is a web page, not a book"
-/// check.
 pub fn looks_textual(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
@@ -98,7 +77,7 @@ pub fn looks_textual(bytes: &[u8]) -> bool {
     if control * 100 > sample.len() {
         return false;
     }
-    // A wrong guess still decodes; a binary file decodes into replacement
+    // A wrong encoding guess still decodes; binary decodes into replacement
     // characters, because no legacy encoding maps its byte sequences.
     let text = decode(sample);
     let total = text.chars().count();
@@ -106,8 +85,6 @@ pub fn looks_textual(bytes: &[u8]) -> bool {
     bad * 100 <= total
 }
 
-/// Decode a sample to text, guessing the encoding. Books predate UTF-8 by
-/// decades and plenty of them are still KOI8-R or Windows-1251.
 fn decode(bytes: &[u8]) -> String {
     let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
     detector.feed(bytes, true);
@@ -122,8 +99,8 @@ fn is_pdf(bytes: &[u8]) -> bool {
 }
 
 fn detect_zip(bytes: &[u8], ext: Option<&str>) -> Format {
-    // An EPUB is required to store `mimetype` first and uncompressed, so it
-    // sits at a fixed offset and can be read without opening the archive.
+    // The spec requires `mimetype` to be the first member and uncompressed, so
+    // it sits at a fixed offset and can be read without opening the archive.
     if bytes.len() >= 58 && &bytes[30..38] == b"mimetype" && &bytes[38..58] == EPUB_MIME.as_bytes()
     {
         return Format::Epub;
@@ -161,9 +138,8 @@ fn detect_zip(bytes: &[u8], ext: Option<&str>) -> Format {
     zip_by_name(ext)
 }
 
-/// A comic archive is a zip that is images and almost nothing else. The slack
-/// is for what actually turns up alongside the pages: a `ComicInfo.xml`, a
-/// stray readme. Anything with real non-image content is some other archive.
+/// The 9-in-10 slack is for what turns up alongside the pages: a
+/// `ComicInfo.xml`, a stray readme.
 fn is_comic(names: &[String]) -> bool {
     let counted = names.iter().filter(|n| cbz::is_counted(n)).count();
     let pages = names.iter().filter(|n| cbz::is_page(n)).count();
@@ -172,9 +148,8 @@ fn is_comic(names: &[String]) -> bool {
 
 const EPUB_MIME: &str = "application/epub+zip";
 
-/// A zip we cannot place from the inside. The extension is a tie-break here in
-/// the useful direction: a damaged EPUB should fail in the EPUB parser, which
-/// can say what is wrong with it, rather than be called unreadable.
+/// A zip we cannot place from the inside; a damaged EPUB should reach the EPUB
+/// parser, which can say what is wrong with it.
 fn zip_by_name(ext: Option<&str>) -> Format {
     match ext {
         Some("epub") => Format::Epub,
@@ -212,8 +187,8 @@ fn mobi_version(bytes: &[u8]) -> Option<u32> {
     be_u32(bytes, header + 20)
 }
 
-/// A KF8 book distributed as a dual-format file keeps its MOBI 6 headers in
-/// record 0 and hides the KF8 half behind a `BOUNDARY` record. It is an AZW3.
+/// A dual-format file keeps MOBI 6 headers in record 0 and hides the KF8 half
+/// behind a `BOUNDARY` record; it counts as an AZW3.
 fn has_kf8_part(bytes: &[u8]) -> bool {
     let Some(boundary) = find(bytes, b"BOUNDARY") else {
         return false;
@@ -243,9 +218,9 @@ enum Root {
     HtmlDoctype,
 }
 
-/// The first real element of a document, skipping an XML prologue, comments and
-/// any doctype. Looking at the root rather than searching for `<html` anywhere
-/// keeps a Markdown file that quotes some HTML from being called a web page.
+/// The first real element, skipping an XML prologue, comments and any doctype.
+/// Must look only at the root: searching for `<html` anywhere would call a
+/// Markdown file that quotes some HTML a web page.
 fn first_element(text: &str) -> Option<Root> {
     let mut rest = text.get(..text.len().min(8192)).unwrap_or(text);
     loop {
@@ -279,15 +254,12 @@ fn first_element(text: &str) -> Option<Root> {
     }
 }
 
-/// Roots that only ever open a web page. A fragment saved without its `<html>`
-/// wrapper is still HTML, and every one of these would be strange as the first
-/// line of a plain text file.
+/// Roots that only ever open a web page: a fragment saved without its `<html>`
+/// wrapper is still HTML.
 const HTML_ELEMENTS: [&str; 8] = [
     "body", "center", "div", "font", "head", "link", "meta", "title",
 ];
 
-/// Lowercased extension of a filename or URL segment, if it has a plausible
-/// one.
 fn extension_of(name_hint: &str) -> Option<String> {
     let path = name_hint.split(['?', '#']).next().unwrap_or(name_hint);
     let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -309,8 +281,6 @@ mod tests {
     const ALICE_EPUB: &[u8] = include_bytes!("../tests/fixtures/alice.epub");
     const ALICE_TXT: &[u8] = include_bytes!("../tests/fixtures/alice.txt");
 
-    /// A zip built member by member, so the tests do not depend on any file we
-    /// did not write here.
     fn zip_of(members: &[(&str, &[u8])]) -> Vec<u8> {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
@@ -362,8 +332,8 @@ mod tests {
         assert_eq!(detect(&bytes, "attachment"), Format::Epub);
     }
 
-    /// The fixed-offset shortcut cannot fire here: `mimetype` is not the first
-    /// member, so this exercises reading the member out of the archive.
+    /// `mimetype` is not the first member, so the fixed-offset shortcut cannot
+    /// fire and the member is read out of the archive instead.
     #[test]
     fn an_epub_is_found_by_a_late_mimetype_member() {
         let bytes = zip_of(&[
@@ -396,8 +366,6 @@ mod tests {
         assert_eq!(detect(&bytes, "attachment"), Format::Cbz);
     }
 
-    /// One stray file among the pages is normal; a comic ships with a
-    /// `ComicInfo.xml` more often than not.
     #[test]
     fn a_comic_survives_a_stray_member() {
         let page = b"\xFF\xD8\xFF\xE0" as &[u8];
@@ -420,7 +388,6 @@ mod tests {
         assert_eq!(detect(&bytes, "archive.zip"), Format::Unknown);
     }
 
-    /// An EPUB is checked for first, so its own images cannot make it a comic.
     #[test]
     fn an_epub_full_of_plates_is_still_an_epub() {
         let bytes = zip_of(&[

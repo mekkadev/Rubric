@@ -1,13 +1,3 @@
-/* A comic: one drawing, fitted, on the stock the reader chose.
- *
- * The page here is a picture rather than a column of type, so there is no
- * measure and no baseline inside it — but everything around it is furniture,
- * and furniture keeps the grid. Every vertical dimension is a multiple of
- * --baseline and every colour is a token.
- *
- * Nothing touches the artwork. No filter, no blend, no tint: a dark stock
- * darkens the room around the drawing, not the drawing. */
-
 .comic {
   position: relative;
   height: 100%;
@@ -18,8 +8,6 @@
   font-family: var(--family);
   outline: none;
 }
-
-/* ---- Running head ------------------------------------------------------- */
 
 .comic__head {
   display: flex;
@@ -36,25 +24,17 @@
   text-overflow: ellipsis;
 }
 
-/* ---- The page ----------------------------------------------------------- */
-
-/* One page fills the frame; a spread divides it in half and each drawing is
- * set against the gutter, as a bound comic sets them. The halves are equal
- * whatever the pages measure, so the gutter stays where it is from spread to
- * spread instead of sliding as the trim changes. */
 .comic__frame {
   display: flex;
   align-items: stretch;
   justify-content: center;
   min-height: 0;
   overflow: hidden;
-  /* The trackpad's own gestures are the turn; the window must not pan. */
+  /* The turn gesture (hooks/useTurnGesture.ts) needs the raw events; the
+   * window must not pan. */
   touch-action: none;
 }
 
-/* The drawing is the region: half the frame, or all of it, with the artwork
- * contained inside at its own proportions. No wrapper — DESIGN §6 allows two
- * containers and the page is the second. */
 .comic__page {
   flex: 1 1 0;
   min-width: 0;
@@ -72,10 +52,6 @@
   object-position: left center;
 }
 
-/* ---- What the page says when there is nothing to show ------------------- */
-
-/* Set in a column of the same measure as the prose, and in the half of the
- * frame the missing page would have occupied. */
 .comic__notice {
   flex: 1 1 0;
   min-width: 0;
@@ -86,11 +62,8 @@
   color: var(--ink-muted);
 }
 
-/* ---- Folio -------------------------------------------------------------- */
-
-/* Five baselines: two of air, the line itself, two more. Centred rather than
- * aligned on baselines — an empty rule has no baseline of its own to align to,
- * and asking for one drops the whole line off the grid. */
+/* Centred, not baseline-aligned: .comic__rule is empty and has no baseline of
+ * its own, and align-items:baseline would drop the whole line off the grid. */
 .comic__folio {
   display: flex;
   justify-content: space-between;
@@ -118,21 +91,13 @@
   border-top: 1px solid var(--rule);
 }
 
-/* ---- The line the page is turned from ----------------------------------- */
-
-/* Visible, always. The outer thirds turn and so do the arrow keys, but neither
- * announces itself, and a reader who has just opened their first comic must be
- * able to see how to get to page two. */
 .comic__bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: calc(var(--baseline) * 2);
-  /* Four baselines of line, and the hairline above them. It was three while the
-   * line held bare words; it holds controls now, and a control is two and a half
-   * baselines that needs room to stand in. The rule is drawn on the boundary and
-   * is not part of the rhythm, so it is added to the height rather than taken
-   * out of it. */
+  /* +1px for the border, which sits on the boundary and is not part of the
+   * baseline rhythm. */
   height: calc(var(--baseline) * 4 + 1px);
   border-top: 1px solid var(--rule);
   font-size: var(--size-folio);
@@ -155,9 +120,6 @@
   white-space: nowrap;
 }
 
-/* The field keeps the vocabulary's ground, hairline, radius and focus ring —
- * it carries `ui-field__input` — and sets only its own width, since a page
- * number is four figures at the most. */
 .comic__number {
   width: calc(var(--baseline) * 4.5);
   padding-inline: calc(var(--baseline) * 0.5);

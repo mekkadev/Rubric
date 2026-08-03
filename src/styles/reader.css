@@ -1,9 +1,3 @@
-/* The reading page.
- *
- * Van de Graaf proportions: a narrow inner margin, a wide outer one that earns
- * its width by holding the marginalia. Every vertical measure is a multiple of
- * --baseline; every colour and every duration comes from tokens.css. */
-
 .reader {
   position: relative;
   height: 100%;
@@ -23,11 +17,6 @@
   overflow: hidden;
 }
 
-/* Reading is a state, not a mode: the furniture withdraws and the pointer with
- * it until a hand moves. The folio stays — a page always carries its number.
- *
- * The withdrawal is a cut, not a fade. DESIGN §7 allows three animations and
- * a hand going still is not a physical action; §10.9 rejects the fourth. */
 .reader[data-reading="true"] {
   cursor: none;
 }
@@ -35,8 +24,6 @@
 .reader[data-reading="true"] .running-head {
   opacity: 0;
 }
-
-/* ---- Running head ----------------------------------------------------- */
 
 .running-head {
   grid-area: head;
@@ -56,19 +43,9 @@
   text-overflow: ellipsis;
 }
 
-/* ---- The spread --------------------------------------------------------- */
-
-/* Two pages on one sheet of paper, and it is the page's own paper: nothing is
- * drawn between them but a hairline at the fold. The paginator sets
- * data-spread on the frame once it has measured that both pages can still hold
- * the measure the reader asked for, and publishes --leaf-width — the width of
- * the open spread — from the same measurement. DESIGN §5b.
- *
- * The outer margin is given up here. A spread leaves no room for marginalia
- * beside it, so the reader's notes collapse to reference marks in the text and
- * their band at the foot — which is what §5 already asks of a page whose outer
- * margin has run out. The margin track is kept at zero rather than removed, so
- * the page around it measures the collapse for itself. */
+/* data-spread and --leaf-width are both published by the paginator. The margin
+ * track is collapsed to 0 rather than removed, so the grid areas below still
+ * resolve. */
 .reader:has(> .reader__frame[data-spread="true"]) {
   grid-template-columns: minmax(0, 1fr) 0;
   grid-template-areas:
@@ -80,9 +57,6 @@
   justify-items: center;
 }
 
-/* Everything on the page is held to the width of the spread, so the running
- * head, the notes and the strip at the foot end where the trim margins begin
- * and the leaf reads as one open book rather than as type on a wide sheet. */
 .reader:has(> .reader__frame[data-spread="true"]) > .running-head,
 .reader:has(> .reader__frame[data-spread="true"]) > .reader__frame,
 .reader:has(> .reader__frame[data-spread="true"]) > .reader__notes,
@@ -92,14 +66,9 @@
   max-width: var(--leaf-width);
 }
 
-/* The measure the reader asked for, held as a live length so the paginator can
- * read it off the page instead of resolving `ch` itself. It draws nothing.
- *
- * `.reader__floor` is the narrowest measure a spread may set. A page of an
- * octavo runs to about fifty-five characters, so a spread that gives each page
- * a little less than the reader asked for is a book, not a compromise —
- * refusing the second page entirely on a laptop, which is what an exact
- * threshold does, is the worse answer. */
+/* Invisible probes, not decoration: the paginator measures their resolved
+ * widths rather than resolving `ch` itself. .reader__floor carries the
+ * narrowest measure a spread may set. */
 .reader__gauge,
 .reader__floor {
   position: absolute;
@@ -111,9 +80,6 @@
   pointer-events: none;
 }
 
-/* The fold: one hairline down the middle of the gutter, the depth of the text
- * block. The gutter itself is the column gap, so the two pages are continuous
- * paper — there is no band of another colour between them. */
 .reader__fold {
   position: absolute;
   top: 0;
@@ -123,9 +89,6 @@
   pointer-events: none;
 }
 
-/* Each page carries its own folio, set at its outer corner as a book sets
- * them: the verso's at the left trim, the recto's at the right. The recto is
- * blank where the chapter ended on the verso. */
 .reader__folios {
   position: absolute;
   left: 0;
@@ -138,7 +101,7 @@
   line-height: calc(var(--baseline) * 2);
   letter-spacing: 0.04em;
   color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
   user-select: none;
   pointer-events: none;
 }
@@ -148,12 +111,8 @@
   display: none;
 }
 
-/* ---- Text column ------------------------------------------------------- */
-
-/* The frame is where the turn is read from: the pointer, the trackpad and the
- * wheel all arrive here. `pan-y` gives the horizontal pan to the gesture and
- * leaves the vertical one to the platform — without it the browser claims the
- * pan on touch and the page never sees it. */
+/* pan-y leaves the horizontal pan to the turn gesture; without it the browser
+ * claims it on touch and the page never sees the events. */
 .reader__frame {
   grid-area: text;
   position: relative;
@@ -164,29 +123,10 @@
   contain: layout paint style;
 }
 
-/* The only element that moves during a turn, and it is three leaves wide
- * however long the chapter is: the leaf being left, the leaf being entered,
- * and the one after it — where a leaf is one page, or both pages of a spread.
- * Paint containment keeps the rest of the column strip out of the layer, so the
- * cost of a turn stops depending on the length of the chapter. Width, height
- * and offset come from the paginator's measurement.
- *
- * The strip inside it does not move while the deck does. Sliding the strip
- * changes what the deck has to paint — three leaves of type, at whatever the
- * display rasterises at — and that repaint is the most expensive thing a turn
- * can be asked for. A turn goes into a leaf the deck already holds, and the
- * strip is put back under it once the page has stopped.
- *
- * There is no transition here and there is not one set on it either. The turn
- * is a gesture with a spring behind it, so the offset arrives a frame at a
- * time from the engine in hooks/useTurnGesture.ts — one `translate3d`, written
- * from a frame callback, and nothing else. A transition would be a second
- * owner of the same number and would have to be cancelled the instant a hand
- * touched the page.
- *
- * `will-change` is set only while it moves — a layer held permanently costs
- * memory on every chapter nobody is turning — and it is set and dropped from
- * events, never from the frame that writes the transform. */
+/* Width, height and offset come from the paginator. Deliberately no transition:
+ * the transform is written per frame by hooks/useTurnGesture.ts, and a
+ * transition would be a second owner of the same value. That hook also sets and
+ * clears will-change, from events rather than from the frame callback. */
 .reader__deck {
   position: absolute;
   top: 0;
@@ -205,15 +145,50 @@
   -webkit-hyphens: auto;
   hyphens: auto;
   text-wrap: pretty;
-}
 
-.reader__flow p {
-  margin: 0;
+  font-variant-numeric: oldstyle-nums proportional-nums;
+
+  /* Inherited properties, declared once here so every block in the chapter
+   * takes them. Column breaks are the engine's decision alone; the paginator
+   * measures the result and never overrides it. */
   orphans: 2;
   widows: 2;
 }
 
-/* Indent marks a new paragraph; blank lines between them do not. */
+.reader__flow p {
+  margin: 0;
+}
+
+.reader__flow figure,
+.reader__flow img,
+.reader__flow table,
+.reader__flow hr,
+.reader__flow h1,
+.reader__flow h2,
+.reader__flow h3,
+.reader__flow h4,
+.reader__flow h5,
+.reader__flow h6 {
+  break-inside: avoid;
+}
+
+.reader__flow h4,
+.reader__flow h5,
+.reader__flow h6 {
+  break-after: avoid;
+}
+
+.reader__flow figcaption {
+  break-before: avoid;
+}
+
+.reader__flow table,
+.reader__flow .ref,
+.reader__flow sup,
+.reader__flow sub {
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
 .reader__flow p + p {
   text-indent: calc(var(--baseline) * 1.5);
 }
@@ -250,9 +225,8 @@
   height: auto;
 }
 
-/* The sanitiser lets all five of these through, and a browser sets every one
- * of them in its default monospace — which on macOS is not a serif and is not
- * in this product. DESIGN §10.5. */
+/* The sanitiser passes these five through, and browsers default them all to a
+ * monospace face the product does not ship. */
 .reader__flow pre,
 .reader__flow code,
 .reader__flow kbd,
@@ -262,7 +236,6 @@
   font-size: inherit;
 }
 
-/* The reader's own traces — the only vermilion on the page. */
 .reader__flow .mark {
   background: var(--rubric-wash);
   color: inherit;
@@ -275,13 +248,9 @@
   line-height: 0;
   vertical-align: super;
   color: var(--rubric);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
-/* ---- Scrolled, rather than paginated ----------------------------------- */
-
-/* One continuous column at the same measure. The scrolling is the platform's,
- * including the rubber-band at either end; nothing here is animated by us. */
 .reader__scroll {
   grid-area: text;
   position: relative;
@@ -292,8 +261,6 @@
   contain: layout style;
 }
 
-/* Room under the last line so the end of a chapter is not jammed against the
- * folio. */
 .reader__flow--scroll {
   padding-bottom: calc(var(--baseline) * 2);
 }
@@ -304,8 +271,6 @@
   font-family: var(--family);
   color: var(--ink-muted);
 }
-
-/* ---- Marginalia -------------------------------------------------------- */
 
 .reader__margin {
   grid-area: margin;
@@ -342,12 +307,8 @@
   line-height: inherit;
 }
 
-/* A footnote is the author's and there is nothing in it to press. The reader's
- * own note opens the field it was written in, so under DESIGN §6b it is a
- * control and takes a control's boundary — the quiet tone, since it lives in
- * the margin and an outlined ink box beside every line would shout down the
- * page. Its padding and its hairline are the field's, so the words do not move
- * when it is pressed and the field takes its place. */
+/* Padding and border must match .marginalia__field below, or the words shift
+ * when the note turns into the field. */
 button.marginalia__text {
   min-height: var(--control-height);
   padding-block: calc(var(--baseline) * 0.5);
@@ -369,12 +330,8 @@ button.marginalia__text:active {
   transform: translateY(1px);
 }
 
-/* A note being written. It is the one thing typed into on this page, so it is
- * set as DESIGN §6b sets a field — the sunken ground, the hairline, and the
- * three pixels of radius that are the only radius in the product. It keeps the
- * marginalia's own size and leading rather than the vocabulary's: a note stands
- * in the margin beside the line it belongs to, and a field two and a half
- * baselines deep would push it off that line. */
+/* Keeps the marginalia's leading, not the control vocabulary's: a field at
+ * --control-height would push the note off the line it annotates. */
 .marginalia__field {
   flex: 1;
   min-width: 0;
@@ -389,14 +346,9 @@ button.marginalia__text:active {
   resize: none;
 }
 
-/* Too narrow for an outer margin: the notes drop to the foot of the page and
- * are keyed to reference marks in the text. Not a sidebar, not a modal. */
-/* The band is a fixed four baselines deep, because a band that grew would take
- * depth from the text above it, which would re-set the page, which would change
- * which marks fall on it. But three lines is not always enough: four marks made
- * on one page put four reference marks in the type and only three notes under
- * it, and a call with nothing to call on is worse than a band that has to be
- * run down. It keeps its depth and gives up what will not fit to a scroll. */
+/* The height must stay fixed and must not grow with its content: growing would
+ * shorten the text above, which re-sets the page, which changes which notes
+ * belong to it. Overflow scrolls instead. */
 .reader__notes {
   grid-area: notes;
   height: calc(var(--baseline) * 4);
@@ -421,8 +373,6 @@ button.marginalia__text:active {
   color: var(--rubric);
 }
 
-/* ---- Folio ------------------------------------------------------------- */
-
 .folio {
   grid-area: folio;
   display: flex;
@@ -435,7 +385,7 @@ button.marginalia__text:active {
   line-height: var(--baseline);
   letter-spacing: 0.04em;
   color: var(--ink-muted);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
   user-select: none;
 }
 
@@ -451,10 +401,6 @@ button.marginalia__text:active {
   width: calc(var(--baseline) * 4);
   border-top: 1px solid var(--rule);
 }
-
-/* What a selection offers is set in selection.css. It is a line of words and
- * four inks now, laid on the paper as a sheet; the rules that used to place a
- * single word in the inner margin went with the word. */
 
 .reader__floor {
   width: var(--measure-floor, var(--measure));

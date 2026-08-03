@@ -1,9 +1,5 @@
-//! HTML parsing.
-//!
-//! A single saved web page or a chapter file. Strip navigation, scripts and
-//! styling down to the article body.
-//!
-//! See the contract in [`super`] — it is binding, not advisory.
+//! HTML parsing: a single saved web page or a chapter file, stripped down to
+//! the article body.
 
 use crate::model::{BookMeta, Chapter, Format, ParsedBook, TocEntry};
 use crate::sanitize;
@@ -11,8 +7,8 @@ use crate::{Error, Result};
 
 const FORMAT: &str = "HTML";
 
-/// Elements discarded with everything inside them. Page furniture, not prose:
-/// a saved page carries its site's navigation, and none of it is the book.
+/// Discarded with everything inside them: a saved page carries its site's
+/// navigation, and none of it is the book.
 #[rustfmt::skip]
 const FURNITURE: [&str; 16] = [
     "nav", "header", "footer", "aside", "script", "style", "noscript", "iframe", "form",
@@ -29,10 +25,6 @@ const VOID: [&str; 14] = [
     "source", "track", "wbr",
 ];
 
-/// Parse a HTML file into the normalised model.
-///
-/// `source_name` is the original filename or the last path segment of the URL;
-/// use it only as a fallback title.
 pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     let text = decode(bytes);
     let tags = tags(&text);
@@ -120,9 +112,8 @@ fn chapter(index: usize, title: Option<String>, html: &str) -> Chapter {
     }
 }
 
-/// Honour a declared charset before guessing at one. Only the head is read:
-/// the declaration is required to be in the first kilobyte, and a byte scan
-/// avoids having to decode twice.
+/// Honours a declared charset before guessing. Only the head is scanned: the
+/// declaration is required to be in the first kilobyte.
 fn decode(bytes: &[u8]) -> String {
     let head = &bytes[..bytes.len().min(4096)];
     let head = String::from_utf8_lossy(head).to_lowercase();
@@ -206,8 +197,7 @@ struct Tag<'a> {
     self_closing: bool,
 }
 
-/// A tag scanner, not a parser: a saved page is rarely well formed, and every
-/// use here is a search for one element rather than a walk of a tree.
+/// A tag scanner, not a parser: a saved page is rarely well formed.
 fn tags(html: &str) -> Vec<Tag<'_>> {
     let bytes = html.as_bytes();
     let mut out = Vec::new();
@@ -388,7 +378,7 @@ fn closing_index(tags: &[Tag], open: usize) -> Option<usize> {
     None
 }
 
-/// The region with its page furniture cut out, tags and all.
+/// The region with its [`FURNITURE`] cut out, tags and all.
 fn strip(html: &str, tags: &[Tag], from: usize, until: usize) -> String {
     let mut out = String::with_capacity(until.saturating_sub(from));
     let mut cursor = from;

@@ -1,17 +1,9 @@
-/* The hook a component reaches for when it needs words.
+/* `const { t } = useLang()`, plus every formatter a component might otherwise
+ * have written by hand.
  *
- * `const { t } = useLang()` and then `t("library.empty")`. Everything a
- * component might have formatted by hand comes with it — numbers, percentages,
- * dates, durations, the language's own quotation marks — because a template
- * that pastes a figure into a sentence is wrong in every language but the one
- * it was written in.
- *
- * It re-renders when the language changes. `chooseLang` in src/locale is the
- * only thing that changes it, and everything holding this hook is told through
- * `useSyncExternalStore`; nothing has to be lifted into a context or threaded
- * through props. The catalogues themselves are module state, which is what they
- * are — a translation is not something one part of the tree has and another
- * does not. */
+ * `chooseLang` in src/locale is the only thing that changes the language, and
+ * everything holding this hook is told through `useSyncExternalStore` — nothing
+ * is lifted into a context or threaded through props. */
 
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { Lang } from "../types";
@@ -53,19 +45,14 @@ export interface Words {
 }
 
 /* The catalogues and the current language are module state in src/locale, so
- * the store is that module and the snapshot is its version. Both are the same
- * function on the server, where there is no subscription and nothing changes. */
+ * the store is that module and the snapshot is its version. */
 function subscribe(listener: () => void): () => void {
   return onLangChange(listener);
 }
 
-/**
- * The words, and a re-render whenever the language changes.
- *
- * Everything it returns is rebuilt only when the language does, so a component
- * may hold `t` in a dependency array without re-running its effects on every
- * render.
- */
+/** The words, and a re-render whenever the language changes. Everything it
+ * returns is rebuilt only when the language is, so `t` may be held in a
+ * dependency array. */
 export function useLang(): Words {
   const version = useSyncExternalStore(subscribe, langVersion, langVersion);
   const speaking = currentLang();
@@ -83,25 +70,20 @@ export function useLang(): Words {
       duration,
       quote,
     }),
-    // `version` is the whole of the dependency: the helpers all read the
-    // current language when they are called, and the language is what changed.
+    // `version` is the whole of the dependency: the helpers read the current
+    // language when they are called.
     [version, speaking],
   );
 }
 
-/**
- * Follow `settings.lang`, which is null when the reader has chosen nothing and
- * the system is to be followed instead.
- *
- * Called once, by the shell that owns the settings. Every other component just
- * calls `useLang`.
- */
+/** Follow `settings.lang`, null meaning follow the system. Called by whichever
+ * page is in front; every other component just calls `useLang`. */
 export function useLangSetting(chosen: Lang | null): Lang {
   useEffect(() => {
     chooseLang(chosen);
   }, [chosen]);
 
-  // Read after the effect through the same store, so the first render of the
-  // tree and every later one agree on what is being spoken.
+  // Read back through the same store, so the first render and every later one
+  // agree on what is being spoken.
   return useLang().lang;
 }

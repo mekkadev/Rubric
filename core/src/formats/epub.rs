@@ -1,9 +1,6 @@
-//! EPUB parsing.
-//!
-//! OCF zip: locate `META-INF/container.xml`, read the OPF for metadata,
-//! manifest and spine, then the NCX or nav document for the table of contents.
-//!
-//! See the contract in [`super`] — it is binding, not advisory.
+//! EPUB parsing. OCF zip: locate `META-INF/container.xml`, read the OPF for
+//! metadata, manifest and spine, then the NCX or nav document for the table of
+//! contents.
 
 use crate::model::{BookMeta, Chapter, Format, ParsedBook, Resource, TocEntry};
 use crate::sanitize;
@@ -30,9 +27,8 @@ const DOCUMENT_TYPES: [&str; 4] = [
     "text/x-oeb1-document",
 ];
 
-/// Elements dropped with their contents: chrome, scripting and publisher
-/// styling. `svg` goes too — an inline illustration is not worth carrying a
-/// second markup language into the reading page.
+/// Dropped with their contents. `svg` included: an inline illustration is not
+/// worth a second markup language in the reading page.
 #[rustfmt::skip]
 const DROPPED: [&str; 21] = [
     "script", "style", "link", "meta", "base", "title", "iframe", "object", "embed", "applet",
@@ -40,7 +36,7 @@ const DROPPED: [&str; 21] = [
     "template",
 ];
 
-/// Elements whose tags are dropped but whose contents are kept.
+/// Tags dropped, contents kept.
 const UNWRAPPED: [&str; 3] = ["html", "head", "body"];
 
 #[rustfmt::skip]
@@ -49,20 +45,13 @@ const VOID: [&str; 14] = [
     "track", "wbr",
 ];
 
-/// Attributes carrying a reference we must resolve.
 const REF_ATTRS: [&str; 3] = ["src", "href", "poster"];
 
-/// Attributes dropped outright: they either point outward or carry publisher
-/// styling.
 const DROPPED_ATTRS: [&str; 4] = ["style", "srcset", "longdesc", "data"];
 
 /// How deep a table of contents may nest before we stop following it.
 const MAX_TOC_DEPTH: usize = 12;
 
-/// Parse a EPUB file into the normalised model.
-///
-/// `source_name` is the original filename or the last path segment of the URL;
-/// use it only as a fallback title.
 pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     let mut zip = Archive::open(bytes)?;
     zip.check_drm()?;
@@ -204,8 +193,6 @@ fn cover_resource(
     })
 }
 
-// ---- container -------------------------------------------------------------
-
 struct Archive<'a> {
     zip: zip::ZipArchive<Cursor<&'a [u8]>>,
     /// Normalised path to the entry name as the zip spells it.
@@ -327,8 +314,6 @@ impl<'a> Archive<'a> {
     }
 }
 
-// ---- package ---------------------------------------------------------------
-
 #[derive(Debug, Clone)]
 struct Item {
     id: String,
@@ -348,9 +333,8 @@ impl Item {
                 ))
     }
 
-    /// The image type of this item, trusting the extension over a declared
-    /// type that is not an image — sloppy packagers label art
-    /// `application/octet-stream`.
+    /// Trusts the extension over a declared non-image type: sloppy packagers
+    /// label art `application/octet-stream`.
     fn image_mime(&self) -> Option<String> {
         if self.mime.to_lowercase().starts_with("image/") {
             return Some(self.mime.clone());
@@ -382,8 +366,7 @@ impl Item {
     }
 }
 
-/// A `dc:*` element being read: its local name, its attributes, and the text
-/// collected so far.
+/// A `dc:*` element being read: local name, attributes, text so far.
 type Collecting = (String, Vec<(String, String)>, String);
 
 #[derive(Default)]
@@ -533,8 +516,6 @@ fn value(attrs: &[(String, String)], name: &str) -> Option<String> {
         .map(|(_, value)| value.clone())
 }
 
-// ---- references ------------------------------------------------------------
-
 enum Target {
     Chapter { index: usize, name: String },
     Resource(String),
@@ -676,8 +657,6 @@ fn slug(name: &str) -> String {
     }
 }
 
-// ---- chapter html ----------------------------------------------------------
-
 struct Tag {
     name: String,
     closing: bool,
@@ -685,12 +664,9 @@ struct Tag {
     attrs: Vec<(String, String)>,
 }
 
-/// Take the body of an XHTML document, dropping chrome and scripting and
-/// resolving every reference through `resolve`.
-///
-/// The references are resolved here rather than left to [`sanitize`] alone
-/// because this is the only place that knows what the container held; the
-/// sanitiser then runs over the result as the security boundary.
+/// References are resolved here rather than in [`sanitize`] because this is the
+/// only place that knows what the container held; the sanitiser then runs over
+/// the result as the security boundary.
 fn extract_body(document: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
     let lower = document.to_ascii_lowercase();
     let start = match lower.find("<body") {
@@ -750,9 +726,8 @@ fn extract_body(document: &str, resolve: &dyn Fn(&str) -> Option<String>) -> Str
     out
 }
 
-/// Write a tag back out with its references resolved. `None` drops the tag
-/// entirely, which is what an image with no reachable file deserves; an anchor
-/// that cannot be resolved keeps its text and loses only the `href`.
+/// `None` from `resolve` drops an image entirely; an unresolvable anchor keeps
+/// its text and loses only the `href`.
 fn render_tag(tag: &Tag, resolve: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     if tag.closing {
         return Some(format!("</{}>", tag.name));
@@ -780,7 +755,6 @@ fn render_tag(tag: &Tag, resolve: &dyn Fn(&str) -> Option<String>) -> Option<Str
     Some(format!("<{}{attrs}{close}>", tag.name))
 }
 
-/// Read one tag starting at `at`, returning it and the offset just past it.
 /// Namespace prefixes are dropped from element and attribute names alike, so
 /// `epub:type` arrives as `type` and `xlink:href` as `href`.
 fn parse_tag(source: &str, at: usize) -> Option<(Tag, usize)> {
@@ -938,8 +912,8 @@ fn escape_attr(value: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// A value copied out of the document is still escaped; it only needs whatever
-/// would break the tag we are writing it back into.
+/// A value copied out of the document is still escaped; it needs only what
+/// would break the tag it is written back into.
 fn requote(value: &str) -> String {
     value.replace('<', "&lt;").replace('"', "&quot;")
 }
@@ -1028,8 +1002,6 @@ fn resolve_entity(entity: &str) -> Option<String> {
     }
 }
 
-// ---- table of contents -----------------------------------------------------
-
 #[derive(Default)]
 struct RawEntry {
     title: String,
@@ -1072,9 +1044,8 @@ fn read_toc(zip: &mut Archive, opf: &Opf, targets: &HashMap<String, Target>) -> 
     Vec::new()
 }
 
-/// An entry that names no document we have is dropped, but its children are
-/// promoted rather than buried with it: a broken part heading should not cost
-/// us the chapters underneath it.
+/// An entry naming no document we have is dropped, but its children are
+/// promoted rather than buried with it.
 fn to_entries(
     raw: &[RawEntry],
     dir: &str,
@@ -1285,8 +1256,6 @@ fn skip_subtree(reader: &mut Reader<&[u8]>, name: &str) {
         }
     }
 }
-
-// ---- xml and text ----------------------------------------------------------
 
 fn xml_reader(text: &str) -> Reader<&[u8]> {
     let mut reader = Reader::from_reader(text.as_bytes());

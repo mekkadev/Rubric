@@ -1,34 +1,6 @@
-/* The contents page, standing along the leading edge of the reading view.
- *
- * It is set as a book sets its contents: the cover and the title at the head,
- * then the chapters in the reading face at index size, each with its folio at
- * the right and a leader between. There is no background of its own, no shadow
- * but the cover's, and the only thing dividing the column from the page is one
- * hairline. DESIGN §5b, §6.
- *
- * Each chapter is a Row from components/ui.tsx, so the whole width of the
- * column is one target and it fills under the pointer — DESIGN §6b. What this
- * file does is set those rows as a contents page rather than as a list: the
- * reading face at index size, the leader of dots inside the row's own title,
- * the folio in furniture figures at the trailing edge, and the chapter in hand
- * in the vermilion, which is the reader's place in the book and the only thing
- * on this page the accent is allowed to mark.
- *
- * Every vertical measure is a multiple of --baseline; every colour, size and
- * face comes from tokens.css. */
-
 .contents {
-  /* Wide enough for an index line of ordinary length and its folio, narrow
-   * enough that the measure beside it is untouched.
-   *
-   * Seventeen baselines was not wide enough. At the index size this file is set
-   * in, half the chapters of an ordinary book — "Down the Rabbit-Hole", "The
-   * Queen's Croquet-Ground" — turned over onto a second line, and the leader
-   * between the name and the folio was squeezed to its four-dot minimum, so the
-   * column read as a ragged list with a stray fleck of dots against each folio
-   * rather than as a contents page. Twenty-one holds those names on one line
-   * and leaves the leader long enough to lead. A name longer than that still
-   * turns over, as it does in print; it is not cut short with an ellipsis. */
+  /* 21, not 17: at 17 ordinary chapter names ("The Queen's Croquet-Ground")
+   * turned over and squeezed the leader to its four-dot minimum. */
   --contents-width: calc(var(--baseline) * 21);
 
   position: relative;
@@ -42,8 +14,6 @@
   overscroll-behavior: contain;
   padding: var(--page-inset-top) calc(var(--baseline) * 2) var(--page-inset-bottom);
   border-inline-end: 1px solid var(--rule);
-  /* A contents page is set in the reading face, at index size — DESIGN §5b.
-   * The furniture inside it keeps the interface face, as it does everywhere. */
   font-family: var(--family-reading);
   font-size: var(--size-entry);
   line-height: calc(var(--baseline) * 2);
@@ -51,15 +21,10 @@
   user-select: none;
 }
 
-/* ---- The head: the cover, the title, the author ----------------------- */
-
 .contents__head {
   margin-bottom: calc(var(--baseline) * 2);
 }
 
-/* The one object shadow the design permits, because a cover is a real board.
- * It is drawn at whatever proportion the board has: the height follows the
- * width, and nothing is cropped to a shape of ours. DESIGN §6. */
 .contents__cover {
   display: block;
   width: 100%;
@@ -73,8 +38,6 @@
       color-mix(in oklab, var(--ink) 24%, transparent);
 }
 
-/* Set as the index sets a book: the title in ink, the author under it in
- * italic and muted ink. */
 .contents__title,
 .contents__author {
   display: block;
@@ -91,39 +54,25 @@
   color: var(--ink-muted);
 }
 
-/* ---- The chapters ------------------------------------------------------ */
-
 .contents__list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
 
-/* Nested where the book nests it. One indent of a baseline, at every depth,
- * because a contents page marks its parts by position and not by a rule or an
- * arrow. */
 .contents__list .contents__list {
   padding-inline-start: var(--baseline);
 }
 
-/* A row of the contents. It is pulled out to the column's own text edge so the
- * fill it takes under the pointer reads as the width of the line rather than as
- * a box drawn inside it; the row's own inline padding then puts the type back
- * where a contents page sets it. */
 .contents__row {
   margin-inline: calc(var(--baseline) * -0.75);
 }
 
-/* The reading face, at the size the column is set in. The control vocabulary
- * sets its rows in the interface face, which is right everywhere except here:
- * a contents page is part of the book. DESIGN §5b. */
 .contents__row .ui-row__lead {
   font-family: var(--family-reading);
   font-size: inherit;
 }
 
-/* The name, the leader and the folio on one line. The row's own text block is
- * given the width so the leader has something to run across. */
 .contents__row .ui-row__text {
   flex: 1 1 auto;
 }
@@ -141,10 +90,8 @@
   text-wrap: pretty;
 }
 
-/* The leader: a run of dots between the chapter and its folio, sitting on the
- * baseline of the line it belongs to and nowhere else. It carries no text, so
- * its baseline is the bottom of its own box — which is where the dots are, and
- * so where the type is. It is not a rule under the whole line. */
+/* height:0 keeps the empty box's baseline at its own bottom border, so the
+ * dots sit on the baseline of the line they lead across. */
 .contents__leader {
   flex: 1 1 auto;
   min-width: var(--baseline);
@@ -152,9 +99,6 @@
   border-bottom: 1px dotted var(--rule);
 }
 
-/* Folios are furniture: interface face, tabular figures, muted ink. They never
- * shift as they change. DESIGN §4, §10.12. The row sets them at the trailing
- * edge already; this is what they are set in. */
 .contents__row .ui-row__value {
   min-width: 3ch;
   font-family: var(--family);
@@ -164,18 +108,10 @@
   text-align: end;
 }
 
-/* The chapter in hand. This is where the reader is, which is a trace of the
- * reader, and it is the only vermilion on this page. DESIGN §3.
- *
- * The vocabulary already sets a chosen row in the heavier weight; the accent
- * joins it rather than replacing it, so the reader's place is said twice — in
- * weight and in colour — and does not depend on seeing the red. */
 .contents__row[data-selected] .ui-row__title,
 .contents__row[data-selected] .ui-row__value {
   color: var(--rubric);
 }
-
-/* ---- The places kept --------------------------------------------------- */
 
 .contents__kept {
   margin-top: calc(var(--baseline) * 2);
@@ -189,8 +125,6 @@
   font-family: var(--family);
 }
 
-/* A kept place is a line of the words the page began with, so it is set
- * smaller and quieter than a chapter: the contents proper come first. */
 .contents__row--place .ui-row__lead {
   font-size: var(--size-marginalia);
   color: var(--ink-muted);
@@ -206,9 +140,6 @@
   text-wrap: pretty;
 }
 
-/* No room for a column and a measure both. The contents are put away by the
- * window rather than by the reader, and come back with the width; the switch
- * in the settings is untouched, so nothing has to be turned back on. */
 @media (max-width: 48rem) {
   .contents {
     display: none;

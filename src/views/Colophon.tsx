@@ -1,17 +1,7 @@
-/* The colophon: a statement of how this copy is set and where it came from.
- *
- * It is not the settings screen and no longer pretends to be one — that is
- * Settings.tsx, which the last line here leads to. A colophon states; it does
- * not adjust. Printers have been putting one at the back of a book for five
- * hundred years for exactly this reason: the reader who wants to know what
- * they are holding can find out, and nobody else is troubled by it.
- *
- * The two statements are whole sentences in the catalogue rather than figures
- * pasted between clauses. A setting stated in English puts the face first and
- * the paper last; that is not the order in every language, and a colophon read
- * in the wrong order is a colophon that reads as a machine wrote it. The
- * figures inside them arrive already formatted, and the paragraphs are set in
- * the tabular figures the rest of the page uses. */
+/* A statement of how this copy is set and where it came from; it states, it
+ * does not adjust. The two statements are whole sentences in the catalogue
+ * rather than figures pasted between clauses, because the order of the clauses
+ * is not the same in every language. */
 
 import { useCallback, useEffect, useState } from "react";
 import { useShell } from "../App";
@@ -24,7 +14,6 @@ import "../styles/colophon.css";
 const CHARS_PER_WORD = 5.6;
 const WORDS_PER_MINUTE = 250;
 
-/** Rounded to a figure the reader can trust, not to the character. */
 function roundWords(words: number): number {
   if (words >= 10_000) return Math.round(words / 1_000) * 1_000;
   if (words >= 1_000) return Math.round(words / 100) * 100;
@@ -35,7 +24,6 @@ const setting = (n: number) => Math.round(n * 10) / 10;
 
 export function Colophon({ bookId }: { bookId?: string | null }) {
   const { go, settings } = useShell();
-  /* The interface's language, settled by the page in front. See Index.tsx. */
   useLangSetting(settings.lang);
   const w = useLang();
   const { t } = w;
@@ -58,8 +46,7 @@ export function Colophon({ bookId }: { bookId?: string | null }) {
     };
   }, [id]);
 
-  // `auto` is not a stock, it is a rule; the colophon has to state the paper
-  // actually in the machine.
+  // `auto` is a rule, not a stock: state the paper actually in the machine.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const dark = window.matchMedia("(prefers-color-scheme: dark)");
@@ -132,9 +119,6 @@ export function Colophon({ bookId }: { bookId?: string | null }) {
         ❦
       </p>
 
-      {/* The two ways out. They were words in the sentence above until §6b, and
-        * a word in a sentence is a word in a sentence: they stand under it now,
-        * each with a boundary of its own. */}
       <p className="colophon__aside">{t("colophon.changed")}</p>
 
       <p className="colophon__exit">

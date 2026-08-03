@@ -1,9 +1,3 @@
-/* A PDF, printed again.
- *
- * The page is a real object with a real edge, so it gets a hairline and the
- * paper colour behind it — no shadow, no radius, no card. Everything vertical
- * is a multiple of --baseline; every colour is a token. */
-
 .pdf {
   position: relative;
   height: 100%;
@@ -12,8 +6,6 @@
   background: var(--paper);
 }
 
-/* The surface takes focus only so that the keys reach it; it is not a control
- * and must not draw a ring around the whole page. */
 .pdf:focus,
 .pdf:focus-visible {
   outline: none;
@@ -25,22 +17,18 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: calc(var(--baseline) * 2);
-  /* The trackpad's own pinch, so the browser does not zoom the whole window
-   * out from under the reader. */
+  /* No pinch: the browser must not zoom the window out from under the reader. */
   touch-action: pan-x pan-y;
 }
 
-/* One page in the paged flow, the whole stack in the scrolled one. Centred in
- * the frame, and the box is sized before the drawing arrives so nothing jumps
- * when it does. */
 .pdf__stack {
   position: relative;
   margin: auto;
 }
 
 .pdf[data-flow="page"] .pdf__stack {
-  /* The pages either side are drawn and waiting; they must not lengthen the
-   * frame while they wait. */
+  /* The neighbouring pages are already drawn; clip keeps them from lengthening
+   * the frame. */
   overflow: clip;
 }
 
@@ -62,28 +50,22 @@
   height: 100%;
 }
 
-/* A dark stock cannot show a white scan as it is. The luminance is turned over
- * and the hues put back, which leaves a photograph roughly the colour it was
- * printed; pdf.js draws on a ground chosen so that this filter lands it on the
- * paper. See readStock() in src/lib/pdf.ts. */
+/* invert + hue-rotate(180deg) flips luminance while restoring hue. Paired with
+ * the canvas background chosen in readStock(), src/lib/pdf.ts. */
 .pdf__canvas[data-invert="true"] {
   filter: invert(1) hue-rotate(180deg);
 }
 
-/* ---- The text layer ---------------------------------------------------- */
-
-/* pdf.js positions each run of type itself, in the geometry the file gives.
- * The glyphs carry no colour: they sit over the drawing so that a selection, a
- * mark and a dictionary lookup have something to hold. The rules below are the
- * minimum pdf.js needs — its own stylesheet is a viewer's, with colours and
- * radii this product does not use. */
-
+/* The text layer below is the minimum of pdf.js's own viewer stylesheet, which
+ * this product does not ship. pdf.js sets --total-scale-factor, --font-height,
+ * --scale-x and --rotate on these nodes; the custom property names are its
+ * contract, not ours. */
 .pdf__text {
   --scale-round-x: 1px;
   --scale-round-y: 1px;
-  /* pdf.js overwrites --min-font-size with whatever floor the browser is
-   * actually enforcing, and divides it back out of the transform so the type
-   * still lands where the file puts it. */
+  /* pdf.js overwrites --min-font-size with the browser's enforced minimum font
+   * size and divides it back out of the transform, so the type still lands
+   * where the file puts it. */
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
@@ -125,8 +107,6 @@
   color: transparent;
 }
 
-/* A page of a damaged file. The sheet keeps its size — the file says how big
- * it is even when it cannot say what is on it. */
 .pdf__torn {
   position: absolute;
   inset: calc(var(--baseline) * 2) 0 auto;
@@ -138,8 +118,6 @@
   color: var(--ink-muted);
 }
 
-/* ---- What the page says when it cannot be shown ------------------------- */
-
 .pdf__notice,
 .pdf__locked {
   margin: 0 auto;
@@ -149,9 +127,6 @@
   color: var(--ink-muted);
 }
 
-/* The field carries its own name, its own note and its own refusal, so the way
- * in stands under it rather than beside it: a button ranged on the input's line
- * would float clear of the hint and the error that belong to that field. */
 .pdf__locked {
   display: flex;
   flex-direction: column;
@@ -163,11 +138,8 @@
   width: calc(var(--baseline) * 14);
 }
 
-/* ---- The bar the page is turned from ------------------------------------ */
-
-/* Four baselines, not three: it holds controls now, and a control is two and a
- * half baselines with room to stand in. The hairline sits on the boundary and
- * is added to the depth rather than taken out of it. */
+/* +1px for the border, which sits on the boundary and is not part of the
+ * baseline rhythm. */
 .pdf__bar {
   display: flex;
   align-items: center;
@@ -198,9 +170,6 @@
   white-space: nowrap;
 }
 
-/* The field keeps the vocabulary's ground, hairline, radius and focus ring —
- * it carries `ui-field__input` — and only sets its own width, since a page
- * number is four figures at the most. */
 .pdf__number {
   width: calc(var(--baseline) * 4.5);
   padding-inline: calc(var(--baseline) * 0.5);

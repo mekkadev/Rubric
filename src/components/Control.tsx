@@ -1,25 +1,10 @@
-/* The specimen: a control that is a picture of the thing it sets.
+/* The specimen: a control that is a picture of the thing it sets, for a paper
+ * stock and a reading face, which cannot be named in a chip. Its type is in
+ * settings.css.
  *
- * This file used to hold a bespoke row control — a number, a choice and a
- * switch, each of them a word in ink at the right of a line. DESIGN §6b ended
- * that argument: a word in ink is prose, and a reader could not tell what was
- * pressable. Everything it did is now done properly by Stepper, Choice, Toggle
- * and Row in components/ui.tsx, and the old row is gone.
- *
- * What is left is the one pressable thing in the settings sheet that the
- * vocabulary has no word for. A paper stock and a reading face cannot be named
- * in a chip: the whole point of a founder's specimen is that you look at the
- * thing rather than read about it. So the specimen stays a picture — and takes
- * the same boundary, the same four states and the same filled mark for the one
- * in hand that every other control has, because being a picture is no excuse
- * for being invisible. Its type is in settings.css beside the sheet it belongs
- * to.
- *
- * Keyboard: one stop for the whole group, the arrows move between the
- * specimens, and Return chooses the one under the focus — the same bargain
- * Choice strikes, and for the same reason. Choosing a stock repaints the entire
- * application, and a reader stepping across the row to look at the last one
- * should not have to travel through eight repaints to get there. */
+ * Keyboard: one stop for the whole group, the arrows move between specimens and
+ * Return chooses — the same bargain Choice strikes, because choosing a stock
+ * repaints the whole application and stepping across the row must not. */
 
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import "../styles/settings.css";
@@ -33,8 +18,7 @@ export interface SpecimenItem<T extends string> {
 }
 
 export interface SpecimenGroupProps<T extends string> {
-  /** The accessible name of the whole set. Never printed: the sheet's own
-   * heading says what is being chosen. */
+  /** The accessible name of the whole set. Never printed. */
   label: string;
   className?: string;
   items: readonly SpecimenItem<T>[];

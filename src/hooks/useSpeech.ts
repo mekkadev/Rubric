@@ -1,26 +1,20 @@
-/* Reading the book aloud, in the system's own voices.
+/* Reading the book aloud through the system synthesiser, one sentence at a
+ * time: a paragraph-long utterance cannot be paused anywhere useful, reports
+ * its boundaries too coarsely to mark, and has to restart whole on a change of
+ * pace.
  *
- * WKWebView carries macOS speech synthesis, so every voice the reader has
- * downloaded — including the good ones — is available with no dependency and
- * nothing sent over the network.
+ * Every position is a character offset into the chapter's visible text — its
+ * text nodes concatenated in document order, the coordinate the paginator and
+ * the reader's marks use. The text is read out of an inert copy of the same
+ * HTML the reading surface was given, by the same rule `Paginator.buildMap`
+ * follows, so the ranges here address the page exactly.
  *
- * The chapter is spoken one sentence at a time, not one paragraph at a time. A
- * paragraph-long utterance cannot be paused anywhere useful, its boundary
- * events arrive too coarsely to mark anything, and a change of pace has to
- * restart the whole of it.
- *
- * Every position is a character offset into the chapter's visible text — the
- * concatenation of its text nodes in document order, which is the coordinate
- * the paginator and the reader's marks already use. The text is read out of an
- * inert copy of the same HTML the reading surface was given, by the same rule
- * Paginator.buildMap follows, so the range reported here addresses the page
- * exactly and can be washed in ink as it is spoken.
- */
+ * Note that useNarration.ts, the rendered voice, counts in the *other*
+ * coordinate — the engine's collapsed text. The two are not interchangeable. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Settings } from "../types";
 
-/** A span of the chapter's visible text. */
 export interface SpokenRange {
   start: number;
   end: number;
@@ -34,35 +28,29 @@ export interface Sentence extends SpokenRange {
 
 export interface SpeechOptions {
   /** The chapter's HTML, as the reading surface received it. Empty while a
-   * chapter is loading: the voice waits rather than reading the old one
-   * again. */
+   * chapter is loading: the voice waits rather than re-reading the old one. */
   html: string;
   chapter: number;
   /** Chapters in the book, so the last one knows to stop. */
   chapters: number;
-  /** The book's language, from the manifest. Decides the voice when the reader
-   * has not chosen one. */
+  /** Decides the voice when the reader has not chosen one. */
   language: string | null;
   settings: Settings;
   /** Move the book to another chapter. Called when the voice runs off the end
    * of this one; the next chapter's HTML arriving is what resumes it. */
   onChapter?: (chapter: number) => void;
-  /** Where the voice has got to, so the page can follow it. */
   onOffset?: (offset: number) => void;
-  /** A changed pace, to be written back to the settings. */
   onRate?: (wordsPerMinute: number) => void;
 }
 
 export interface SpeechState {
-  /** Whether this machine has a synthesiser at all. */
   available: boolean;
-  /** Running, whether or not it is paused. */
   speaking: boolean;
   paused: boolean;
   /** The sentence being spoken. This is what the page marks. */
   sentence: Sentence | null;
-  /** The word within it, when the voice reports its boundaries. Some voices
-   * never do, which is why the sentence is the thing marked. */
+  /** The word within it. Some voices never report boundaries, which is why the
+   * sentence and not the word is what gets marked. */
   word: SpokenRange | null;
   /** The voice actually in use, or null when the system picks. */
   voice: SpeechSynthesisVoice | null;
@@ -77,9 +65,9 @@ export interface SpeechState {
   slower: () => void;
 }
 
-/* An utterance's `rate` is a multiple of the voice's own pace, and every macOS
- * voice speaks at about this many words a minute at 1. Settings holds the pace
- * in words a minute because that is a figure a reader can judge. */
+/* An utterance's `rate` is a multiple of the voice's own pace, and a macOS voice
+ * speaks at about this many words a minute at 1. Settings holds the pace in
+ * words a minute, so the two are converted through this. */
 const PLAIN_RATE = 200;
 const RATE = { min: 120, max: 320, step: 10 };
 
@@ -87,8 +75,8 @@ const RATE = { min: 120, max: 320, step: 10 };
  * this long pauses badly and reports its boundaries late. */
 const LONGEST = 360;
 
-/** Chapters with no prose in them — a plate, a divider — are stepped over, but
- * not forever: a book of nothing but plates would loop. */
+/** Chapters with no prose are stepped over, but only this many in a row: a book
+ * of nothing but plates would otherwise loop. */
 const EMPTY_LIMIT = 12;
 
 /** Name of the CSS custom highlight the wash is painted with. Styled in
@@ -100,10 +88,8 @@ function synthesis(): SpeechSynthesis | null {
   return window.speechSynthesis;
 }
 
-/** The voices the system has, once it has got round to listing them.
- *
- * `getVoices()` is empty until the engine has loaded the list and fires
- * `voiceschanged`. The event is not guaranteed to arrive, so the list is also
+/** `getVoices()` is empty until the engine has loaded the list and fires
+ * `voiceschanged`. That event is not guaranteed to arrive, so the list is also
  * re-read a few times before giving up. */
 export function useVoices(): SpeechSynthesisVoice[] {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -137,8 +123,7 @@ export function useVoices(): SpeechSynthesisVoice[] {
 }
 
 /** The voice for a book: the reader's own choice, unless the book is in a
- * language that choice cannot speak and the system has one that can. A Russian
- * book read in an English voice is not a reading. */
+ * language that choice cannot speak and the system has one that can. */
 export function pickVoice(
   voices: readonly SpeechSynthesisVoice[],
   chosen: string | null,
@@ -194,9 +179,8 @@ export function useSpeech(options: SpeechOptions): SpeechState {
 
   const units = useMemo(() => sentencesOf(html), [html]);
 
-  /** Everything the speaking machinery reads and none of what it is rebuilt
-   * for: an utterance in flight must see the current chapter and voice without
-   * the callbacks around it changing identity every render. */
+  /** An utterance in flight must see the current chapter and voice without the
+   * callbacks around it changing identity every render. */
   const live = useRef({ html, units, chapter, chapters, language, voice, settings, onChapter, onOffset });
   live.current = { html, units, chapter, chapters, language, voice, settings, onChapter, onOffset };
 
@@ -291,8 +275,8 @@ export function useSpeech(options: SpeechOptions): SpeechState {
       };
       utterance.onerror = (event) => {
         if (generation !== run.current.generation) return;
-        // Cancelling is how every other command reaches the synthesiser. It is
-        // not a failure, and what follows the cancelled sentence is not wanted.
+        // Cancelling is how every other command reaches the synthesiser, so
+        // these two are not failures and must not chain to the next sentence.
         if (event.error === "interrupted" || event.error === "canceled") return;
         after();
       };
@@ -370,11 +354,9 @@ export function useSpeech(options: SpeechOptions): SpeechState {
     [setRate, settings.speechRate],
   );
 
-  // Text for a chapter the voice has not begun. Either it asked for that
-  // chapter, having run off the end of the one before, or the reader turned to
-  // it while the voice was reading; both mean: pick up at the top of what has
-  // arrived. `speaking` is a dependency because pressing start on a chapter
-  // that holds no prose has to be settled here too.
+  // Text for a chapter the voice has not begun: pick up at the top of it.
+  // `speaking` is a dependency because pressing start on a chapter that holds
+  // no prose is settled here too.
   useEffect(() => {
     if (!run.current.running) return;
     if (begun.current === html || html.trim() === "") return;
@@ -394,8 +376,7 @@ export function useSpeech(options: SpeechOptions): SpeechState {
   }, [html, units, speaking, speakUnit, stop]);
 
   // Pace and voice belong to an utterance already in flight and cannot be
-  // changed under it, so the sentence begins again at the new pace. A pause is
-  // left alone: the reader gets the new pace when they resume.
+  // changed under it, so the sentence begins again. A pause is left alone.
   const voiceKey = voice?.voiceURI ?? "";
   useEffect(() => {
     if (!run.current.running || run.current.paused) return;
@@ -421,15 +402,12 @@ export function useSpeech(options: SpeechOptions): SpeechState {
   };
 }
 
-/* ---- Marking the sentence on the page ----------------------------------- */
-
 /** Wash the range being spoken over the text, or clear it when there is none.
  *
- * The CSS Custom Highlight API paints without touching the DOM, which matters:
- * wrapping the sentence in an element would split text nodes under the
- * paginator's feet, move every offset it has measured, and reflow the column
- * three times a second. Where the engine has no highlight registry the text is
- * simply left unmarked; the voice still reads. */
+ * The CSS Custom Highlight API paints without touching the DOM: wrapping the
+ * sentence in an element would split text nodes under the paginator's feet and
+ * move every offset it has measured. Where the engine has no highlight registry
+ * the text is left unmarked and the voice still reads. */
 export function markSpoken(root: HTMLElement | null, range: SpokenRange | null): void {
   if (typeof CSS === "undefined" || typeof CSS.highlights === "undefined") return;
   if (typeof Highlight === "undefined") return;
@@ -474,8 +452,6 @@ function spanOf(root: HTMLElement, range: SpokenRange): Range | null {
   return opened ? span : null;
 }
 
-/* ---- The chapter, as sentences ------------------------------------------ */
-
 const TERMINATORS = new Set([".", "!", "?", "…", "‽", "。", "！", "？", "؟"]);
 /** Full-width stops, which stand alone: CJK does not put spaces between
  * words, so nothing follows them to confirm the boundary. */
@@ -508,9 +484,8 @@ const SPACE = /\s/;
 /** The chapter's visible text, and where its blocks begin. */
 function readChapter(html: string): { text: string; breaks: number[] } {
   if (!html || typeof document === "undefined") return { text: "", breaks: [] };
-  // An inert document: nothing here loads an image or runs a script, and the
-  // parse is the same one `innerHTML` performs on the reading surface, so the
-  // offsets are the same offsets.
+  // An inert document: nothing loads or runs, and the parse is the same one
+  // `innerHTML` performs on the reading surface, so the offsets agree.
   const inert = document.implementation.createHTMLDocument("");
   inert.body.innerHTML = html;
   const walker = inert.createTreeWalker(inert.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
@@ -598,10 +573,8 @@ function ends(text: string, at: number, to: number): boolean {
     const char = text[i] ?? "";
     if (SPACE.test(char)) continue;
     if (!LETTER.test(char)) return true;
-    // A lower-case word after the stop is a continuation: the attribution that
-    // follows a line of dialogue, or a stop that was never the end of
-    // anything. In a script without case the two forms are equal, and it has
-    // ended.
+    // A lower-case word after the stop is a continuation. In a script without
+    // case the two forms are equal, and the sentence has ended.
     return !(char === char.toLowerCase() && char !== char.toUpperCase());
   }
   return true;
@@ -626,8 +599,8 @@ function emit(text: string, from: number, to: number, out: Sentence[]): void {
   const start = skipSpace(text, from, end);
   if (end <= start) return;
   const body = text.slice(start, end);
-  // A run with no letter or figure in it — a row of asterisks, a lone dash —
-  // is furniture, not speech.
+  // A run with no letter or figure — a row of asterisks, a lone dash — is
+  // furniture, not speech.
   if (!LETTER.test(body)) return;
   out.push({ start, end, text: body });
 }

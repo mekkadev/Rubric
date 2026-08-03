@@ -1,19 +1,14 @@
-/* Three languages, and the machinery to keep them honest.
- *
- * The rules that matter, because getting them wrong is what makes software read
- * as translated rather than as written:
+/* Rules this module exists to keep:
  *
  *  - Plurals go through Intl.PluralRules. Russian has four categories (one,
- *    few, many, other) and German two; writing `n === 1 ? a : b` is wrong in
- *    Russian for 2, 3, 4, 22 and every number ending in them.
- *  - Quotation marks are the language's own: "…" in English, „…" in German,
- *    «…» in Russian.
- *  - Numbers, dates and durations go through Intl, never through a template.
- *  - Nothing is assembled from fragments. A sentence is one key, because word
- *    order is not shared between these three languages — German puts the verb
- *    at the end of a subordinate clause and Russian has no articles at all.
- *  - A key that is missing in a translation falls back to English rather than
- *    showing the key, and says so once in the console. */
+ *    few, many, other) and German two; `n === 1 ? a : b` is wrong in Russian
+ *    for 2, 3, 4, 22 and every number ending in them.
+ *  - Quotation marks are the language's own.
+ *  - Numbers, dates and durations go through Intl, never a template.
+ *  - Nothing is assembled from fragments: a sentence is one key, because these
+ *    three languages do not share word order.
+ *  - A missing key falls back to English rather than showing the key, and says
+ *    so once in the console. */
 
 import type { Lang } from "../types";
 
@@ -94,8 +89,6 @@ function fill(text: string, params?: Params): string {
     return typeof value === "number" ? number(value) : value;
   });
 }
-
-/* ---- Formatting, all of it through Intl ---------------------------------- */
 
 export function number(value: number): string {
   return new Intl.NumberFormat(tag(current)).format(value);

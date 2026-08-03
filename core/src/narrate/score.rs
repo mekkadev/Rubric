@@ -1,32 +1,17 @@
-//! The score: a chapter in, the sequence a voice is actually handed.
+//! The score: a chapter in, the sequence a voice is handed.
 //!
-//! Two thirds of what makes a reading aloud sound mechanical is decided before
-//! any voice opens its mouth. A paragraph handed over whole cannot be paused,
-//! resumed or followed. "Ch. XIV" is read as letters. A footnote marker sits in
-//! the middle of a clause and is read as a number nobody asked for. A line of
-//! dialogue runs into its attribution with no breath between them. None of that
-//! is the voice's fault, and none of it is fixed by a better voice.
+//! Every [`Utterance`] carries the character offsets of the text it came from,
+//! counted into [`crate::sanitize::text_of`] of the same chapter, which is what
+//! lets the page follow the voice. The walk here must therefore reproduce
+//! `text_of` exactly rather than approximately; the two are checked against
+//! each other in the tests, on a real chapter.
 //!
-//! So this module does the preparation, and it does it in the coordinate the
-//! rest of the product already uses: every [`Utterance`] carries the character
-//! offsets of the text it came from, counted into
-//! [`crate::sanitize::text_of`] of the same chapter. That is what lets the page
-//! follow the voice and the voice resume where the eye stopped, and it is why
-//! the walk here reproduces `text_of` exactly rather than approximately — the
-//! two are checked against each other in the tests, on a real chapter.
-//!
-//! What comes out is speakable. Abbreviations that a synthesiser spells out are
-//! expanded, a chapter's roman numeral becomes a figure, the dash that opens a
-//! line of Russian dialogue is not read as a word, and a footnote marker is not
-//! read at all. What is not prose — a page number left in the text, a running
-//! head, the contents, an image caption nobody asked for — is not read either.
-//!
-//! The score decides what is said, in what order, and with what silence between
-//! one thing and the next. It expands only what its own cutting depends on: an
-//! abbreviation whose stop does not end a sentence, and the numeral after
-//! "Chapter". The last turn of the text — figures into words, dates, symbols,
-//! the case a Russian numeral governs — is [`mod@crate::narrate::speakable`]'s,
-//! and an [`Utterance`] is written to be handed to it.
+//! The score decides what is said, in what order, and with what silence
+//! between. It expands only what its own cutting depends on: an abbreviation
+//! whose stop does not end a sentence, and the numeral after "Chapter". Turning
+//! figures into words, dates, symbols and Russian case is
+//! [`mod@crate::narrate::speakable`]'s, and an [`Utterance`] is written to be
+//! handed to it.
 
 use std::collections::HashMap;
 
@@ -34,11 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::sanitize::text_of;
 
-/* ---- What a voice is handed --------------------------------------------- */
-
-/// What a passage is, which is how it should be read. The voice changes
-/// register between these; the page marks them differently; the pause after
-/// each is decided by which one it is.
+/// What a passage is, which decides its register and the pause after it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UtteranceKind {
@@ -58,19 +39,15 @@ pub struct Utterance {
     /// Already speakable: expanded, trimmed, with the markers that are not
     /// speech taken out. Never empty and never only whitespace.
     pub text: String,
-    /// BCP-47, per span. A French sentence inside a Russian book carries `fr`,
-    /// because an English voice reading Russian — or a Russian voice reading
-    /// French — is the worst thing a narrator can do.
+    /// BCP-47, per span: a French sentence inside a Russian book carries `fr`.
     pub lang: String,
-    /// Character offsets into [`crate::sanitize::text_of`] of the chapter.
-    /// These address the text as the reading page sees it, so a highlight
-    /// painted from them lands on the words being spoken.
+    /// Character offsets into [`crate::sanitize::text_of`] of the chapter, so
+    /// a highlight painted from them lands on the words being spoken.
     pub start: usize,
     pub end: usize,
     pub emphasis: bool,
     pub kind: UtteranceKind,
-    /// Silence after this utterance, in milliseconds. The difference between a
-    /// robot and a reader is mostly here.
+    /// Silence after this utterance, in milliseconds.
     pub pause_after_ms: u32,
 }
 
@@ -89,9 +66,9 @@ pub enum FootnoteSpeech {
     Inline,
 }
 
-/// How the score is set. The three pauses are the reader's own settings —
-/// `pauseSentence`, `pauseParagraph` and `pauseSection` in `src/types.ts` — and
-/// the defaults here are the defaults there.
+/// The three pauses are the reader's settings `pauseSentence`,
+/// `pauseParagraph` and `pauseSection` in `src/types.ts`; the defaults here
+/// must match the defaults there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScoreOptions {
     /// Silence after a sentence, in milliseconds.
@@ -102,8 +79,7 @@ pub struct ScoreOptions {
     /// milliseconds.
     pub section: u32,
     pub footnotes: FootnoteSpeech,
-    /// Whether an image caption is read. Off by default: a caption is written
-    /// to be looked at next to the plate, and read aloud it interrupts.
+    /// Off by default: a caption is written to be looked at next to the plate.
     pub captions: bool,
 }
 
@@ -119,12 +95,10 @@ impl Default for ScoreOptions {
     }
 }
 
-/// Turn a chapter into the sequence a voice reads.
-///
-/// `html` is a chapter fragment, normally one that has been through
-/// [`crate::sanitize::clean_fragment`]; `lang` is the book's language as the
-/// manifest gives it, and may be empty, in which case the chapter's own `lang`
-/// attribute is used, and failing that the script it is written in.
+/// `html` is a chapter fragment, normally through
+/// [`crate::sanitize::clean_fragment`]. `lang` is the book's language and may
+/// be empty, in which case the chapter's own `lang` attribute is used, and
+/// failing that the script it is written in.
 pub fn score(html: &str, lang: &str, opts: &ScoreOptions) -> Vec<Utterance> {
     let doc = document_language(html, lang);
     let mut flow = walk(html, &doc);
@@ -133,8 +107,6 @@ pub fn score(html: &str, lang: &str, opts: &ScoreOptions) -> Vec<Utterance> {
     mark_furniture(&mut flow);
     assemble(&flow, opts)
 }
-
-/* ---- The chapter, walked ------------------------------------------------ */
 
 /// One character of the chapter's visible text, and what is true of it.
 #[derive(Debug, Clone, Copy)]
@@ -241,17 +213,11 @@ struct Frame {
     link: Option<usize>,
 }
 
-/// Walk the chapter, building its visible text one character at a time
-/// alongside what is true of each character.
-///
-/// The text this produces is, character for character, what
-/// [`crate::sanitize::text_of`] produces for the same input — that is the whole
-/// point of it, and it is asserted in the tests. The rules are `text_of`'s:
-/// character references resolve, runs of whitespace collapse to one space, a
-/// block boundary reads as whitespace and an inline one does not, `&nbsp;`
-/// survives as a character. Rather than restate the entity tables here, each
-/// run of text is decoded by `text_of` itself and the whitespace either side of
-/// it is accounted for separately.
+/// Builds the chapter's visible text one character at a time, alongside what is
+/// true of each character. The text must match [`crate::sanitize::text_of`]
+/// character for character (asserted in the tests), so each run is decoded by
+/// `text_of` itself and the whitespace either side accounted for separately
+/// rather than restating its entity tables here.
 fn walk(html: &str, doc: &str) -> Flow {
     let mut flow = Flow {
         text: Vec::new(),
@@ -501,8 +467,7 @@ fn suppress(flow: &mut Flow, start: usize, end: usize) {
     }
 }
 
-/// What opening this element makes of the block it begins. `nav` is sticky:
-/// everything inside the contents is the contents.
+/// `nav` is sticky: everything inside the contents is the contents.
 fn kind_for(name: &str, parent: BlockKind) -> BlockKind {
     if parent == BlockKind::Nav {
         return BlockKind::Nav;
@@ -521,9 +486,8 @@ fn is_emphatic(name: &str) -> bool {
     matches!(name, "em" | "i" | "strong" | "b" | "mark")
 }
 
-/// Elements that close themselves whether or not the book wrote the slash. One
-/// of these pushed on the stack and never popped would carry its context to the
-/// end of the chapter.
+/// Close themselves whether or not the book wrote the slash; pushed and never
+/// popped, one would carry its context to the end of the chapter.
 fn is_void(name: &str) -> bool {
     #[rustfmt::skip]
     const VOID: [&str; 14] = [
@@ -533,8 +497,8 @@ fn is_void(name: &str) -> bool {
     VOID.contains(&name)
 }
 
-/// `text_of`'s rule, restated: everything not listed here is inline, including
-/// elements nobody has heard of.
+/// `text_of`'s rule: everything not listed here is inline, unknown elements
+/// included.
 fn breaks_text(name: &str) -> bool {
     #[rustfmt::skip]
     const BLOCK: [&str; 40] = [
@@ -554,9 +518,8 @@ fn dropped_with_content(name: &str) -> bool {
     DROPPED.iter().any(|t| name.eq_ignore_ascii_case(t))
 }
 
-/// A run of text, decoded and with its whitespace collapsed, exactly as
-/// `text_of` would leave it. Leading and trailing space is gone, which is what
-/// [`starts_space`] and [`ends_space`] are for.
+/// Decoded and collapsed exactly as `text_of` leaves it. Leading and trailing
+/// space is gone, which is what [`starts_space`] and [`ends_space`] are for.
 fn decode_run(raw: &str) -> String {
     text_of(raw)
 }
@@ -584,9 +547,8 @@ fn is_ascii_space(ch: char) -> bool {
     matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{0C}')
 }
 
-/// Whether a reference at the start of `raw` resolves to a character `text_of`
-/// treats as whitespace. Only the numeric forms can: no named reference in the
-/// tables stands for a space, and `&nbsp;` is deliberately not one.
+/// Only the numeric forms can: no named reference stands for a space, and
+/// `&nbsp;` is deliberately not one.
 fn entity_space(raw: &str) -> bool {
     let Some(body) = raw.strip_prefix("&#") else {
         return false;
@@ -601,8 +563,6 @@ fn entity_space(raw: &str) -> bool {
     };
     matches!(code, Some(9 | 10 | 12 | 13 | 32))
 }
-
-/* ---- A tag scanner, the same one sanitize uses -------------------------- */
 
 enum Tok<'a> {
     Text(&'a str),
@@ -705,9 +665,8 @@ fn tag_end(rest: &str) -> usize {
     bytes.len()
 }
 
-/// One attribute's value, with any references in it resolved. Values are read
-/// rarely enough — `lang`, `id`, `href` — that decoding through `text_of` is
-/// cheaper than another entity table to keep in step.
+/// Decoded through `text_of` rather than a second entity table to keep in
+/// step; values are read rarely enough for that to cost nothing.
 fn attribute(attrs: &str, want: &str) -> Option<String> {
     let bytes = attrs.as_bytes();
     let mut i = 0;
@@ -765,10 +724,8 @@ fn attribute(attrs: &str, want: &str) -> Option<String> {
     None
 }
 
-/* ---- Which language a span is in ---------------------------------------- */
-
-/// Scripts that name a language on their own. Latin does not: too many
-/// languages are written in it, so a Latin run is placed by its own words.
+/// Latin is absent: too many languages use it, so a Latin run is placed by its
+/// own words.
 const CYRILLIC: u8 = 0;
 const GREEK: u8 = 1;
 const HEBREW: u8 = 2;
@@ -825,9 +782,8 @@ fn tag_for_script(script: u8) -> &'static str {
         .map_or("en", |(tag, _)| *tag)
 }
 
-/// Words and letters that place a Latin run. Enough to tell the French in a
-/// Russian novel from the German in it, which is what books actually contain;
-/// not a language identifier, and it does not pretend to be one.
+/// Enough to tell the French in a Russian novel from the German in it. Not a
+/// language identifier.
 const LATIN_HINTS: [(&str, &[&str], &[char]); 6] = [
     (
         "fr",
@@ -880,8 +836,7 @@ const LATIN_HINTS: [(&str, &[&str], &[char]); 6] = [
     ),
 ];
 
-/// The language of a run written in `script`. For everything but Latin the
-/// script settles it.
+/// For everything but Latin the script settles it.
 fn language_of_run(script: u8, run: &[char]) -> String {
     if script != LATIN {
         return tag_for_script(script).to_string();
@@ -924,13 +879,9 @@ fn words_of(run: &[char]) -> Vec<String> {
     out
 }
 
-/// Give every character a language: the one the book stated, or the one its
-/// script implies when a run is long enough to be a passage rather than a name.
-///
-/// The size test is what keeps a Russian page from being chopped up around
-/// every "Times" and "Ford" in it. A proper noun in another alphabet is read by
-/// the book's own voice, as a reader would read it; three words and a dozen
-/// letters is a sentence, and gets its own.
+/// The one the book stated, or the one its script implies when a run is long
+/// enough to be a passage rather than a borrowed name. The size test is what
+/// keeps a Russian page from being chopped up around every "Times" in it.
 fn mark_languages(flow: &mut Flow, doc: &str) {
     let doc_script = script_for_tag(doc);
     let mut assign: Vec<(usize, usize, String)> = Vec::new();
@@ -1033,8 +984,8 @@ fn document_language(html: &str, lang: &str) -> String {
     }
 }
 
-/// BCP-47 casing: the language lower, a script titled, a region upper. A book
-/// that writes `RU_ru` means `ru-RU` and is read as meaning it.
+/// BCP-47 casing: language lower, script titled, region upper. `RU_ru` is read
+/// as `ru-RU`.
 fn tidy_tag(tag: &str) -> String {
     let tag = tag.trim().replace('_', "-");
     let mut out = String::with_capacity(tag.len());
@@ -1063,10 +1014,7 @@ fn tidy_tag(tag: &str) -> String {
     out
 }
 
-/* ---- Footnotes ----------------------------------------------------------- */
-
-/// Whether a run of text is a reference mark rather than words: `1`, `[12]`,
-/// `*`, `†`.
+/// `1`, `[12]`, `*`, `†` — a reference mark rather than words.
 fn is_marker_text(run: &[char]) -> bool {
     let mut trimmed: Vec<char> = run
         .iter()
@@ -1094,13 +1042,10 @@ fn is_marker_text(run: &[char]) -> bool {
     signal
 }
 
-/// Find the notes and the markers that call them.
-///
 /// A note is the target of a reference that comes *before* it. That ordering is
-/// what tells a marker from the back-link inside the note pointing home: both
-/// are short anchors into the same chapter, and only one of them points
-/// forward. Nothing here follows a reference into another file — a note kept in
-/// a separate document is that document's prose, and is read there.
+/// what tells a marker from the back-link inside the note: both are short
+/// anchors into the same chapter, and only one points forward. A reference into
+/// another file is not followed; that document's prose is read there.
 fn mark_notes(flow: &mut Flow) {
     let mut by_id: HashMap<&str, usize> = HashMap::new();
     for (id, block) in &flow.ids {
@@ -1162,8 +1107,7 @@ fn mark_notes(flow: &mut Flow) {
     }
 }
 
-/// The length of a reference mark standing at the head of a note, if there is
-/// one: `1.`, `[3]`, `*`.
+/// Length of a reference mark at the head of a note: `1.`, `[3]`, `*`.
 fn leading_marker(run: &[char]) -> Option<usize> {
     let mut end = 0;
     while end < run.len() && !run[end].is_whitespace() {
@@ -1178,10 +1122,8 @@ fn leading_marker(run: &[char]) -> Option<usize> {
     is_marker_text(&run[..end]).then_some(end + 1)
 }
 
-/* ---- What is not prose --------------------------------------------------- */
-
-/// Mark the blocks a reading aloud steps over: a page number left in the text,
-/// a running head repeating the title, the contents.
+/// Marks the blocks a reading aloud steps over: page numbers, running heads,
+/// the contents.
 fn mark_furniture(flow: &mut Flow) {
     let headings: Vec<String> = flow
         .blocks
@@ -1246,8 +1188,7 @@ fn mark_furniture(flow: &mut Flow) {
     }
 }
 
-/// Text with case, punctuation and space taken out, for comparing a running
-/// head with the heading it repeats.
+/// For comparing a running head with the heading it repeats.
 fn plain(run: &[char]) -> String {
     run.iter()
         .filter(|c| c.is_alphanumeric())
@@ -1255,11 +1196,9 @@ fn plain(run: &[char]) -> String {
         .collect()
 }
 
-/// Whether a block is a page number the typesetter left in the text: `147`,
-/// `[147]`, `— 147 —`, `p. 147`, `стр. 147`, or a front-matter folio in roman.
-///
-/// A heading is never one. Whole novels number their chapters `1`, `2`, `3` and
-/// nothing else, and a chapter that loses its number has lost its heading.
+/// `147`, `[147]`, `— 147 —`, `p. 147`, `стр. 147`, or a front-matter folio in
+/// roman. A heading is never one: whole novels number their chapters `1`, `2`,
+/// `3` and nothing else.
 fn is_page_number(run: &[char], heading: bool) -> bool {
     if heading {
         return false;
@@ -1297,8 +1236,6 @@ fn is_page_word(word: &str) -> bool {
     matches!(word, "" | "p" | "pp" | "page" | "s" | "seite" | "с" | "стр")
 }
 
-/* ---- Sentences ----------------------------------------------------------- */
-
 const TERMINATORS: [char; 9] = ['.', '!', '?', '…', '‽', '。', '！', '？', '؟'];
 /// Full-width stops stand alone: these scripts do not space their words, so
 /// nothing follows to confirm the boundary.
@@ -1307,14 +1244,13 @@ const WIDE: [char; 3] = ['。', '！', '？'];
 const CLOSERS: [char; 10] = ['"', '\'', '»', '”', '’', '›', ')', ']', '」', '』'];
 /// Where a sentence too long for one breath may be cut.
 const LESSER: [char; 5] = [';', ':', ',', '—', '–'];
-/// Past this many characters an utterance pauses badly and reports its
-/// boundaries late, so it is cut at a lesser mark.
+/// Past this an utterance pauses badly and reports its boundaries late, so it
+/// is cut at a lesser mark.
 const LONGEST: usize = 360;
 
-/// Words ending in a stop that does not end a sentence. Russian abbreviations
-/// end in one as often as English ones do, and a book sets them with a space
-/// inside — `т. е.` — where each half is one letter and is caught by the
-/// initials rule.
+/// Words ending in a stop that does not end a sentence. A Russian book sets
+/// `т. е.` with a space inside, where each half is caught by the initials
+/// rule.
 #[rustfmt::skip]
 const ABBREVIATIONS: [&str; 61] = [
     "mr", "mrs", "ms", "dr", "prof", "st", "sr", "jr", "rev", "hon", "capt", "gen", "col",
@@ -1360,9 +1296,9 @@ fn sentences(text: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
     out
 }
 
-/// Whether the mark at `at` ends a sentence, rather than standing for an
-/// initial, an abbreviation, a decimal point or the close of a line of
-/// dialogue that its attribution follows.
+/// Whether the mark at `at` ends a sentence rather than standing for an
+/// initial, an abbreviation, a decimal point, or the close of a line of
+/// dialogue its attribution follows.
 fn ends_sentence(text: &[char], at: usize, to: usize) -> bool {
     let mark = text.get(at).copied().unwrap_or(' ');
     let wide = WIDE.contains(&mark);
@@ -1434,16 +1370,10 @@ fn late_cut(text: &[char], start: usize, limit: usize) -> usize {
     limit
 }
 
-/* ---- Dialogue ------------------------------------------------------------ */
-
-/// Where speech is, in either convention a book might use it.
-///
-/// Paired quotes — `"…"`, `«…»`, `„…“` — are read as they are written, and a
-/// quotation that opens in one paragraph and closes in another is speech to the
-/// end of the paragraph, which is the convention it is written under. A line
-/// that opens with a dash is Russian dialogue: what follows is speech until a
-/// spaced dash hands the line back to the narrator, and the next spaced dash
-/// hands it to the speaker again.
+/// Paired quotes are read as written, and a quotation left open at the end of a
+/// paragraph is speech to that end. A line opening with a dash is Russian
+/// dialogue: speech until a spaced dash hands the line back to the narrator,
+/// and the next spaced dash hands it to the speaker again.
 fn speech_spans(text: &[char], block: &Block) -> Vec<(usize, usize)> {
     let mut out = paired_spans(text, block.start, block.end);
     // The comma after a closing quotation mark belongs to the speech, not to
@@ -1541,18 +1471,13 @@ fn dash_spans(text: &[char], from: usize, to: usize) -> Vec<(usize, usize)> {
     out
 }
 
-/* ---- Speakable text ------------------------------------------------------ */
-
-/// The characters of a span as a voice should receive them: the marks that are
-/// not speech taken out, the spacing normal, and the abbreviations a
-/// synthesiser would spell out expanded.
+/// A span with the marks that are not speech taken out, spacing normalised and
+/// the abbreviations a synthesiser would spell out expanded.
 ///
-/// Only what the score itself has to know is done here. The abbreviation table
-/// is the splitter's own — a stop that does not end a sentence has to be
-/// recognised before the sentence can be cut — and the numeral after "Chapter"
-/// is the one expansion that changes how a heading is heard. Everything
-/// further is the business of [`mod@crate::narrate::speakable`], which is handed
-/// this string.
+/// Only what the cutting itself depends on is done here: a stop that does not
+/// end a sentence has to be recognised before the sentence can be cut, and the
+/// numeral after "Chapter" changes how a heading is heard. Everything further
+/// belongs to [`mod@crate::narrate::speakable`], which is handed this string.
 fn spoken(flow: &Flow, start: usize, end: usize, kind: UtteranceKind) -> String {
     let mut raw = String::new();
     for index in start..end.min(flow.text.len()) {
@@ -1582,9 +1507,8 @@ fn spoken(flow: &Flow, start: usize, end: usize, kind: UtteranceKind) -> String 
     }
 }
 
-/// The dash that opens a line of dialogue is punctuation for the eye. Spoken,
-/// it is either nothing or the word "dash", and the pause already says what it
-/// says.
+/// The dash opening a line of dialogue is punctuation for the eye; spoken it is
+/// nothing, and the pause already says it.
 fn strip_dash(words: &mut Vec<String>) {
     let leading = words.first().is_some_and(|word| {
         word.chars()
@@ -1600,10 +1524,8 @@ fn strip_dash(words: &mut Vec<String>) {
     }
 }
 
-/// Abbreviations a voice reads as letters, and the words they stand for. Only
-/// the ones a book uses in front of a figure are expanded, because that is the
-/// case where the abbreviation is unambiguous: "Ch. XIV" is a chapter, "No. 3"
-/// is a number, and "ch" on its own is left alone.
+/// Only expanded in front of a figure, where the abbreviation is unambiguous:
+/// "Ch. XIV" is a chapter, "ch" on its own is left alone.
 const EXPANSIONS: [(&str, &str); 10] = [
     ("ch.", "chapter"),
     ("chap.", "chapter"),
@@ -1617,9 +1539,8 @@ const EXPANSIONS: [(&str, &str); 10] = [
     ("p.", "page"),
 ];
 
-/// Words that a roman numeral follows. Reading "Chapter XIV" as letters is the
-/// single most audible thing a narrator can get wrong, and reading a lone "I"
-/// as "1" is the second, so the numeral is only converted after one of these.
+/// A numeral is only converted after one of these, so a lone "I" stays the
+/// pronoun.
 const COUNTED: [&str; 15] = [
     "chapter",
     "part",
@@ -1638,8 +1559,7 @@ const COUNTED: [&str; 15] = [
     "сцена",
 ];
 
-/// Russian abbreviations that stand for a fixed phrase, whatever the sentence
-/// around them is doing. Nothing that inflects is expanded: a wrong ending is
+/// Fixed phrases only. Nothing that inflects is expanded: a wrong ending is
 /// worse than an abbreviation.
 fn expand(words: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(words.len());
@@ -1722,9 +1642,8 @@ fn capitalise(word: &str) -> String {
     }
 }
 
-/// A heading set in capitals is a typographic instruction, not an acronym, and
-/// several synthesisers read it letter by letter. Words of three letters or
-/// fewer are left alone: those are the real acronyms.
+/// Several synthesisers read an all-capitals heading letter by letter. Words of
+/// three letters or fewer are left alone: those are the real acronyms.
 fn unshout(word: &str) -> String {
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
     let shouting = letters >= 4
@@ -1750,9 +1669,8 @@ fn unshout(word: &str) -> String {
     out
 }
 
-/// The value of a roman numeral, but only when the numeral is written the way
-/// the number is written: `MIV` is 1004 and `IIII` is nothing, which keeps
-/// ordinary words out of the arithmetic.
+/// Only canonical numerals count: `MIV` is 1004 and `IIII` is nothing, which
+/// keeps ordinary words out of the arithmetic.
 fn roman_value(token: &str) -> Option<u32> {
     if token.is_empty() || token.chars().count() > 15 {
         return None;
@@ -1807,10 +1725,7 @@ fn roman_of(mut value: u32) -> String {
     out
 }
 
-/* ---- Assembly ------------------------------------------------------------ */
-
-/// The silence after an utterance, before the reader's own figures are put to
-/// it.
+/// Before the reader's own figures are applied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Gap {
     None,
@@ -2025,8 +1940,8 @@ fn block_pieces(flow: &Flow, block: &Block) -> Vec<Piece> {
     out
 }
 
-/// Cut a unit where speech begins and ends, so a pause falls before the
-/// attribution rather than in the middle of it.
+/// Cuts where speech begins and ends, so a pause falls before the attribution
+/// rather than inside it.
 fn split_speech(from: usize, to: usize, speech: &[(usize, usize)]) -> Vec<(usize, usize, bool)> {
     let mut cuts: Vec<usize> = vec![from, to];
     for (start, end) in speech {
@@ -2051,9 +1966,8 @@ fn split_speech(from: usize, to: usize, speech: &[(usize, usize)]) -> Vec<(usize
     out
 }
 
-/// Cut a run into its languages, trim it to the words in it, and put it down —
-/// unless nothing is left, in which case a voice has nothing to say and is not
-/// asked to say it.
+/// Cuts a run into its languages and trims it; a run with nothing left is not
+/// emitted.
 fn emit(flow: &Flow, from: usize, to: usize, kind: UtteranceKind, gap: Gap, out: &mut Vec<Piece>) {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut start = from;
@@ -2114,8 +2028,8 @@ fn trim(flow: &Flow, from: usize, to: usize) -> (usize, usize) {
     (start, end)
 }
 
-/// Whether a block is verse: a `<pre>`, or a block of hard-broken lines short
-/// enough that the breaks are the poet's and not the window's.
+/// A `<pre>`, or hard-broken lines short enough that the breaks are the poet's
+/// and not the window's.
 fn is_verse(flow: &Flow, block: &Block) -> bool {
     if block.kind == BlockKind::Verse {
         return true;
@@ -2159,9 +2073,8 @@ mod tests {
         utterances.iter().map(|u| u.text.as_str()).collect()
     }
 
-    /// The offsets this module produces are counted into `text_of`, so the walk
-    /// has to reproduce it character for character or every highlight in the
-    /// product lands in the wrong place.
+    /// The walk must reproduce `text_of` character for character, or every
+    /// highlight in the product lands in the wrong place.
     #[test]
     fn the_walk_reproduces_text_of_exactly() {
         let chapter = alice_chapter();

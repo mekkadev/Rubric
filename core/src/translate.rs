@@ -1,55 +1,35 @@
-//! Turning a marked passage into another language.
+//! Turning a marked passage into another language: one passage, one request,
+//! one answer.
 //!
-//! A reader meets a sentence they cannot read and wants to know what it says.
-//! That is the whole feature. It is not a translated interface, not a
-//! translated book, and not a service we run: it is one passage, one request,
-//! one answer, shown under the passage with the name of whoever answered.
+//! Nothing leaves this machine until the reader says so. DeepL needs a key, we
+//! ship none, and there is no default endpoint: with no key in the library
+//! [`translate`] makes no request at all.
 //!
-//! **Nothing leaves this machine until the reader says so.** DeepL needs a key,
-//! we do not ship one, and there is no default endpoint to fall back on. With
-//! no key in the library, [`translate`] returns the sentence that tells the
-//! reader what to do about it — and makes no request. A reader who never opens
-//! Settings never contacts anyone.
-//!
-//! Two limits are enforced here rather than left to the caller, because both
-//! cost the reader something real:
-//!
-//! * At most [`MAX_CHARS`] characters go in one request. DeepL bills by the
-//!   character, and a mis-drag that selects a chapter should not spend a
-//!   month's allowance in one press.
-//! * A passage already in the target language is not sent at all. What can be
-//!   settled by the script is settled before the request (see
-//!   [`script_language`]); what only DeepL's own detection can settle is
-//!   settled from its answer, and reported as untranslated rather than dressed
-//!   up as a translation.
+//! Two limits are enforced here rather than by the caller, because DeepL bills
+//! by the character: at most [`MAX_CHARS`] go in one request, and a passage
+//! already in the target language is not sent (see [`script_language`], and
+//! DeepL's own reported source language for what a script cannot settle).
 
 use serde::{Deserialize, Serialize};
 
 use crate::store::Library;
 use crate::{Error, Result};
 
-/// A passage and what another language makes of it. Mirrors `Translation` in
-/// `src/types.ts`.
+/// Mirrors `Translation` in `src/types.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Translation {
-    /// The passage as it was sent, which is the passage as the reader selected
-    /// it unless it was longer than [`MAX_CHARS`].
+    /// The passage as sent: as selected, unless longer than [`MAX_CHARS`].
     pub original: String,
     /// Source language, when it was reported or could be told from the script.
     pub from: Option<String>,
     pub to: String,
     pub text: String,
-    /// Who translated it, stated plainly under the result — or why nobody did.
+    /// Who translated it, or why nobody did.
     pub service: String,
 }
 
-/// Where the reader's key is kept: one row in the library's settings table.
-/// They paste it in Settings; it is theirs, it stays in their library file, and
-/// it is the only thing that makes this module reach the network at all.
-///
-/// The name is the one the rest of the product already uses and already shows
-/// the reader — the translation sheet says the key is kept "as `translate_key`"
-/// — so a key pasted under it is a key this module can find.
+/// One row in the library's settings table. The name is shown to the reader in
+/// the translation sheet, so it cannot be changed on this side alone.
 pub const KEY_SETTING: &str = "translate_key";
 
 /// DeepL runs the free and paid tiers on separate hosts and answers 403 on the
@@ -59,26 +39,19 @@ const FREE_SUFFIX: &str = ":fx";
 const FREE_ENDPOINT: &str = "https://api-free.deepl.com/v2/translate";
 const PAID_ENDPOINT: &str = "https://api.deepl.com/v2/translate";
 
-/// The most we will send in one request. A reader translates a sentence or a
-/// paragraph; past this it is a mis-selection, and sending it would be spending
-/// their allowance on their behalf.
+/// Past this a selection is a mis-drag, and sending it spends the reader's
+/// allowance on their behalf.
 pub const MAX_CHARS: usize = 3_000;
 
 const SERVICE: &str = "DeepL";
 const ALREADY: &str = "not translated: this passage is already in that language";
 const NOTHING: &str = "not translated: there was nothing to send";
 
-/// Translate `text` into `to` with the reader's own key.
-///
-/// `key` is `None` when they have not pasted one, which is not an error in the
-/// programming sense and is treated as the ordinary case it is: nothing is
-/// sent, and the reader is told what to do about it.
-///
-/// The key is taken as an argument rather than read here so the caller can read
-/// it in the instant it holds the library and then ask the service without
-/// holding it — the reader has to be able to turn a page while an answer is on
-/// its way. [`translate_for`] is the same call for a caller with nothing to
-/// hold.
+/// `key` is `None` when the reader has pasted none: nothing is sent and the
+/// result says what to do about it. The key is an argument rather than read
+/// here so the caller can release the library before the request; the reader
+/// has to be able to turn a page while an answer is on its way. See
+/// [`translate_for`] for a caller with nothing to hold.
 pub fn translate(text: &str, to: &str, key: Option<&str>) -> Result<Translation> {
     let key = key.unwrap_or_default().trim();
     if key.is_empty() {
@@ -126,8 +99,8 @@ pub fn translate_for(library: &Library, text: &str, to: &str) -> Result<Translat
     translate(text, to, key.as_deref())
 }
 
-/// What a DeepL request carries. One passage per request: the reader selected
-/// one, and batching would only make the character limit harder to hold.
+/// One passage per request; batching would make the character limit harder to
+/// hold.
 #[derive(Serialize)]
 struct Ask<'a> {
     text: [&'a str; 1],
@@ -171,9 +144,8 @@ fn endpoint_for(key: &str) -> &'static str {
     }
 }
 
-/// Why the passage did not come back, in words a reader can act on. DeepL's
-/// status codes are the only place it says anything useful, and none of them
-/// should reach a reader as a number.
+/// DeepL's status codes are the only place it says anything useful, and none of
+/// them should reach a reader as a number.
 fn failed(error: ureq::Error) -> Error {
     let detail = match error {
         ureq::Error::StatusCode(401 | 403) => "the key was not accepted".to_string(),
@@ -185,8 +157,7 @@ fn failed(error: ureq::Error) -> Error {
     Error::TranslationFailed { detail }
 }
 
-/// A passage that was not sent, and the plain statement of why, in the field
-/// where the reader would otherwise read who translated it.
+/// A passage that was not sent, with why in the `provider` field.
 fn unsent(passage: String, from: Option<String>, to: String, why: &str) -> Translation {
     Translation {
         text: passage.clone(),
@@ -197,8 +168,7 @@ fn unsent(passage: String, from: Option<String>, to: String, why: &str) -> Trans
     }
 }
 
-/// Cut a passage down to what we are willing to send, ending on a word so the
-/// request does not stop mid-syllable.
+/// Cuts on a word boundary so the request does not stop mid-syllable.
 fn clamp(text: &str) -> String {
     if text.chars().count() <= MAX_CHARS {
         return text.to_string();
@@ -214,8 +184,8 @@ fn clamp(text: &str) -> String {
     }
 }
 
-/// A target as DeepL writes them: upper case, hyphenated, `EN-GB` and `PT-BR`
-/// kept whole because they are separate targets to it.
+/// Upper case and hyphenated, with `EN-GB` and `PT-BR` kept whole because DeepL
+/// treats them as separate targets.
 fn target_code(to: &str) -> String {
     to.trim().replace('_', "-").to_uppercase()
 }
@@ -229,14 +199,10 @@ fn same_language(a: &str, b: &str) -> bool {
     !a.is_empty() && base(a) == base(b)
 }
 
-/// The language of a passage, when its script settles the question by itself.
-///
-/// This is not language detection and does not pretend to be: it cannot tell
-/// Danish from Norwegian, and for anything written in the Latin alphabet it
-/// says nothing at all. It exists to catch the case that costs a request for
-/// no answer — a Russian reader with the target set to Russian selecting a
-/// Russian sentence. Everything it cannot settle is settled by DeepL's own
-/// detection, from the answer.
+/// The language of a passage when its script settles the question by itself.
+/// Not language detection: it says nothing about anything written in the Latin
+/// alphabet. It exists only to spare a request that would come back
+/// untranslated.
 fn script_language(text: &str) -> Option<&'static str> {
     let mut letters = 0usize;
     let mut counts = [0usize; CODES.len()];
@@ -263,8 +229,8 @@ fn script_language(text: &str) -> Option<&'static str> {
     (*count * 5 >= letters * 4).then_some(CODES[index])
 }
 
-/// Languages a script names on its own. The Latin alphabet is deliberately
-/// absent: most of what DeepL translates is written in it, so it names nothing.
+/// The Latin alphabet is deliberately absent: most of what DeepL translates is
+/// written in it, so it names nothing.
 const CODES: [&str; 7] = ["ru", "el", "he", "ar", "ja", "ko", "zh"];
 const JAPANESE: usize = 4;
 
@@ -285,10 +251,8 @@ fn script_of(ch: char) -> Option<usize> {
 mod tests {
     use super::*;
 
-    /// Every test in this module runs with the network off. The only path that
-    /// would reach it is [`send`], and nothing here has a key that gets that
-    /// far: the no-key case stops first, and the already-in-that-language case
-    /// stops before the request.
+    /// Every test here runs with the network off: the only path that would
+    /// reach it is [`send`], and no test has a key that gets that far.
     fn library_with(key: Option<&str>) -> Library {
         let mut library = Library::open_in_memory().expect("library opens");
         if let Some(key) = key {

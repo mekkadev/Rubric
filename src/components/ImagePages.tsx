@@ -1,25 +1,11 @@
-/* A comic, shown one page at a time.
+/* A comic. The engine hands the CBZ over as bytes and the zip is opened here:
+ * the central directory is read out of the buffer and each page inflated with
+ * DecompressionStream, which WKWebView has.
  *
- * The engine keeps a CBZ whole — it is a zip of pictures and there is nothing
- * in it to reflow — and hands it over as bytes. So the archive is opened here:
- * the central directory is read straight out of the buffer and each page is
- * inflated with DecompressionStream, which is in WKWebView. No zip library
- * enters the bundle for a format that is a directory table and a deflate
- * stream.
- *
- * MEMORY. A comic runs to two hundred pages of several megabytes each, so only
- * a window of them is ever unpacked: the page in view, the two after it, and
- * the one behind. Everything else has its blob URL revoked on the spot, which
- * is what actually returns the memory — a blob URL is a reference, and the
- * collector will not take the bytes while one is outstanding.
- *
- * MOTION. Turning is a cut. DESIGN §7 gives the Turn to the reflowed column,
- * which slides because a line of type moves; one drawing replacing another is
- * a cut, and a cut is what makes it feel immediate.
- *
- * The artwork is never touched: no tint, no inversion, no filter. It sits on
- * whatever stock the reader chose, which is the only thing on this surface the
- * settings reach. */
+ * A comic runs to two hundred pages of several megabytes each, so only a window
+ * of them is ever unpacked and every page leaving it has its blob URL revoked
+ * on the spot. That revocation is what actually returns the memory: the
+ * collector will not take the bytes while a blob URL is outstanding. */
 
 import {
   useCallback,
@@ -38,19 +24,13 @@ import "../styles/images.css";
 /** Pages kept unpacked ahead of the one in view, and behind it. */
 const AHEAD = 2;
 const BEHIND = 1;
-/** Trackpad travel across the page that commits a turn. */
 const SWIPE = 42;
-/** A pause this long ends one two-finger gesture. */
 const GESTURE_END = 140;
 /** A vertical delta at least this large is a mouse wheel, not a trackpad. */
 const NOTCH = 40;
-/** One notch, one page: a wheel cannot turn again until this has passed. */
 const NOTCH_REST = 90;
-/** Pointer travel beyond this was a drag, not a click. */
 const DRAG_SLOP = 6;
-/** The share of the width on each side that turns when clicked. */
 const TURN_ZONE = 0.28;
-/** Position goes to the engine no more often than this. */
 const PROGRESS_INTERVAL = 2_000;
 
 type Phase = "loading" | "ready" | "empty" | "missing" | "failed";
@@ -63,14 +43,12 @@ export interface ImagePagesProps {
   title?: string;
   /** The page the reader is on, and how many there are. */
   onPage?: (page: number, pages: number) => void;
-  /** The line of controls at the foot. On unless whatever surrounds this
-   * already carries them: a page cannot be turned by a shortcut nobody can
-   * see. */
+  /** The line of controls at the foot. Off if the surrounding page carries
+   * them. */
   controls?: boolean;
   /** Running head and folio. Off if the surrounding page draws its own. */
   furniture?: boolean;
-  /** Record the page reached, so the index shows how far in the reader is.
-   * Off if the surrounding page is already saving it. */
+  /** Record the page reached. Off if the surrounding page already saves it. */
   saveProgress?: boolean;
 }
 
@@ -94,9 +72,8 @@ export function ImagePages({
   const [frame, setFrame] = useState({ width: 0, height: 0 });
   const [chosenSpread, setChosenSpread] = useState<boolean | null>(null);
   const [storedTitle, setStoredTitle] = useState("");
-  /** Whether the reader has been put where they left off. Until they have,
-   * nothing is recorded: page one would otherwise be written over the page
-   * they were actually on. */
+  /** Whether the reader has been put where they left off. Nothing is recorded
+   * until they have, or page one is written over the page they were on. */
   const [placed, setPlaced] = useState(false);
   const [typed, setTyped] = useState("1");
 
@@ -142,7 +119,6 @@ export function ImagePages({
         setEntries(found);
         setPhase(found.length === 0 ? "empty" : "ready");
       } catch {
-        // A comic that will not open is a damaged file, which is ordinary.
         if (live) setPhase("failed");
       }
     })();
@@ -152,14 +128,11 @@ export function ImagePages({
     };
   }, [bookId]);
 
-  // Where the book was left is read once, on opening it; it is not a control
-  // the surrounding page drives afterwards, so it is held in a ref rather than
-  // put in the dependencies where it would restart the book mid-read.
+  // Read once on opening the book. A ref rather than a dependency below, where
+  // it would restart the book mid-read.
   const wantedRef = useRef(initialPage);
   wantedRef.current = initialPage;
 
-  // The title for the running head, and the page the book was left on. Both
-  // come from the manifest unless the surrounding page has already passed them.
   useEffect(() => {
     let live = true;
     setPlaced(false);
@@ -188,8 +161,6 @@ export function ImagePages({
     return () => releaseAll(map);
   }, []);
 
-  /* ---- What is shown ----------------------------------------------------- */
-
   useEffect(() => {
     const box = frameRef.current;
     if (!box || typeof ResizeObserver === "undefined") return;
@@ -200,17 +171,14 @@ export function ImagePages({
     return () => observer.disconnect();
   }, [phase]);
 
-  // Comics are drawn as spreads, so a window wider than it is tall shows two
-  // portrait pages side by side. The reader may say otherwise; that choice is
-  // kept until the book is closed.
   const wideWindow = frame.width > frame.height;
   const portrait = shape !== null && shape.height > shape.width;
   const spread = (chosenSpread ?? (wideWindow && portrait)) && count > 1;
 
-  // A codex opens on a recto: the cover stands alone, and every pair after it
-  // is verso and recto. A wide splash page is set in its half rather than
-  // breaking that parity, which would put the reader on the wrong side of
-  // every spread that followed.
+  // A codex opens on a recto: the cover stands alone and every pair after it is
+  // verso and recto. A wide splash page is set in its half rather than breaking
+  // that parity, which would put the reader on the wrong side of every spread
+  // that followed.
   const left = spread ? (index === 0 ? 0 : index - ((index + 1) % 2)) : index;
   const span = spread && left > 0 && left + 1 < count ? 2 : 1;
 
@@ -243,10 +211,9 @@ export function ImagePages({
     if (count > 0) onPage?.(left, count);
   }, [left, count, onPage]);
 
-  // Position is a page number, and it goes to the engine the way the reflowed
-  // reader's does. A comic's pages are its chapters, so the page is the
-  // chapter; the percentage counts the page in view as read, which is what
-  // makes the last page read as finished.
+  // A comic's pages are its chapters to the engine, so the page goes in the
+  // chapter field. The percentage counts the page in view as read, so the last
+  // page reads as finished.
   useEffect(() => {
     if (!saveProgress || !placed || count === 0) return;
     const wait = Math.max(0, PROGRESS_INTERVAL - (Date.now() - savedAt.current));
@@ -265,8 +232,6 @@ export function ImagePages({
     }, wait);
     return () => window.clearTimeout(timer);
   }, [bookId, left, span, count, saveProgress, placed]);
-
-  /* ---- Unpacking --------------------------------------------------------- */
 
   useEffect(() => {
     const bytes = bytesRef.current;
@@ -314,12 +279,10 @@ export function ImagePages({
     };
   }, [entries, count, left, span]);
 
-  /* ---- Hands ------------------------------------------------------------- */
-
   // A fitted page has nowhere to scroll, so every wheel and every swipe is a
   // turn. A wheel notch is one page; a trackpad sends a stream of small deltas
-  // and has to travel a distance before it commits, or one flick pages through
-  // half the book.
+  // and has to travel a distance first, or one flick pages through half the
+  // book.
   useEffect(() => {
     const box = frameRef.current;
     if (!box || phase !== "ready") return;
@@ -362,7 +325,6 @@ export function ImagePages({
     };
   }, [phase, turn]);
 
-  // The outer thirds turn, as they do on the reflowed page.
   useEffect(() => {
     const box = frameRef.current;
     if (!box || phase !== "ready" || !settings.clickToTurn) return;
@@ -391,9 +353,8 @@ export function ImagePages({
     };
   }, [phase, settings.clickToTurn, turn]);
 
-  // The keys belong to this surface rather than to the window, so nothing else
-  // on the page answers them twice. Up and down turn as well: unlike a scan of
-  // a book page, a fitted comic page never has more of itself below the fold.
+  // Bound to this surface rather than to the window, so the reading page's own
+  // handler does not answer the same key twice.
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
     if (target instanceof HTMLInputElement) return;
@@ -430,8 +391,6 @@ export function ImagePages({
       rootRef.current?.focus({ preventScroll: true });
     }
   }, [phase]);
-
-  /* ---- The page ---------------------------------------------------------- */
 
   const onMeasure = (event: SyntheticEvent<HTMLImageElement>) => {
     const image = event.currentTarget;
@@ -524,8 +483,8 @@ export function ImagePages({
             </Button>
           </span>
 
-          {/* The two halves of one line, because the field stands between
-            * them. Nothing else in the product is set this way. */}
+          {/* Two halves of one sentence, because the field stands between
+            * them. */}
           <span className="comic__of">
             {t("page.before")}{" "}
             <input
@@ -543,8 +502,6 @@ export function ImagePages({
             </span>
           </span>
 
-          {/* The same setting as the reading page's spread, and it says the
-            * same two words, so a reader who has met one has met both. */}
           <span className="comic__group">
             <Toggle
               label={t("settings.spread")}
@@ -560,8 +517,6 @@ export function ImagePages({
   );
 }
 
-/** What the folio says is left, in pages rather than in minutes: nobody reads a
- * comic at a rate you can put a number on. */
 function pagesLeft(w: Words, remaining: number, span: number): string {
   if (remaining === 0) return w.t(span > 1 ? "comic.lastPages" : "comic.lastPage");
   return w.t("comic.pagesLeft", { count: remaining });
@@ -572,13 +527,10 @@ function releaseAll(held: Map<number, string>): void {
   held.clear();
 }
 
-/* ---- The archive --------------------------------------------------------- */
-
 /* A zip is read from its end: the last record points at the central directory,
  * the directory names every member and where it starts, and each member starts
- * with a header of its own whose length has to be read before the bytes begin.
- * Nothing here trusts a length it has not checked — a damaged comic is an
- * ordinary thing to be handed. */
+ * with a local header of its own whose length has to be read before the bytes
+ * begin. Nothing here trusts a length it has not checked. */
 
 const SIG_END = 0x06054b50;
 const SIG_END64 = 0x06064b50;
@@ -589,8 +541,7 @@ const SIG_LOCAL = 0x04034b50;
 const WIDE = 0xffffffff;
 /** Longest comment a zip may carry, and so how far back the end record can be. */
 const MAX_COMMENT = 0xffff;
-/** Deflate, and stored. Every other method belongs to a compressor no reader
- * of comics has met. */
+/** The only two compression methods a comic is read from. */
 const DEFLATED = 8;
 const STORED = 0;
 
@@ -641,8 +592,8 @@ function readArchive(bytes: Uint8Array): PageEntry[] {
   let entries = view.getUint16(end + 10, true);
   let directory = view.getUint32(end + 16, true);
 
-  // Zip64. A comic can pass four gigabytes, and a scanner that writes zip64 for
-  // a small archive is not misbehaving either.
+  // Zip64: a comic can pass four gigabytes, and a scanner may write zip64 for a
+  // small archive anyway.
   if (entries === 0xffff || directory === WIDE) {
     const locator = end - 20;
     if (locator >= 0 && view.getUint32(locator, true) === SIG_LOCATOR64) {
@@ -733,7 +684,7 @@ function findEnd(view: DataView): number {
     if (loose < 0) loose = at;
   }
   // A record whose comment length is wrong is still the record: writers get
-  // that field wrong, and the engine has already parsed this archive once.
+  // that field wrong.
   if (loose >= 0) return loose;
   throw new Error("no end of central directory");
 }
@@ -827,8 +778,8 @@ function naturalCompare(a: string, b: string): number {
     const left = digits.exec(a.slice(x))?.[0];
     const right = digits.exec(b.slice(y))?.[0];
     if (left !== undefined && right !== undefined) {
-      // Compared as text once the padding is off, so a forty-digit page number
-      // — which a scanner is perfectly capable of writing — still sorts.
+      // Compared as text once the padding is off, so a page number too long for
+      // a Number still sorts.
       const one = left.replace(/^0+/, "");
       const two = right.replace(/^0+/, "");
       if (one.length !== two.length) return one.length - two.length;

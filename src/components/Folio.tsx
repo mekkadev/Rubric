@@ -1,14 +1,6 @@
-/* The folio: what is left of the chapter, a hairline, the page number within
- * the chapter, and how far through the book the reader has come.
- *
- * A printed folio says where you are on the leaf. This one says where you are
- * in the chapter and in the book, because a chapter of a reflowed book has no
- * fixed number of pages and "147" on its own would mean nothing. Every figure
- * is tabular, so none of them shifts as it changes — DESIGN §4, §10.12.
- *
- * Nothing here writes a figure into a sentence: the count of minutes chooses
- * its own plural in the catalogue, and the page numbers and the share are
- * formatted for the language before they reach it. */
+/* The folio. It counts within the chapter, not within the book: a chapter of a
+ * reflowed book has no fixed number of pages, so "147" alone would mean
+ * nothing. Every figure is tabular, so none shifts as it changes. */
 
 import { useLang, type Words } from "../hooks/useLang";
 

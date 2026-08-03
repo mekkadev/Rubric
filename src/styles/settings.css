@@ -1,23 +1,3 @@
-/* The settings sheet, and the lines it is built from.
- *
- * A sheet of the same paper laid over the page: opaque, square, one hairline at
- * its edge, no shadow and no blur, covering part of the window so the page it
- * is changing stays in view beside it. DESIGN §6.
- *
- * Inside it, a type founder's specimen: the groups as chips across the head,
- * the proof under them, and beneath that a column of lines — the name of a
- * setting at the left, the control that sets it at the right.
- *
- * There is almost no control drawing left in this file, and that is the point.
- * The steppers, toggles, chips, rows and hairlines all come from ui.css, so a
- * setting on this sheet is the same kind of object as an action anywhere else
- * in the application. What remains here is the sheet itself, the proof, and the
- * one control the vocabulary has no word for: the specimen, which is a picture
- * of a paper stock or a reading face rather than a word for one. */
-
-/* What falls outside the sheet. It paints nothing at all — no tint, no blur,
- * no scrim; the page is simply still there — and exists so that a click beside
- * the sheet puts it down and reaches nothing behind it. */
 .settings {
   position: fixed;
   inset: 0;
@@ -26,12 +6,9 @@
   justify-content: flex-end;
 }
 
-/* How much of the window the sheet takes, declared once because two things
- * need the same number: the sheet's own width, and the room the reading page
- * gives up while the sheet is down, so that the page re-sets itself into what
- * is still showing instead of being cut down the middle. See `.reading` in
- * Reader.tsx. It is stated in vw rather than per cent so that the page, which
- * is not fixed to the window, can use the same figure. */
+/* Read by the page-inset rule in base.css, which insets the page below by
+ * --sheet-width while the sheet is open. In vw, not per cent: the page that
+ * reads it is not fixed to the window. */
 :root {
   --sheet-settings-width: min(44rem, 72vw);
 }
@@ -41,9 +18,6 @@
 }
 
 .settings__sheet {
-  /* Part of the window, never the whole of it: the book keeps the rest. Wide
-   * enough for four paper specimens across, which is the widest thing the
-   * sheet has to hold. */
   width: var(--sheet-settings-width);
   height: 100%;
   display: grid;
@@ -54,19 +28,10 @@
   padding: var(--page-inset-top) calc(var(--baseline) * 2) var(--page-inset-bottom);
   text-wrap: pretty;
 
-  /* The specimens are laid out against the sheet, not against the window: the
-   * sheet is a third of a wide screen and the two have nothing to do with one
-   * another. */
   container: settings / inline-size;
-
-  /* The keyboard is brought into the sheet when it opens, and a focus ring
-   * around the whole sheet would be a rectangle drawn on the paper. */
   outline: none;
 }
 
-/* The heading and the way out. Centred rather than set on a common baseline,
- * because the way out is now a control with a boundary and a boundary aligns
- * on its box. */
 .settings__head {
   display: flex;
   align-items: center;
@@ -79,29 +44,15 @@
   margin: 0;
 }
 
-/* ---- The groups --------------------------------------------------------- */
-
-/* Five chips across the head, ruled under. The one in hand is filled, the rest
- * are outlined — a tab is a choice among several, and this is what a choice
- * among several looks like everywhere else in the application. Nothing slides
- * from one to the next: a tab being chosen is not a physical action. */
 .settings__tabs {
   margin-top: calc(var(--baseline) * 2);
   padding-bottom: var(--baseline);
   border-bottom: 1px solid var(--rule);
 }
 
-/* ---- The proof --------------------------------------------------------- */
-
-/* Set with whatever is currently chosen, in the reader's own words when a book
- * is open behind the sheet. Bounded so that a large size on a short window
- * cannot push the rows off the screen; what will not fit is cut at the trim. */
 .settings__proof {
   margin-top: calc(var(--baseline) * 2);
   max-height: calc(var(--baseline) * 10);
-  /* A line of paper under the proof, so that a row scrolled up under it is cut
-   * clear of the descenders rather than through them. Outside the box: the
-   * clip is at ten baselines, which is five lines set at any size. */
   margin-bottom: var(--baseline);
   overflow: hidden;
   font-family: var(--family-reading);
@@ -118,23 +69,10 @@
   text-indent: var(--paragraph-indent, 0);
 }
 
-/* ---- The reader's inks -------------------------------------------------- */
-
-/* A mark is a wash behind the text, never a colour of type, and the four inks
- * are the four a rubricator kept. DESIGN §3. The wash is derived from the ink
- * exactly as tokens.css derives the vermilion's, so all four are the same
- * strength — which is the whole point of them: they separate an argument from
- * a fact from a doubt, and none of them shouts louder than another.
- *
- * The ink itself is set on whichever element names one, and inherited from
- * there. The mix cannot be held in a custom property of its own: a var() inside
- * a custom property is substituted where the property is declared, not where it
- * is used, so one --wash on the sheet would be the vermilion four times.
- *
- * Nothing else on this sheet reaches for them. The chips that choose the
- * marking ink are drawn in plain ink like every other control, because a
- * control never wears the reader's colours — the proof above shows the ink,
- * which is where a mark actually belongs. */
+/* --marker is inherited and mixed at the point of use (.settings__mark). The
+ * mix cannot be hoisted into a custom property: a var() inside one is
+ * substituted where it is declared, not where it is used, so a single --wash
+ * here would be the vermilion for all four inks. */
 .settings {
   --marker: var(--rubric);
 }
@@ -155,20 +93,12 @@
   --marker: var(--ink-azure);
 }
 
-/* A reader's mark, and the only place a marker ink appears on this screen. In
- * the proof it is the ink they have chosen to mark in; in the specimens it
- * stands for the mark they would make on that stock. */
 .settings__mark {
   background: color-mix(in oklab, var(--marker) 14%, transparent);
   -webkit-box-decoration-break: clone;
   box-decoration-break: clone;
 }
 
-/* ---- The panel --------------------------------------------------------- */
-
-/* One group at a time. It is the only part of the sheet that scrolls: the
- * proof and the chips stay where they are, because the reader is changing the
- * setting of that very paragraph and has to see it while doing so. */
 .settings__panel {
   min-height: 0;
   overflow-y: auto;
@@ -176,11 +106,6 @@
   padding-top: var(--baseline);
 }
 
-/* A row's trailing slot holds a real control, and a control has a width it
- * cannot go under: a stepper is two words and a figure. So the control takes
- * the room it needs and the name at the left takes what is left and wraps,
- * which is what prose does and what a stepper cannot. Past that the slot gives
- * way rather than push anything out of the sheet. */
 .settings__panel .ui-row__lead {
   flex: 1 1 0;
 }
@@ -194,9 +119,6 @@
   justify-content: flex-end;
 }
 
-/* Past six options the chips stop being a value at the right of a line and
- * take the width of the sheet under their own name. Thirty-six languages
- * ragged against a trailing edge is not a value; it is a paragraph. */
 .settings__wide {
   padding: calc(var(--baseline) * 0.75) var(--control-gap) var(--baseline);
 }
@@ -221,11 +143,7 @@
   color: var(--ink-muted);
 }
 
-/* ---- Specimens --------------------------------------------------------- */
-
-/* Four across, or two on a narrow sheet — never three. Auto-fill was giving
- * three at some widths, and three equal columns is the one arrangement
- * DESIGN §10.6 refuses. */
+/* Four or two, explicitly: auto-fill produced three columns at some widths. */
 .specimens {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -238,10 +156,6 @@
   }
 }
 
-/* The faces are set one under the other, not side by side. A printer compares
- * two faces by setting the same line twice and looking down the page; across a
- * gutter the eye has nothing to hold. It also keeps three specimens from
- * becoming three equal columns. */
 .specimens--faces {
   grid-template-columns: minmax(0, 1fr);
   gap: calc(var(--baseline) * 2);
@@ -254,13 +168,9 @@
   }
 }
 
-/* A specimen is a control, and now it is drawn as one: a boundary, the three
- * pixels of radius §6b allows a thing you press, and the same four states every
- * other control shows. It is a picture rather than a word because a paper stock
- * cannot be named in a chip — which was never an excuse for being invisible. */
-/* A column rather than a block: a button centres its content in whatever height
- * it is given, and a row of specimens is as tall as the wordiest note in it —
- * which would float the other eight blocks off the top of their own boxes. */
+/* A flex column, not a plain block: a button centres its content in whatever
+ * height it is given, and the row is as tall as its wordiest note, which would
+ * float every other specimen off the top of its own box. */
 .specimen {
   display: flex;
   flex-direction: column;
@@ -290,17 +200,12 @@
   outline-offset: 2px;
 }
 
-/* The one in hand: a full ink boundary, and its name set as a filled chip —
- * the same mark the chips elsewhere on this sheet take. Never the vermilion:
- * a chosen stock is not a trace of the reader. DESIGN §3. */
 .specimen[aria-checked="true"] {
   border-color: var(--ink);
 }
 
-/* The stock itself: its ground, three lines of its ink, one mark. The colours
- * arrive inline, read out of tokens.css — see readTokens in Settings.tsx. It
- * runs to the specimen's own boundary, so there are never two borders round the
- * same picture. DESIGN §6. */
+/* The stock's colours arrive as inline styles, read out of tokens.css by
+ * readTokens() in Settings.tsx. */
 .specimen__block {
   display: block;
   width: 100%;
@@ -309,10 +214,6 @@
   overflow: hidden;
 }
 
-/* Cut at the trim, as a specimen line is — but cut with an ellipsis rather
- * than through the middle of a letter, because `overflow: hidden` clips at the
- * padding edge and a word ending hard against the boundary reads as damage
- * rather than as a specimen. */
 .specimen__line {
   display: block;
   font-size: var(--size-marginalia);
@@ -322,16 +223,10 @@
   text-overflow: ellipsis;
 }
 
-/* The third line stands in for the muted ink of the stock. On the face
- * specimens, where no palette is given, it is the page's own muted ink. */
 .specimen__line:last-child {
   color: var(--ink-muted);
 }
 
-/* A face needs no ground of its own: it is shown on the page's own paper, in
- * the page's own ink, one line at the size prose is actually set in and cut
- * off at the trim as a specimen line is. Only the stocks get a block, because
- * a stock *is* its ground. */
 .specimen__block--face {
   padding-inline: var(--baseline);
   background: none;

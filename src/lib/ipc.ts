@@ -82,10 +82,8 @@ export interface Api {
    * configured — never with a silent empty string. */
   translate(text: string, to: string): Promise<Translation>;
 
-  /* ---- Narration ------------------------------------------------------- */
-
-  /** Every voice this machine can currently use, system and neural and cloud,
-   * with what each needs before it will speak. */
+  /** Every voice this machine can currently use, with what each needs before
+   * it will speak. */
   voices(): Promise<Voice[]>;
   /** Fetch a neural voice's model, with the reader's consent already given. */
   installVoice(voiceId: string): Promise<void>;

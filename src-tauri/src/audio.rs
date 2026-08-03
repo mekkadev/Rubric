@@ -8,15 +8,14 @@
 //!
 //! # Which encoder, and why that one
 //!
-//! The brief offered two routes: AVFoundation through `objc2`, or `afconvert`
-//! through a process. It is `afconvert`, and not as a second choice.
+//! There are two routes to AAC on a Mac: AVFoundation through `objc2`, or
+//! `afconvert` through a process. This uses `afconvert`.
 //!
-//! `objc2` is not a dependency of this crate and this round may not add one, so
-//! AVFoundation is not merely fragile here, it is unavailable: there is no
-//! binding to `AVAssetWriter`, `AVAssetExportSession` or `MPNowPlayingInfoCenter`
-//! to call. Hand-rolling `objc_msgSend` declarations to reach them is exactly
-//! the fragility the brief warned about — variadic ABI, retain and release by
-//! hand, and no way to run it on the machine this was written on.
+//! `objc2` is not a dependency of this crate, so AVFoundation is not merely
+//! fragile here, it is unavailable: there is no binding to `AVAssetWriter`,
+//! `AVAssetExportSession` or `MPNowPlayingInfoCenter` to call. Hand-rolling
+//! `objc_msgSend` declarations to reach them means a variadic ABI and retain
+//! and release by hand, neither of which can be exercised off a Mac.
 //!
 //! `afconvert` is in `/usr/bin` on every Mac, has been since Tiger, takes a WAV
 //! and writes `m4bf` — CoreAudio's own file type for an audio book — and either
@@ -173,14 +172,11 @@ fn tag(path: &Path, book: &Audiobook) {
 /// A book being read aloud should appear in Control Centre and answer the play
 /// key. That is `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`, both of
 /// them Objective-C classes in MediaPlayer.framework, and reaching either one
-/// needs `objc2` — a dependency this round may not add, in a manifest this
-/// round may not edit. There is no route to them from safe Rust without it, and
-/// hand-written `objc_msgSend` bindings to a framework nobody here can run are
-/// not a route, they are a guess.
+/// needs `objc2`, which this crate does not depend on. There is no route to
+/// them from safe Rust without it.
 ///
-/// So the hooks are here and they do nothing, and this says so plainly rather
-/// than pretending. Two things are needed to finish it, and they are named so
-/// the next round can start from them:
+/// So the hooks are here and they do nothing. Two things are needed to finish
+/// them:
 ///
 /// 1. `objc2` and `objc2-media-player` in `src-tauri/Cargo.toml`. Then
 ///    [`playing`] sets `MPNowPlayingInfoCenter.default().nowPlayingInfo` from

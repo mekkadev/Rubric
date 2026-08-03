@@ -1,51 +1,13 @@
 /* The control vocabulary. Everything pressable in Rubric is built from here.
  *
- * For three versions every action in this application was a word in ink, and a
- * word in ink looks like prose because it is prose. DESIGN §6b is the answer:
- * the type stays, the paper stays, the words stay — no glyphs appear — and a
- * thing you can press now has a boundary that says so.
+ * Tones:
+ *   primary    The one action the screen exists for. At most one per screen.
+ *   secondary  A real action that is not the main one. The default.
+ *   quiet      An action inside a row of a list, where outlined ink would be
+ *              louder than the list itself.
  *
- * ---- Which tone goes where -----------------------------------------------
- *
- *   primary    The one action the screen exists for: Add the book, Start
- *              reading aloud, Import. Filled with --ink, set in --paper. At
- *              most one on a screen; two primaries mean the screen has not
- *              decided what it is for.
- *
- *   secondary  A real action that is not the main one: Cancel, Choose a file,
- *              Open the catalogue. Outlined in --ink, set in --ink. Use this
- *              when in doubt — it is the default tone.
- *
- *   quiet      An action that lives inside a row of a list, where a screen full
- *              of outlined ink would be louder than the list: Remove, Clear,
- *              Copy. Outlined in --rule, set in --ink-muted, and it takes full
- *              ink under the pointer.
- *
- * ---- What to reach for ----------------------------------------------------
- *
- *   Button     Anything that does something once.
- *   Field      Anything typed into. Search is the same field shaped for a query.
- *   Toggle     One setting with two states, both of them named in words. Pass
- *              the two words the reader should read — "one page" / "two pages",
- *              never "off" / "on" if the setting has better words than that.
- *   Choice     Three to six named options, one of them in hand. Beyond six use
- *              rows; below three use a Toggle.
- *   Stepper    A number with a unit. Press, hold an arrow key, or drag across
- *              the value.
- *   Row        A line of a list that leads somewhere, with an optional control
- *              at its end that does not swallow the row's own press.
- *   Group      A titled block of rows: the furniture heading and the hairlines.
- *
- * ---- Rules these components already keep for you --------------------------
- *
- *   Every control shows rest, hover, pressed and focused; pressed moves down
- *   one pixel; focus is a 2px --ink ring at 2px offset. Nothing is shorter than
- *   --control-height. Disabled is muted ink with the boundary kept, never a
- *   control that has quietly disappeared. The vermilion and the four marker
- *   inks belong to the reader's marks and appear nowhere in this file.
- *
- * Labels are words. If you find yourself wanting an icon, DESIGN §9 has already
- * answered: there are none. */
+ * The vermilion and the four marker inks belong to the reader's marks and
+ * appear nowhere in this file. Labels are words; there are no icons. */
 
 import {
   forwardRef,
@@ -64,8 +26,7 @@ import {
 } from "react";
 import "../styles/ui.css";
 
-/** Horizontal pixels of drag that move a Stepper by one step. Short enough that
- * a whole range is one comfortable gesture, long enough to land on a value. */
+/** Horizontal pixels of drag that move a Stepper by one step. */
 const DRAG_PX = 7;
 
 const join = (...parts: (string | false | null | undefined)[]): string =>
@@ -73,23 +34,19 @@ const join = (...parts: (string | false | null | undefined)[]): string =>
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
-/** Values land on the grid the step implies, clear of the drift that repeated
- * addition of 0.05 accumulates. */
+/** Values land on the grid the step implies, clear of the drift repeated
+ * addition of a fractional step accumulates. */
 const quantise = (value: number, step: number) =>
   Number((Math.round(value / step) * step).toFixed(4));
-
-/* ---- Button -------------------------------------------------------------- */
 
 export type Tone = "primary" | "secondary" | "quiet";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** See the note at the top of this file. Secondary when unsaid. */
+  /** See the tones at the top of this file. Secondary when unsaid. */
   tone?: Tone;
-  /** The work is running. The button says so in a word and refuses further
-   * presses; nothing spins, because DESIGN §7 has no animation for waiting. */
+  /** The work is running: the button says so and refuses further presses. */
   busy?: boolean;
-  /** The word said while busy. Say what is happening: "Importing", "Rendering",
-   * "Fetching the voice". */
+  /** The word said while busy. Say what is happening: "Importing". */
   busyLabel?: string;
 }
 
@@ -121,22 +78,17 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   );
 });
 
-/* ---- Field and Search ---------------------------------------------------- */
-
 export interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   /** Printed above the field and tied to it. Omit it only where the field's
    * name is already said next to it, and then pass `aria-label`. */
   label?: string;
   /** A line under the field, for what the label cannot say in two words. */
   hint?: string;
-  /** A line under the field when what was typed cannot be used. The field's
-   * boundary goes to full ink; no colour is used, because the one saturated
-   * colour in this application belongs to the reader. */
+  /** A line under the field when what was typed cannot be used. */
   error?: string;
 }
 
-/** The label, the hint and the error line — everything around the input, which
- * Field and Search share. */
+/** Everything around the input, shared by Field and Search. */
 function FieldShell({
   id,
   label,
@@ -302,14 +254,11 @@ export const Search = forwardRef<HTMLInputElement, SearchProps>(function Search(
   );
 });
 
-/* ---- Toggle -------------------------------------------------------------- */
-
 export interface ToggleProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange" | "value"> {
   checked: boolean;
   onChange: (next: boolean) => void;
-  /** The two words the reader reads, off first: ["one page", "two pages"].
-   * "off" / "on" is what a switch says when nobody wrote it a sentence. */
+  /** The two words the reader reads, off first: ["one page", "two pages"]. */
   words: readonly [string, string];
   /** What the toggle is about. Always the accessible name; printed beside the
    * capsule as well when `showLabel` is set. */
@@ -336,9 +285,8 @@ export const Toggle = forwardRef<HTMLButtonElement, ToggleProps>(function Toggle
         disabled={disabled}
         onClick={() => onChange(!checked)}
       >
-        {/* The capsule is drawn, not written: it is the one place in this
-          * application where a shape says what a word cannot. Hidden from the
-          * reader who is listening, since the word beside it says the same. */}
+        {/* Hidden from a reader who is listening: the word beside it and the
+          * button's own `aria-label` already say this. */}
         <span className="ui-toggle__capsule" aria-hidden="true">
           <span className="ui-toggle__knob" />
         </span>
@@ -347,8 +295,6 @@ export const Toggle = forwardRef<HTMLButtonElement, ToggleProps>(function Toggle
     </span>
   );
 });
-
-/* ---- Choice -------------------------------------------------------------- */
 
 export interface ChoiceOption<T> {
   value: T;
@@ -379,9 +325,7 @@ function ChoiceInner<T>(
   const [at, setAt] = useState(chosen);
   const here = clamp(at, 0, Math.max(0, options.length - 1));
 
-  /** The arrows move the focus and choose nothing; Return chooses. A reader
-   * stepping through a set should not be committing to every option they pass
-   * over — this one changes the page under them. */
+  /** The arrows move the focus and choose nothing; Return chooses. */
   const move = (delta: number) => {
     const count = options.length;
     if (count === 0) return;
@@ -483,8 +427,6 @@ export const Choice = forwardRef(ChoiceInner) as <T>(
   props: ChoiceProps<T> & { ref?: Ref<HTMLDivElement> },
 ) => ReactElement;
 
-/* ---- Stepper ------------------------------------------------------------- */
-
 export interface StepperProps {
   value: number;
   min: number;
@@ -495,16 +437,14 @@ export interface StepperProps {
   /** The accessible name; printed above the control when `showLabel` is set. */
   label: string;
   showLabel?: boolean;
-  /** Set beside the figure, in the muted ink: "px", "characters", "words a
-   * minute". Left off where the number speaks for itself. */
+  /** Set beside the figure: "px", "characters", "words a minute". */
   unit?: string;
   /** How the figure itself is set. Numbers only — the unit is its own word. */
   format?: (value: number) => string;
-  /** What a reader who is listening is told: "nineteen pixels". Falls back to
-   * the figure and the unit read together. */
+  /** What a reader who is listening is told. Falls back to the figure and the
+   * unit read together. */
   describe?: (value: number) => string;
-  /** The words on the two controls. Say what the reader is asking for, not
-   * which way the number goes: "Slower" / "Faster", "Narrower" / "Wider". */
+  /** The words on the two controls: "Slower" / "Faster". */
   less?: string;
   more?: string;
   disabled?: boolean;
@@ -635,8 +575,6 @@ export const Stepper = forwardRef<HTMLDivElement, StepperProps>(function Stepper
   );
 });
 
-/* ---- Row and Group ------------------------------------------------------- */
-
 export interface RowProps extends Omit<HTMLAttributes<HTMLDivElement>, "onSelect" | "title"> {
   /** The line itself. */
   title: ReactNode;
@@ -645,15 +583,12 @@ export interface RowProps extends Omit<HTMLAttributes<HTMLDivElement>, "onSelect
   /** Set against the trailing edge, before any control: a folio, a count, the
    * value of the setting this row leads to. */
   value?: ReactNode;
-  /** A control at the end of the row. Its presses are its own; the row's press
-   * happens only where the row itself was pressed. */
+  /** A control at the end of the row. Its presses are its own. */
   trailing?: ReactNode;
-  /** Where the row leads. Without it the row is a line of a list and nothing
-   * more — no hover fill, no boundary, nothing to press. */
+  /** Where the row leads. Without it the row is not pressable at all. */
   onSelect?: () => void;
   disabled?: boolean;
-  /** The row the reader is presently in. Marked with ink and weight, never with
-   * the vermilion: this is not a trace of the reader. */
+  /** The row the reader is presently in. */
   selected?: boolean;
   /** The accessible name, where `title` is not a plain string. */
   label?: string;
@@ -697,9 +632,8 @@ export const Row = forwardRef<HTMLDivElement, RowProps>(function Row(
         <div className="ui-row__lead ui-row__lead--still">{body}</div>
       )}
       {trailing && (
-        // A press on the control at the end is that control's, not the row's.
-        // The two are siblings, so nothing bubbles; this guards the row against
-        // a caller who has hung a handler on the row itself.
+        // The two are siblings, so nothing bubbles; this guards against a
+        // caller who has hung a handler on the row itself.
         <div className="ui-row__trailing" onClick={(event) => event.stopPropagation()}>
           {trailing}
         </div>

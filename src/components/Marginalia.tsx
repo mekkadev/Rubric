@@ -1,15 +1,8 @@
-/* Notes in the outer margin, each set beside the line it belongs to.
- *
- * Two voices share the margin and are never set alike. A footnote is the
- * author's: it is set in ink, with its calling mark in ink, and there is
- * nothing in it to edit. A note is the reader's: it is set in the muted ink of
- * the page furniture and its anchor carries the ink of the mark it belongs to —
- * a scribe kept four and the reader may too, so a note against an ochre mark is
- * anchored in ochre and not in the vermilion (DESIGN §3).
- *
- * When the window is too narrow to carry an outer margin the same notes become
- * a numbered apparatus at the foot of the page, keyed to reference marks in the
- * text. It never becomes a sidebar and it never becomes a modal. */
+/* Notes in the outer margin, each beside the line it belongs to. Two voices
+ * share it: the author's footnotes, set in ink with nothing to edit, and the
+ * reader's own notes, set in muted ink and anchored in the ink of the mark they
+ * belong to. Where there is no margin they become a numbered apparatus at the
+ * foot of the page. */
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { MarkerInk } from "../types";
@@ -18,18 +11,12 @@ import "../styles/notes.css";
 /** Whose voice the note is in. */
 export type NoteKind = "note" | "footnote";
 
-/* The four inks, derived exactly as the settings sheet and the selection line
- * derive them, so a mark, the block that promised it and the anchor beside it
- * are all the same colour. The ink is set on the note and inherited from there;
- * it cannot be held in a single custom property, because a var() inside a
- * custom property is substituted where the property is declared and not where
- * it is used — one --marker on the margin would be the vermilion four times.
+/* One rule per ink rather than one --marker on the margin: a var() inside a
+ * custom property is substituted where the property is declared, not where it
+ * is used, so a single --marker would come out vermilion four times.
  *
- * The four pigments are named in base.css, from DESIGN §3; the vermilion is the
- * stock's own.
- *
- * These rules are here rather than in src/styles because they are the only
- * rules that colour an anchor, and this is the only file that sets one. */
+ * These rules are here rather than in src/styles because this is the only file
+ * that colours an anchor. */
 const CSS = `
 .marginalia__note[data-ink="rubric"],
 .apparatus[data-ink="rubric"] {
@@ -67,11 +54,9 @@ export interface Note {
   note: string | null;
   /** Defaults to the reader's own. */
   kind?: NoteKind;
-  /** The ink of the mark this note belongs to. The reader's notes only: the
-   * author's footnotes are set in ink like the rest of the book. */
+  /** The ink of the mark this note belongs to. The reader's notes only. */
   ink?: MarkerInk;
-  /** The calling mark as the text sets it — `*`, `†` — where it is not the
-   * number. Footnotes only: a reader's note is numbered by the page. */
+  /** The calling mark as the text sets it — `*`, `†`. Footnotes only. */
   mark?: string;
 }
 
@@ -79,8 +64,7 @@ interface Props {
   notes: Note[];
   collapsed: boolean;
   onNote: (id: string, note: string | null) => void;
-  /** A note to open for writing, named by the mark it belongs to. The page
-   * asks for this when a passage was kept in order to be written against. */
+  /** A note to open for writing, named by the mark it belongs to. */
   opened?: string | null;
 }
 
@@ -88,24 +72,20 @@ export function Marginalia({ notes, collapsed, onNote, opened = null }: Props) {
   const [editing, setEditing] = useState<string | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
 
-  /* The page asked for one to be open. It may not have been set yet — a mark
-   * made a moment ago reaches the margin only once the type has been measured
-   * around it — so the field opens by name and waits for the note to arrive. */
+  /* A mark made a moment ago reaches the margin only once the type has been
+   * measured around it, so the field opens by name and waits for it. */
   useEffect(() => {
     if (opened) setEditing(opened);
   }, [opened]);
 
-  // Notes are placed against their own line, then pushed down out of each
-  // other's way — the compositor's job, done here because only we know the
-  // rendered heights.
+  // Placed against their own line, then pushed down out of each other's way.
   useLayoutEffect(() => {
     const host = hostRef.current;
     if (!host || collapsed) return;
     const baseline = parseFloat(getComputedStyle(host).getPropertyValue("--baseline")) || 15.5;
     let floor = 0;
-    // The notes themselves, in document order. The margin holds one other
-    // child — the rules that colour the anchors — and it draws nothing and
-    // takes up no room, so it must not take a place in the column either.
+    // The margin's other child is the <style> above, which draws nothing and
+    // must not take a place in the column.
     for (const element of Array.from(host.querySelectorAll<HTMLElement>(".marginalia__note"))) {
       const wanted = Number(element.dataset.top ?? 0);
       const top = Math.max(wanted, floor);

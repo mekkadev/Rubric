@@ -1,6 +1,4 @@
-/* Bundled so the application works offline and never touches a CDN.
-   Subsetted to latin, latin-ext, cyrillic and cyrillic-ext; the browser
-   loads only what a book actually uses. Regenerate with tools/fonts.py. */
+/* Bundled and subset locally: the app must never fetch a font from the network. */
 
 @font-face {
   font-family: 'Literata';

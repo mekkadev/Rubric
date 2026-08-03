@@ -1,35 +1,3 @@
-/* The library, and the shell around it.
- *
- * Down the leading edge is the rail: the application mark, the four places that
- * are not a book, and the three errands. It is the whole of the navigation and
- * it is always drawn, so no part of Rubric is reached only by knowing a key to
- * press. What the rail leads to opens beside it, with the rail still standing.
- *
- * ---- Two ways of looking --------------------------------------------------
- *
- * The library shows either as shelves or as an index, and the reader chooses in
- * the head of the page.
- *
- * The shelves are for the books in hand: the hero at the top is the book being
- * read, with the others in progress on the dots beneath it, and under that a
- * few rows of covers — reading now, recently added, never opened. A row scrolls
- * sideways rather than wrapping.
- *
- * The index is the one that was here before, and it is kept because two hundred
- * books are not browsable as covers. One line of type per book, narrowing as
- * the reader types, headed by the order it is in, with the format, the length
- * and the place reached in the right-hand columns; several entries can be
- * chosen at once and removing them asks first, naming what will go.
- *
- * ---- The ground -----------------------------------------------------------
- *
- * The shell is dark by default and a book is not: what the reader sets in the
- * settings is the paper a book opens on, and the library is the room the book
- * is carried out of. So the shell takes a stock of its own — slate — read out
- * of tokens.css rather than written here, and it takes it only while the reader
- * has not chosen one. A reader who has chosen a stock gets that stock
- * everywhere, which is what choosing it means. */
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { runCommand, useShell } from "../App";
 import { useLang, useLangSetting, type Words } from "../hooks/useLang";
@@ -57,11 +25,9 @@ type Order = "added" | "read" | "author" | "title";
 
 const ORDERS: readonly Order[] = ["added", "read", "author", "title"];
 
-/** Which way the library is being looked at. */
 type Way = "shelves" | "index";
 
-/** How many covers a shelf holds before the reader should be using the index
- * instead. A row scrolls, but a row that scrolls for a minute is a list. */
+/** How many covers a shelf holds before the reader should be using the index. */
 const SHELF_LIMIT = 16;
 
 /** The places that are not a book. */
@@ -118,11 +84,9 @@ function heading(w: Words, book: BookSummary, order: Order): string | null {
   return null;
 }
 
-/* The removal question, naming what will go.
- *
- * Three whole sentences rather than one assembled from clauses: how many books
- * are named changes the shape of the sentence, and the shape is not the same in
- * three languages. The titles arrive in the language's own quotation marks. */
+/* Three whole sentences in the catalogue rather than one assembled from
+ * clauses: the count changes the shape of the sentence differently in each
+ * language. */
 function question(w: Words, titles: string[]): string {
   const first = w.quote(titles[0] ?? "");
   const second = w.quote(titles[1] ?? "");
@@ -138,25 +102,20 @@ type Row =
 
 const domId = (key: string) => `entry-${key}`;
 
-/* ---- What a book has been read aloud into ------------------------------- */
-
-/** How often a rendering still under way is asked where it has got to. Only
- * the books actually rendering are asked, and only while any of them is: a
- * library sitting still asks nothing at all. */
+/** How often a rendering still under way is asked where it has got to. Only the
+ * books actually rendering are asked, and only while any of them is. */
 const NARRATION_POLL = 4_000;
 
 const UNFINISHED: readonly NarrationStatus["state"][] = ["queued", "rendering"];
 
 const busy = (status: NarrationStatus) => UNFINISHED.includes(status.state);
 
-/** What a book's narration has come to, in one line of furniture. Empty for a
- * book nothing has been asked of, which is most of a library. */
+/** What a book's narration has come to, in one line. Empty for a book nothing
+ * has been asked of. */
 function narration(w: Words, status: NarrationStatus | undefined): string {
   if (!status) return "";
   switch (status.state) {
     case "ready":
-      // Whole units, no decimals and no colons, as every duration in the
-      // product is said; under a minute of audio is not worth a figure.
       return w.t("library.narration.ready", {
         duration:
           status.seconds < 60 ? w.t("duration.underAMinute") : w.duration(status.seconds),
@@ -169,8 +128,7 @@ function narration(w: Words, status: NarrationStatus | undefined): string {
     case "queued":
       return w.t("library.narration.queued");
     case "failed":
-      // The sentence itself is in the studio, where there is room to set it and
-      // a word to try again beside it.
+      // The engine's own sentence is shown in the studio, not here.
       return w.t("library.narration.failed");
     case "none":
       return "";
@@ -179,9 +137,8 @@ function narration(w: Words, status: NarrationStatus | undefined): string {
 
 export function Index({ onDoor }: IndexProps) {
   const { go, settings } = useShell();
-  /* The interface's language, settled by the page in front. Every page of the
-   * application does this, so the reader's stored choice is honoured whichever
-   * one they arrive at and a change of it re-renders the whole tree. */
+  /* Every page of the application does this, so the reader's stored choice is
+   * honoured whichever one they arrive at. */
   useLangSetting(settings.lang);
   const words = useLang();
   const { t } = words;
@@ -206,11 +163,9 @@ export function Index({ onDoor }: IndexProps) {
   const field = useRef<HTMLInputElement | null>(null);
   const mounted = useRef(true);
 
-  /* The shell's own stock, read out of tokens.css and set on the shell element,
-   * so every surface inside it — including the controls, which take their
-   * colours from --ink and --paper like everything else — is set on slate. A
-   * reader who has chosen a stock gets no override at all and the shell
-   * inherits theirs from the document. */
+  /* The shell's own stock, read out of tokens.css and set on the shell element
+   * so every surface inside it inherits slate. A reader who has chosen a stock
+   * gets no override at all and the shell inherits theirs from the document. */
   const ground = useMemo(
     () => (settings.stock === "auto" ? stockTokens("slate") : {}),
     [settings.stock],
@@ -276,10 +231,8 @@ export function Index({ onDoor }: IndexProps) {
     [narrations],
   );
 
-  /* A book still being rendered is asked again while it is, and nothing else
-   * is. A line that says chapter 5 of 12 for an hour is a lie about work that
-   * is still happening, and asking the whole library on a beat to avoid it
-   * would be worse. */
+  /* A string, so the effect below depends on the set of ids and not on the
+   * array's identity. */
   const renderingKey = rendering.join(" ");
 
   useEffect(() => {
@@ -307,8 +260,6 @@ export function Index({ onDoor }: IndexProps) {
 
   const needle = useMemo(() => fold(filter.trim()), [filter]);
 
-  /* Titles and authors are put in order by the language the interface is
-   * speaking, which is what a reader looking down the column reads them in. */
   const collator = useMemo(
     () => new Intl.Collator(words.tag, { sensitivity: "base", numeric: true }),
     [words.tag],
@@ -319,10 +270,7 @@ export function Index({ onDoor }: IndexProps) {
     [books, needle, order, collator],
   );
 
-  /* ---- The shelves ------------------------------------------------------ */
-
-  /** In progress and not finished, the one read last at the head. This is the
-   * hero's set as well as the first shelf. */
+  /** In progress and not finished, the one read last at the head. */
   const readingNow = useMemo(
     () =>
       books
@@ -346,9 +294,7 @@ export function Index({ onDoor }: IndexProps) {
     [books],
   );
 
-  /** What the hero cycles through. With nothing in progress it stands the most
-   * recent arrival up instead, and the action on it says Start rather than
-   * Continue. */
+  /** What the hero cycles through, falling back to the most recent arrival. */
   const inHand = useMemo(
     () => (readingNow.length > 0 ? readingNow : lately.slice(0, 1)),
     [readingNow, lately],
@@ -408,16 +354,15 @@ export function Index({ onDoor }: IndexProps) {
       .catch(() => undefined);
   }, []);
 
-  /* On the shelves every card wants its cover at once, since every card is
-   * showing one. Only the books actually on a shelf are asked, which is why the
-   * shelves are cut to a length rather than holding the whole library. */
+  /* Every card on a shelf wants its cover at once. Only books actually on a
+   * shelf are asked, which is why the shelves are cut to SHELF_LIMIT. */
   useEffect(() => {
     if (way !== "shelves") return;
     for (const book of [...inHand, ...readingNow, ...lately, ...unopened]) wantCover(book);
   }, [way, inHand, readingNow, lately, unopened, wantCover]);
 
-  /* In the index a cover is a reveal in the outer margin, so only the book
-   * under the pointer or the keyboard is asked for. */
+  /* In the index a cover is a reveal, so only the book under the pointer or the
+   * keyboard is asked for. */
   useEffect(() => {
     if (way !== "index") return;
     const row = rows.find((candidate) => candidate.key === revealed);
@@ -497,10 +442,8 @@ export function Index({ onDoor }: IndexProps) {
         onDoor(door);
         return;
       }
-      /* The settings are not a room. They are a sheet laid on whatever is in
-       * front, and what is in front here is the library, which is exactly what
-       * a reader setting the type wants to still be able to see. The shell
-       * above lays it. */
+      // The settings are a sheet the shell above lays over this page, not a
+      // room this page hosts.
       if (door === "settings") {
         setNotice(null);
         go({ kind: "settings", bookId: null });
@@ -522,8 +465,7 @@ export function Index({ onDoor }: IndexProps) {
     load();
   }, [load]);
 
-  /** The rail's four places. The library is not a room; it is what is left when
-   * no room is in front. */
+  /** The library is not a room; it is what is left when no room is in front. */
   const goPlace = useCallback(
     (place: Place) => {
       if (place === "library") {
@@ -536,9 +478,6 @@ export function Index({ onDoor }: IndexProps) {
     [enter],
   );
 
-  /** The rail's three errands, none of which is a place: Find puts the command
-   * surface over whatever is showing, Import opens the file panel, and the
-   * settings are a sheet. */
   const runErrand = useCallback(
     (errand: Errand) => {
       if (errand === "find") runCommand("find");
@@ -552,18 +491,15 @@ export function Index({ onDoor }: IndexProps) {
     const onKey = (event: KeyboardEvent) => {
       // A room is in front and owns the keyboard while it is.
       if (room !== null) return;
-      // The arrows walk a list of lines. The shelves are not one: their cards
-      // are ordinary targets and the tab key is what walks them.
+      // The arrows walk a list of lines; the shelves are cards the tab key
+      // walks instead.
       if (way !== "index") return;
-      // A control has already answered this keystroke — a chip moving the
-      // choice along, a field clearing itself. The list does not answer it a
-      // second time.
+      // A control has already answered this keystroke.
       if (event.defaultPrevented) return;
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      // A focused control is already being pressed by the browser; the list must
-      // not act on the same keystroke as well.
+      // A focused control is already being pressed by the browser.
       if (target instanceof HTMLButtonElement && (event.key === "Enter" || event.key === " ")) {
         return;
       }
@@ -632,8 +568,7 @@ export function Index({ onDoor }: IndexProps) {
         return;
       }
 
-      // Anything else printable goes where typing belongs: into the line that
-      // narrows the list.
+      // Anything else printable goes into the line that narrows the list.
       if (event.key.length === 1 && event.key !== " " && field.current) {
         event.preventDefault();
         field.current.focus();
@@ -646,8 +581,6 @@ export function Index({ onDoor }: IndexProps) {
 
   const narrowing = needle !== "" && books.length > 0;
 
-  /* The three rooms the shell hosts beside the rail. The settings are not among
-   * them: they are a sheet, laid over all of this by the shell above. */
   const inRoom =
     room === "catalogues" ? (
       <Catalogue onLeave={leaveRoom} />
@@ -756,8 +689,8 @@ export function Index({ onDoor }: IndexProps) {
                 />
               )}
 
-              {/* Books still arriving keep their line, above the shelves, since
-                * they cannot be set as a cover yet. */}
+              {/* Books still arriving keep a line above the shelves: they have
+                * no cover to be set as one yet. */}
               {desk.pending.length > 0 && (
                 <ol className="index-list index-arriving" aria-label={t("library.arriving")}>
                   {leaves.slice(0, desk.pending.length)}
@@ -837,11 +770,10 @@ export function Index({ onDoor }: IndexProps) {
                 </p>
               )}
 
-              {/* A list of rows, each of them a real target, so no listbox role:
-                * an option of a listbox may not hold a control, and every book
-                * here holds the way into its own studio. The keyboard still
-                * walks the list — the handler above owns the arrows — and the
-                * row the keyboard is on says so with `aria-current`. */}
+              {/* Deliberately not a listbox: an option may not hold a control,
+                * and every book here holds the way into its own studio. The
+                * keyboard handler above owns the arrows and the row it is on
+                * says so with `aria-current`. */}
               {rows.length > 0 && (
                 <ol className="index-list" aria-label={t("library.list")}>
                   {leaves}
@@ -856,8 +788,6 @@ export function Index({ onDoor }: IndexProps) {
                         {question(words, chosenBooks.map((book) => book.title))}
                       </span>
                       <span className="index-actions">
-                        {/* Removing is not what this screen exists for, so it is
-                          * not the filled control: adding a book is. */}
                         <Button tone="secondary" onClick={removeChosen}>
                           {t("action.remove")}
                         </Button>
@@ -893,11 +823,8 @@ export function Index({ onDoor }: IndexProps) {
   );
 }
 
-/** One book's narration, or nothing where the book has none and nothing where
- * the engine would not say. A library of two hundred books asks two hundred
- * times, and every one of them is a single stored row; a refusal is not worth
- * telling the reader about, because a book with no audiobook and a book the
- * engine would not answer for read the same on the page. */
+/** One book's narration, or null both where the book has none and where the
+ * engine would not say: the two read the same on the page. */
 async function askNarration(
   engine: Api,
   id: string,
@@ -909,8 +836,6 @@ async function askNarration(
     return null;
   }
 }
-
-/* ---- The rooms the shell hosts beside the rail -------------------------- */
 
 /** The marks in a book, reached from the rail rather than from the book. */
 function Marks({
@@ -949,8 +874,6 @@ function Marks({
       chapters={chapters}
       onOpen={onOpen}
       onClose={onClose}
-      // Opened from the rail, so leaving it goes back to the library and the
-      // word on the control says so.
       back="library"
     />
   );

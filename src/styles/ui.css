@@ -1,28 +1,3 @@
-/* The controls. DESIGN §6b, and nothing in this file is anywhere else.
- *
- * A control keeps the type and the paper of the page it sits on and gains the
- * one thing a control must have: a boundary that says it is an object you can
- * press. Three pixels of radius, from --control-radius, are the only radius in
- * the product; every surface stays square.
- *
- * Four states, everywhere, without exception:
- *
- *   rest      the boundary alone
- *   hover     --control-hover under an outlined control, --control-pressed
- *             under a filled one, which is the ink giving way a little
- *   pressed   one pixel down, on a deeper ground
- *   focused   a 2px --ink ring at 2px offset — never the vermilion, which is
- *             the reader's and appears nowhere in this file
- *
- * Disabled keeps its boundary and goes to muted ink. A control that vanishes
- * when it cannot be used is a control the reader will look for and not find.
- *
- * Every colour, size, radius and timing here is a token from tokens.css; the
- * four type sizes and the `furniture` and `tnum` classes are base.css. Nothing
- * moves: DESIGN §7 allows three animations and none of them is a button. */
-
-/* ---- Common ground ------------------------------------------------------- */
-
 .ui-button,
 .ui-choice__chip,
 .ui-stepper__button,
@@ -39,7 +14,6 @@
   -webkit-user-select: none;
 }
 
-/* The ring is the same on every control here, and it is drawn in ink. */
 .ui-button:focus-visible,
 .ui-choice__chip:focus-visible,
 .ui-stepper__button:focus-visible,
@@ -50,8 +24,6 @@
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
-
-/* ---- Button -------------------------------------------------------------- */
 
 .ui-button {
   display: inline-flex;
@@ -64,8 +36,6 @@
   text-align: center;
 }
 
-/* Primary: the action the screen exists for. Filled with ink, set in paper,
- * and it needs no border because the fill is the boundary. */
 .ui-button[data-tone="primary"] {
   background: var(--ink);
   color: var(--paper);
@@ -85,7 +55,6 @@
   color: var(--ink-muted);
 }
 
-/* Secondary: a real action that is not the main one. */
 .ui-button[data-tone="secondary"] {
   border-color: var(--ink);
   color: var(--ink);
@@ -105,8 +74,6 @@
   color: var(--ink-muted);
 }
 
-/* Quiet: an action inside a row of a list. It takes full ink under the
- * pointer, so it is plainly the same kind of object as the others. */
 .ui-button[data-tone="quiet"] {
   border-color: var(--rule);
   color: var(--ink-muted);
@@ -128,7 +95,6 @@
   color: var(--ink-muted);
 }
 
-/* Busy says a word and keeps its ground. Nothing spins. */
 .ui-button[aria-busy="true"] {
   color: var(--ink-muted);
 }
@@ -136,8 +102,6 @@
 .ui-button[data-tone="primary"][aria-busy="true"] {
   background: var(--ink-faint);
 }
-
-/* ---- Field and Search ---------------------------------------------------- */
 
 .ui-field {
   display: flex;
@@ -177,8 +141,6 @@
   border-color: var(--rule);
 }
 
-/* What was typed cannot be used: the boundary goes to full ink. No colour is
- * spent on it — the one saturated colour belongs to the reader's marks. */
 .ui-field[data-invalid] .ui-field__input {
   border-color: var(--ink);
 }
@@ -204,8 +166,7 @@
   gap: var(--control-gap);
 }
 
-/* WebKit hangs its own glyph inside a search field. There are no icons in this
- * application, and the word beside the field does the same work. DESIGN §9. */
+/* WebKit hangs its own clear glyph inside a search field. */
 .ui-search__input::-webkit-search-cancel-button,
 .ui-search__input::-webkit-search-decoration,
 .ui-search__input::-webkit-search-results-button {
@@ -213,17 +174,12 @@
   display: none;
 }
 
-/* ---- Toggle -------------------------------------------------------------- */
-
 .ui-toggle {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
   gap: calc(var(--baseline) * 0.5);
 
-  /* The capsule, derived from the baseline like every other vertical dimension
-   * in the product. Its radius is half its height, because a capsule is a
-   * capsule; --control-radius is for the boxes. */
   --capsule-height: calc(var(--baseline) * 1.25);
   --capsule-width: calc(var(--baseline) * 2.25);
 }
@@ -274,8 +230,6 @@
   border-radius: 50%;
 }
 
-/* On: the capsule fills with ink and the knob crosses to the far end, drawn in
- * the paper it sits on. The word beside it says the same thing. */
 .ui-toggle__button[aria-pressed="true"] .ui-toggle__capsule {
   background: var(--ink);
 }
@@ -304,8 +258,6 @@
 .ui-toggle__word {
   white-space: nowrap;
 }
-
-/* ---- Choice -------------------------------------------------------------- */
 
 .ui-choice {
   display: flex;
@@ -343,7 +295,6 @@
   transform: translateY(1px);
 }
 
-/* The one in hand is a filled chip, not a word in a different weight. */
 .ui-choice__chip[aria-checked="true"] {
   background: var(--ink);
   color: var(--paper);
@@ -368,10 +319,6 @@
   color: var(--ink-muted);
 }
 
-/* ---- Stepper ------------------------------------------------------------- */
-
-/* The whole block hugs its own width: a stepper stretched across a column
- * would put a baseline of empty ground inside its own boundary. */
 .ui-stepper {
   display: inline-flex;
   flex-direction: column;
@@ -383,8 +330,6 @@
   cursor: default;
 }
 
-/* One boundary around the three parts, and hairlines between them: never two
- * adjacent borders. DESIGN §6. */
 .ui-stepper__set {
   display: inline-flex;
   align-items: stretch;
@@ -426,8 +371,7 @@
   color: var(--ink-muted);
 }
 
-/* The figure between them: larger than the type around it, tabular so it never
- * shifts as it changes, and draggable across its own width. */
+/* touch-action:none — the value is dragged horizontally to change it. */
 .ui-stepper__value {
   display: flex;
   align-items: baseline;
@@ -451,9 +395,8 @@
   background: var(--control-hover);
 }
 
-/* Held, and being dragged across. The ground deepens and the figure stays
- * where it is: a number that hops down a pixel under the finger that is
- * dragging it is a number that cannot be read while it changes. */
+/* No translateY here, unlike every other :active: the figure is being dragged
+ * and must not hop while it is read. */
 .ui-stepper__value:active {
   background: var(--ink-faint);
 }
@@ -476,8 +419,6 @@
   background: none;
 }
 
-/* ---- Row ----------------------------------------------------------------- */
-
 .ui-row {
   display: flex;
   align-items: center;
@@ -485,8 +426,6 @@
   padding-inline: var(--control-gap);
 }
 
-/* A row that leads somewhere fills across its whole width, so it reads as one
- * target rather than as a line with a word in it. */
 .ui-row[data-leads]:hover {
   background: var(--control-hover);
 }
@@ -516,9 +455,6 @@
   transform: translateY(1px);
 }
 
-/* A row with nowhere to go is a line of a list and not a control, so it gives
- * up the radius: DESIGN §6 keeps every surface square and §6b makes the three
- * pixels the mark of a thing you can press. */
 .ui-row__lead--still {
   cursor: auto;
   border-radius: 0;
@@ -564,8 +500,6 @@
   gap: var(--control-gap);
 }
 
-/* ---- Group --------------------------------------------------------------- */
-
 .ui-group {
   display: block;
   margin-block-end: calc(var(--baseline) * 2);
@@ -582,8 +516,6 @@
   color: var(--ink-muted);
 }
 
-/* Hairlines above, below and between: the furniture of a list, and never two
- * of them touching. */
 .ui-group__rows {
   border-block: 1px solid var(--rule);
 }

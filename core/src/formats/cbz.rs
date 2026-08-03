@@ -1,11 +1,6 @@
-//! Comic archive parsing.
-//!
-//! A CBZ is a zip of images in name order and nothing else: no metadata, no
-//! spine, no prose. Each image becomes one chapter carrying one `<img>`, so a
-//! page turn in the reading view is a page turn in the comic, and everything
-//! downstream — progress, bookmarks, the page list — works unchanged.
-//!
-//! See the contract in [`super`] — it is binding, not advisory.
+//! Comic archive parsing. A CBZ is a zip of images in name order: no metadata,
+//! no spine, no prose. Each image becomes one chapter carrying one `<img>`, so
+//! a page turn downstream is a page turn in the comic.
 
 use std::cmp::Ordering;
 use std::io::{Cursor, Read};
@@ -15,21 +10,15 @@ use crate::{Error, Result};
 
 const FORMAT: &str = "Comic archive";
 
-/// Largest single page we will pull out of an archive. A comic page is a few
-/// megabytes; anything past this is not a page, and the archive's own size
-/// field is not to be trusted with an allocation.
+/// A comic page is a few megabytes; past this it is not a page, and the
+/// archive's own size field is not to be trusted with an allocation.
 const MAX_PAGE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Longest resource name we keep from a member's own filename.
 const MAX_NAME_CHARS: usize = 64;
 
-/// What a desktop leaves behind in a zip. None of it is a page, and none of it
-/// says anything about what the archive holds.
+/// What a desktop leaves behind in a zip.
 const LITTER: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
-/// Extensions a comic page arrives as, with what to call them. AVIF and JXL are
-/// here because new scanners write them; the reading view hands them to the
-/// system decoder like any other image.
 const IMAGE_TYPES: [(&str, &str); 11] = [
     ("jpg", "image/jpeg"),
     ("jpeg", "image/jpeg"),
@@ -44,10 +33,6 @@ const IMAGE_TYPES: [(&str, &str); 11] = [
     ("tiff", "image/tiff"),
 ];
 
-/// Parse a Comic archive file into the normalised model.
-///
-/// `source_name` is the original filename or the last path segment of the URL;
-/// use it only as a fallback title.
 pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|_| Error::malformed(FORMAT, "its archive could not be opened"))?;
@@ -58,7 +43,7 @@ pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
         .map(str::to_owned)
         .collect();
     // The archive's own order means nothing; the filenames are the page
-    // numbers. The raw comparison is only a tiebreak, so the order is total.
+    // numbers. The raw comparison is a tiebreak, so the order is total.
     members.sort_by(|a, b| natural_cmp(a, b).then_with(|| a.cmp(b)));
 
     let mut chapters = Vec::with_capacity(members.len());
@@ -107,7 +92,7 @@ pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
 }
 
 /// A member that counts towards deciding what the archive is: a real file, not
-/// a directory entry and not the litter a desktop leaves in a zip.
+/// a directory entry and not desktop litter.
 pub(crate) fn is_counted(name: &str) -> bool {
     if name.ends_with('/') || name.ends_with('\\') {
         return false;
@@ -122,7 +107,6 @@ pub(crate) fn is_counted(name: &str) -> bool {
     !LITTER.iter().any(|junk| base.eq_ignore_ascii_case(junk))
 }
 
-/// A member that is one page of the comic.
 pub(crate) fn is_page(name: &str) -> bool {
     is_counted(name) && image_type(name).is_some()
 }
@@ -137,11 +121,9 @@ fn read_member(zip: &mut zip::ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<V
     (!data.is_empty()).then_some(data)
 }
 
-/// A name safe to put in `src="res:…"` and unique within the book.
-///
-/// Member names can hold anything a filesystem allows — spaces, quotes, any
-/// script — so everything outside a conservative set becomes an underscore, and
-/// the page number in front makes the result unique whatever collides.
+/// A name safe to put in `src="res:…"` and unique within the book: member names
+/// may hold anything a filesystem allows, so anything outside a conservative
+/// set becomes an underscore and the page number in front breaks collisions.
 fn resource_name(member: &str, page: usize) -> String {
     let mut tail: String = basename(member)
         .chars()
@@ -181,9 +163,8 @@ fn mime_of(name: &str) -> &'static str {
     image_type(name).unwrap_or("image/jpeg")
 }
 
-/// Compare member names the way a reader numbers pages: runs of digits compare
-/// as numbers, everything else compares as folded text. So `page2` precedes
-/// `page10`, which plain sorting gets backwards.
+/// Runs of digits compare as numbers, everything else as folded text, so
+/// `page2` precedes `page10`.
 fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a, b);
     loop {
@@ -216,8 +197,8 @@ fn split_digits(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
-/// Compare two runs of digits as numbers without parsing them: a scanner is
-/// perfectly capable of writing a forty-digit page number.
+/// Compares without parsing, because a scanner can write a forty-digit page
+/// number.
 fn compare_numbers(a: &str, b: &str) -> Ordering {
     let a = a.trim_start_matches('0');
     let b = b.trim_start_matches('0');
@@ -229,8 +210,6 @@ mod tests {
     use super::*;
     use std::io::Write;
 
-    /// A comic built member by member, so the tests depend on no file we did
-    /// not write here.
     fn cbz_of(members: &[(&str, &[u8])]) -> Vec<u8> {
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);

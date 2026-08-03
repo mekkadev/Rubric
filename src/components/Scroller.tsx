@@ -1,27 +1,14 @@
-/* The other way to read: one continuous column, scrolled.
+/* One continuous column, scrolled. Answers the same handle as the paginator, so
+ * the reading page does not know which surface it has. The scrolling is the
+ * platform's own; nothing here animates.
  *
- * Settings.flow decides which surface the reading page holds. This one is the
- * counterpart of the paginator and answers exactly the same handle, so the page
- * around it — folio, marginalia, progress — does not know which it has.
+ * A "page" here is a screenful — the same integer the paginator deals in — but
+ * the reader may stop between two of them, so `offsetForPage` answers the
+ * current screenful from the true scroll position rather than from a multiple.
  *
- * The chapter is set once, at the same measure, in a scroll container. Nothing
- * here animates: the scrolling is the platform's own, which is what gives the
- * rubber-band at the ends of a chapter and the momentum of a trackpad. A page
- * step from the keyboard moves by one screenful and lands at once — a cut, as
- * DESIGN §7 asks of anything that is not one of the three animations.
- *
- * POSITION
- *
- * A "page" here is a screenful: the same integer the paginator deals in, so
- * turn, Home, End and the folio all keep working. The reader is free to stop
- * between two of them, so the surface reports the screenful it has arrived at
- * through `onPage`, and answers `offsetForPage` for the current screenful from
- * the true scroll position rather than from a multiple of it.
- *
- * Geometry is measured once per reflow and cached. Character positions are read
- * from Ranges only when the reader has stopped moving — never inside a scroll
- * frame — and the offset the reader stopped at is kept so a change of face or
- * window can put them back on the same line. */
+ * Geometry is measured once per reflow and cached. Character positions cost
+ * Range measurements and are read only when the reader has stopped moving,
+ * never inside a scroll frame. */
 
 import {
   forwardRef,
@@ -69,9 +56,8 @@ export const Scroller = forwardRef<SurfaceHandle, SurfaceProps>(function Scrolle
   const shownRef = useRef(page);
   /** First character on screen, kept across a reflow. */
   const anchorRef = useRef(0);
-  /** The last position the reading page asked the screenful of — a restored
-   * place, a jump from the palette, a switch out of pagination. If it then
-   * asks for that screenful, it means that character, not the round number of
+  /** The last position the reading page asked the screenful of. If it then asks
+   * for that screenful, it means that character and not the round number of
    * screenfuls above it. */
   const askedRef = useRef<{ page: number; offset: number } | null>(null);
   const layoutRef = useRef(onLayout);
@@ -155,8 +141,7 @@ export const Scroller = forwardRef<SurfaceHandle, SurfaceProps>(function Scrolle
     });
 
     // The reading page answers a measurement by naming the character it wants
-    // at the top — the place it was restored to, or the one it was reading in
-    // the other mode. Land on that character, not on the screenful holding it.
+    // at the top. Land on that character, not on the screenful holding it.
     const asked = askedRef.current;
     if (asked) {
       const y = yOf(asked.offset, scrollBasis(el));
@@ -197,8 +182,8 @@ export const Scroller = forwardRef<SurfaceHandle, SurfaceProps>(function Scrolle
     flow.innerHTML = html;
     applyMarks(flow, marks, numbered);
     mapRef.current = buildMap(flow);
-    // A different chapter starts at its own beginning; the reading page tells
-    // the surface where to go once it has been measured.
+    // A different chapter starts at its own beginning; the reading page says
+    // where to go once it has been measured.
     anchorRef.current = 0;
     const el = scrollRef.current;
     if (el) el.scrollTop = 0;
@@ -257,9 +242,8 @@ export const Scroller = forwardRef<SurfaceHandle, SurfaceProps>(function Scrolle
       }, SETTLE);
     };
 
-    // The reading page turns a two-finger swipe into a page turn. In this mode
-    // the swipe is the scroll itself, and the platform is better at it than we
-    // are, so the event stops here.
+    // The reading page turns a two-finger swipe into a page turn. Here the
+    // swipe is the scroll itself, so the event stops here.
     const onWheel = (event: WheelEvent) => event.stopPropagation();
 
     el.addEventListener("scroll", onScroll, { passive: true });

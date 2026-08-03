@@ -1,28 +1,11 @@
-/* One chapter's prose and the reader's marks on it.
+/* One chapter's prose and the reader's marks on it. The prose is not fetched
+ * here; it comes out of hooks/useAhead.ts.
  *
- * The prose is not fetched here. It comes out of hooks/useAhead.ts, which keeps
- * the chapter in hand and its two neighbours fetched, parsed and — for the one
- * the reader is walking towards — already set offscreen, so that arriving at a
- * chapter boundary costs a lookup rather than a round trip, a parse and a
- * measurement in the middle of a gesture. This hook is what the reading page
- * asks; that one is where the waiting was taken out.
- *
- * Marks are kept in reading order so their reference numbers are stable, and
- * they are addressed by character offset into the chapter's visible text — the
- * one coordinate that survives a change of window, face or size.
- *
- * They are fetched once per book and not once per chapter. That is not only a
- * round trip saved: the reading surface re-sets its type whenever the marks it
- * was given are a different array, so a fresh list arriving one task after the
- * prose used to measure the whole chapter a second time, at a chapter boundary,
- * for nothing. What comes back here is the same array for the same chapter
- * until a mark actually changes.
- *
- * A mark is made in an ink. A scribe kept four and the reader may too, so the
- * ink travels with the mark from the moment it is made. The page says which
- * one; the default here is only what a caller that has not been told gets. An
- * ink already on the page can be changed without moving the mark, which is what
- * `recolour` does. */
+ * Marks are kept in reading order, so their reference numbers are stable, and
+ * fetched once per book rather than per chapter. The identity of the array
+ * matters: the reading surface re-sets its type whenever it is handed a
+ * different one, so the same chapter must give back the same array until a mark
+ * actually changes. */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/ipc";
@@ -41,9 +24,8 @@ export interface ChapterState {
   all: Highlight[];
   loading: boolean;
   failed: boolean;
-  /** Keep a passage. Resolves with the mark the engine made, so a caller that
-   * is about to write against it — the NOTE word on a selection — knows which
-   * one to open. Null when the engine refused or there was nothing to keep. */
+  /** Keep a passage. Resolves with the mark the engine made, so a caller about
+   * to write against it knows which one to open, or null if it was refused. */
   mark: (
     start: number,
     end: number,
@@ -55,9 +37,8 @@ export interface ChapterState {
   recolour: (id: string, ink: MarkerInk) => void;
 }
 
-/** One array for every chapter with no marks in it, so that the commonest case
- * of all hands the surface the same reference it had before and does not
- * re-set the type. */
+/** One array for every chapter with no marks, so the commonest case hands the
+ * surface the same reference it had before and does not re-set the type. */
 const NONE: Highlight[] = [];
 
 export function useChapter(
@@ -67,18 +48,12 @@ export function useChapter(
 ): ChapterState {
   const [all, setAll] = useState<Highlight[]>(NONE);
 
-  /* Everything the chapter is made of, as far as it has been prepared. At a
-   * boundary the reader has already crossed into, this is a lookup: the prose
-   * is there, the two coordinate tables are built, and neither the fetch nor
-   * the parse happens in the task that is turning the page. */
   const ready = ahead.peek(chapter);
   const html = ready?.html ?? "";
   const loading = !ready || (!ready.done && !ready.failed);
   const failed = ready?.failed ?? false;
 
-  /* The book's marks, fetched once for the book. Every chapter's list is cut
-   * from this one, and a chapter with none is given the same empty array every
-   * time. */
+  /* Fetched once for the book; every chapter's list is cut from this one. */
   useEffect(() => {
     if (!bookId) {
       setAll(NONE);
@@ -119,9 +94,8 @@ export function useChapter(
       .catch(() => undefined);
   }, []);
 
-  /* The wash changes under the reader's hand and then the engine is told, as
-   * a note is. Nothing about the passage moves: the engine's own set_ink is an
-   * update to that one column. */
+  /* The wash changes under the reader's hand and the engine is told after.
+   * Nothing about the passage moves. */
   const recolour = useCallback((id: string, ink: MarkerInk) => {
     setAll((current) => current.map((m) => (m.id === id ? { ...m, ink } : m)));
     void api()

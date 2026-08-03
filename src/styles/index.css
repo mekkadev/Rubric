@@ -1,18 +1,3 @@
-/* The library page inside the shell.
- *
- * The shell itself — the rail, the hero, the shelves and the cards — is in
- * shell.css. What is set here is the page that stands beside the rail: its
- * head, the block that takes a new book, and the typeset index, which is the
- * second way of looking at a library and the only one that survives two hundred
- * books.
- *
- * The index is unchanged in kind: a publisher's catalogue, lines of type
- * separated by hairlines, set in a column derived from the measure with the
- * outer margin left empty so a cover can appear there without moving anything.
- * Everything pressable in it comes from the control vocabulary
- * (src/components/ui.tsx) and is styled there; this file declares no boundary,
- * no radius and no state of its own. */
-
 .index {
   --gutter: calc(var(--baseline) * 2);
   --cover-width: calc(var(--baseline) * 11);
@@ -24,13 +9,10 @@
   overflow-x: hidden;
   padding: calc(var(--baseline) * 1.5) var(--gutter) var(--page-inset-bottom);
 
-  /* What the page reflows against. Not the window: the settings sheet takes a
-   * third of the page away without the window changing at all, and the hero
-   * has to answer to that. */
+  /* Queried by @container page in shell.css. A container, not a media query:
+   * an open sheet narrows this page without the window changing size. */
   container: page / inline-size;
 }
-
-/* ---- The head of the page ------------------------------------------------ */
 
 .index-head {
   display: flex;
@@ -40,7 +22,6 @@
   min-height: var(--control-height);
 }
 
-/* The count of books, and the control that chooses how they are shown. */
 .index-head__end {
   display: flex;
   align-items: center;
@@ -54,12 +35,6 @@
   color: var(--ink-muted);
 }
 
-/* ---- Adding a book ------------------------------------------------------- */
-
-/* On the shelves this stands at the foot, under its own heading: the reader who
- * is browsing covers is not adding a book, and the reader who is adding one
- * knows to look where the library ends. In the index it stands at the head, as
- * it always has. */
 .index-add {
   margin-top: calc(var(--baseline) * 3);
   max-width: 52rem;
@@ -69,9 +44,6 @@
   margin: 0;
 }
 
-/* The address, the button that takes it, and the file panel, on one line. The
- * line under the field — where a file may be dropped, what the panel is doing —
- * is the field's own hint and is always there, so nothing moves. */
 .import {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -80,9 +52,6 @@
   margin-top: var(--baseline);
 }
 
-/* Too narrow for the three of them abreast: the address takes the whole line
- * and the two controls stand under it, rather than the address being squeezed
- * to a field nothing can be read in. */
 @media (max-width: 62rem) {
   .import {
     display: flex;
@@ -94,19 +63,13 @@
   }
 }
 
-/* Books still arriving, above the shelves. */
 .index-arriving {
   margin-top: calc(var(--baseline) * 1.5);
   max-width: 52rem;
 }
 
-/* ---- The typeset index --------------------------------------------------- */
-
-/* The column the catalogue is set in, with an empty outer margin wide enough to
- * hold a cover: one board and a gutter, so the reveal has somewhere to happen.
- * The column itself is wide enough for a whole entry — a title of ordinary
- * length, its author, the three short columns of apparatus, and the control at
- * the end of the row. */
+/* Second column is empty margin: it holds .entry-cover, which is positioned
+ * into it. */
 .leaves {
   display: grid;
   grid-template-columns:
@@ -118,8 +81,6 @@
 .leaves > * {
   grid-column: 1;
 }
-
-/* ---- Narrowing, and order ------------------------------------------------ */
 
 .index-tools {
   display: flex;
@@ -137,8 +98,6 @@
   flex: 0 1 auto;
 }
 
-/* ---- The list ------------------------------------------------------------ */
-
 .index-list {
   list-style: none;
   margin: calc(var(--baseline) * 1.5) 0 0;
@@ -146,16 +105,11 @@
   border-top: 1px solid var(--rule);
 }
 
-/* An index has headings: the author, or the month a run of books arrived in. */
 .index-group {
   padding-block: calc(var(--baseline) * 1.5) calc(var(--baseline) * 0.5);
   border-bottom: 1px solid var(--rule);
 }
 
-/* A row fills its whole width under the pointer, and the fill is the column
- * itself: the type of an entry stands on the same left edge as the running head
- * above it and the hairlines around it, so the list is still a set of lines of
- * type and not a stack of boxes. */
 .entry .ui-row {
   padding-inline: 0;
 }
@@ -166,29 +120,21 @@
   font-size: var(--size-entry);
 }
 
-/* Chosen for removal: ink at reduced opacity, and it holds under the pointer so
- * that a reader dragging across a run can still see what they have. The
- * vermilion belongs to the reader's marks in a book, not to a state of this
- * list. */
 .entry[data-chosen] .ui-row,
 .entry[data-chosen] .ui-row[data-leads]:hover {
   background: var(--ink-faint);
 }
 
-/* Where the keyboard is. */
 .entry[data-current] .entry-title {
   text-decoration: underline;
   text-underline-offset: 0.18em;
   text-decoration-thickness: from-font;
 }
 
-/* A book still arriving, or one the engine refused. */
 .entry[data-muted] {
   color: var(--ink-muted);
 }
 
-/* The title and what stands beside it: the author, or — while a book is still
- * arriving — what is happening to it. */
 .entry-line {
   display: flex;
   align-items: baseline;
@@ -220,21 +166,15 @@
   font-style: italic;
 }
 
-/* The address an import was refused on can be long, and it is the one line on
- * this page that may break anywhere. */
 .entry .ui-row__note {
   overflow-wrap: anywhere;
 }
 
-/* What the engine said, word for word. Full ink, as an invalid field's line is:
- * no colour is spent on a refusal, because the one saturated colour in this
- * application belongs to the reader's own marks. */
 .entry-refusal {
   font-weight: 500;
   color: var(--ink);
 }
 
-/* What kind of book, how long it runs, how far in the reader has got. */
 .entry-marks {
   display: flex;
   align-items: baseline;
@@ -264,9 +204,8 @@
   min-width: 8ch;
 }
 
-/* The one object shadow the index has: a cover is a real board. It is drawn in
- * black rather than in ink, because on a dark stock the ink is nearly white and
- * a shadow made of it glows. */
+/* Shadow is literal black, not var(--ink): on a dark stock the ink is nearly
+ * white and a shadow mixed from it glows. */
 .entry-cover {
   position: absolute;
   top: calc(var(--baseline) * 0.5);
@@ -282,7 +221,6 @@
   z-index: 1;
 }
 
-/* No outer margin to hold it: the list is the whole page. */
 @media (max-width: 72rem) {
   .leaves {
     grid-template-columns: minmax(0, 1fr);
@@ -293,15 +231,11 @@
   }
 }
 
-/* Too narrow for three columns of furniture: the length is the first to go,
- * since the format and the place reached are the ones a reader scans for. */
 @media (max-width: 56rem) {
   .entry-length {
     display: none;
   }
 }
-
-/* ---- The foot of the list ------------------------------------------------ */
 
 .index-foot {
   display: flex;

@@ -1,10 +1,6 @@
-//! Plain text parsing.
-//!
-//! Detect the encoding, then infer structure: chapter headings, blank-line
-//! paragraph breaks, and the Project Gutenberg header and licence blocks,
-//! which should be trimmed.
-//!
-//! See the contract in [`super`] — it is binding, not advisory.
+//! Plain text parsing: detect the encoding, then infer structure — chapter
+//! headings, blank-line paragraph breaks, and the Project Gutenberg header and
+//! licence blocks, which are trimmed.
 
 use std::borrow::Cow;
 
@@ -15,9 +11,8 @@ use crate::{Error, Result};
 const FORMAT: &str = "Plain text";
 
 /// Longest line still read as display matter — a title, a line of verse —
-/// rather than as one line of a wrapped paragraph. Text files are wrapped
-/// somewhere between 60 and 75 columns, so nothing this short is a full line
-/// of prose.
+/// rather than one line of a wrapped paragraph. Text files wrap somewhere
+/// between 60 and 75 columns, so nothing this short is a full line of prose.
 const DISPLAY_WIDTH: usize = 50;
 
 /// Longest line that can be a heading.
@@ -29,13 +24,8 @@ const HEADING_LINES: usize = 3;
 /// Largest leading block that may be discarded as a title page.
 const FRONT_MATTER_CHARS: usize = 1200;
 
-/// Longest run of characters an underscore pair may emphasise.
 const EMPHASIS_SPAN: usize = 120;
 
-/// Parse a Plain text file into the normalised model.
-///
-/// `source_name` is the original filename or the last path segment of the URL;
-/// use it only as a fallback title.
 pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     let decoded = decode(bytes);
     let text = normalise(&decoded);
@@ -88,15 +78,12 @@ pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     })
 }
 
-/// Decode bytes that are meant to be text and carry no declared encoding.
-///
-/// Shared with the HTML and Markdown parsers, which arrive here once they have
-/// failed to find a declaration of their own.
+/// Decodes text carrying no declared encoding. Shared with the HTML and
+/// Markdown parsers when they find no declaration of their own.
 pub(crate) fn decode(bytes: &[u8]) -> String {
-    // chardetng deliberately does not consider UTF-16, and a file that is
-    // valid UTF-8 needs no guess at all: the detector is wanted only for the
-    // legacy single-byte encodings, and left to itself it will call a short
-    // ASCII file windows-1252.
+    // chardetng does not consider UTF-16, and left to itself it calls a short
+    // ASCII file windows-1252; it is wanted only for legacy single-byte
+    // encodings.
     let encoding = if bytes.starts_with(&[0xFF, 0xFE]) {
         encoding_rs::UTF_16LE
     } else if bytes.starts_with(&[0xFE, 0xFF]) {
@@ -131,9 +118,8 @@ fn normalise(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Blank-line separated runs of lines. Trailing whitespace is gone; leading
-/// whitespace survives, because indentation is the only structural mark a text
-/// file has.
+/// Blank-line separated runs of lines. Leading whitespace survives, because
+/// indentation is the only structural mark a text file has.
 fn blocks(text: &str) -> Vec<Vec<&str>> {
     let mut out = Vec::new();
     let mut current: Vec<&str> = Vec::new();
@@ -159,11 +145,9 @@ struct Heading {
     title: String,
 }
 
-/// Headings of the strongest kind the file uses.
-///
-/// A book sets its chapters one way. Mixing the kinds turns a title page or a
-/// shouted line of dialogue into a chapter, so the strongest kind present wins
-/// outright and the weaker candidates are read as ordinary text.
+/// Headings of the strongest kind the file uses. Mixing kinds would turn a
+/// title page or a shouted line of dialogue into a chapter, so weaker
+/// candidates are read as ordinary text.
 fn headings(blocks: &[Vec<&str>]) -> Vec<Heading> {
     let mut found: Vec<Heading> = blocks
         .iter()
@@ -223,11 +207,8 @@ fn heading_of(lines: &[&str]) -> Option<(u8, String)> {
     Some((tier, title))
 }
 
-/// What kind of heading a single line looks like, 1 being the strongest, or
-/// `None` for ordinary text.
-///
-/// Shared with the PDF parser: once it has put the lines of a page back into
-/// paragraphs it has exactly this question to answer.
+/// What kind of heading a line looks like, 1 being the strongest, or `None` for
+/// ordinary text. Shared with the PDF parser.
 pub(crate) fn heading_tier(line: &str) -> Option<u8> {
     let line = line.trim();
     if line.chars().count() > HEADING_WIDTH {
@@ -273,8 +254,7 @@ fn is_numeral(line: &str) -> bool {
     (core.len() <= 4 && core.chars().all(|c| c.is_ascii_digit())) || is_roman(core)
 }
 
-/// An upper-case line, which in a text file is how a heading is shouted when
-/// the typesetter had no other means.
+/// An upper-case line: how a text file shouts a heading.
 fn is_shouted(line: &str) -> bool {
     if line.chars().count() > 60 {
         return false;
@@ -479,9 +459,8 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// `_thus_` is how a text file has marked italics since the first Gutenberg
-/// etext. The pair must bracket a short run and sit outside a word, so
-/// snake_case in a technical book survives as written.
+/// `_thus_` is a text file's italics. The pair must bracket a short run and sit
+/// outside a word, so snake_case in a technical book survives as written.
 fn emphasise(text: &str) -> String {
     if !text.contains('_') {
         return text.to_string();
@@ -625,7 +604,7 @@ fn is_front_matter(blocks: &[Vec<&str>]) -> bool {
     length <= FRONT_MATTER_CHARS && blocks.iter().all(|b| !matches!(kind(b), Kind::Prose))
 }
 
-/// A title page names the book. Read it only when nothing better has.
+/// Only fills in metadata fields nothing better has already set.
 fn adopt_front_matter(blocks: &[Vec<&str>], meta: &mut BookMeta) {
     let lines: Vec<&str> = blocks.iter().flatten().map(|l| l.trim()).collect();
     if meta.title.is_empty() {

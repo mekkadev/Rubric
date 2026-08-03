@@ -1,29 +1,14 @@
-//! Getting the audiobook out.
+//! Getting the audiobook out, in two forms.
 //!
-//! The studio left a book in the library as one run of samples per chapter and
-//! a table of timings. That is the right shape for reading along and the wrong
-//! shape for everything else: a reader who wants their audiobook wants a file,
-//! on a disk, that some other program will play.
+//! **Chapters** is a directory: one uncompressed WAV per chapter, the cover,
+//! and an M3U naming them in order. Written entirely here.
 //!
-//! Two ways out, and they are different in kind rather than in quality.
+//! **M4B** is one file with chapter marks. The AAC encoding belongs to the
+//! shell, since the only encoder we may use is the one macOS ships; what
+//! belongs here is the [`Audiobook`] handed to it and, once it answers, the
+//! arithmetic that puts the chapter table inside the file it produced.
 //!
-//! **Chapters** is a directory: one WAV per chapter, the cover beside them, and
-//! an M3U that names them in order. Nothing is compressed and nothing is
-//! interpreted — it is the audio exactly as it was made, in the one container
-//! every program on every machine can open. It is written entirely here,
-//! because none of it needs anything a Mac has and another computer does not.
-//!
-//! **M4B** is one file with chapter marks in it, which is what an audiobook
-//! actually is to the applications that play them. That needs an AAC encoder,
-//! and the only one we may use is the one macOS ships, so the encoding belongs
-//! to the shell. What belongs here is everything either side of it: the
-//! [`Audiobook`] — the chapter table with its start times, the title, the
-//! authors, the cover — and, once the encoder has answered, the arithmetic that
-//! puts that table inside the file it produced. Byte work is testable work, and
-//! it is tested here rather than guessed at on a machine nobody can run.
-//!
-//! Character offsets, sample counts and seconds all mean here exactly what they
-//! mean everywhere else in the crate: an offset is a character of
+//! Units are the crate's own: an offset is a character of
 //! [`crate::sanitize::text_of`], a sample is one signed 16-bit mono sample, and
 //! a second is samples divided by the rate the book was joined at.
 
@@ -37,8 +22,6 @@ use crate::narrate::voice::Pcm;
 use crate::store::Library;
 use crate::{Error, Result};
 
-/* ---- What the reader asked for ------------------------------------------ */
-
 /// How an audiobook leaves the application. Mirrors `AudioExport` in
 /// `src/types.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -50,14 +33,8 @@ pub enum AudioExport {
     Chapters,
 }
 
-/* ---- The book, as an audiobook ------------------------------------------ */
-
-/// One chapter of the audiobook: where it begins in the whole run of audio and
-/// what it is called.
-///
 /// `start` and `seconds` are of the audiobook, not of the book: a chapter with
-/// no audio at all — a plate, a blank leaf — has no mark, because there is
-/// nothing for a mark to point at.
+/// no audio has no mark at all.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Mark {
     /// Which chapter of the book this is, so the audio can be fetched again.
@@ -76,8 +53,7 @@ pub struct Cover {
 }
 
 impl Cover {
-    /// What to call the file. Taken from the media type rather than from the
-    /// name the book used, which may be anything at all.
+    /// From the media type, not from the name the book used.
     pub fn extension(&self) -> String {
         let subtype = self
             .mime
@@ -100,9 +76,9 @@ impl Cover {
         }
     }
 
-    /// The type an MPEG-4 `covr` entry is tagged with, for the two formats a
-    /// cover is ever actually in. Anything else is not put in the file at all:
-    /// a cover declared JPEG and holding something else is worse than no cover.
+    /// The type an MPEG-4 `covr` entry is tagged with. Anything but JPEG and
+    /// PNG is left out: a cover declared JPEG holding something else is worse
+    /// than no cover.
     fn covr_kind(&self) -> Option<u32> {
         match self.mime.to_ascii_lowercase().as_str() {
             "image/jpeg" | "image/jpg" => Some(13),
@@ -112,21 +88,16 @@ impl Cover {
     }
 }
 
-/// A whole book as an audiobook: what was rendered, in order, with everything a
-/// container needs to describe it.
-///
-/// Holds no samples. Assembling this reads one small row per chapter, so the
-/// interface can be told how long the audiobook is without eight hours of audio
-/// coming off the disk to answer.
+/// Holds no samples: assembling it reads one small row per chapter, so the
+/// length of an audiobook can be answered without reading its audio.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Audiobook {
     pub book_id: String,
     pub title: String,
     pub authors: Vec<String>,
     pub language: Option<String>,
-    /// The rate the whole book was joined at. The studio renders a book at one
-    /// rate throughout, resampling a voice that answers at another, so this is
-    /// the rate of every chapter and not merely of the first.
+    /// The studio renders a book at one rate throughout, resampling a voice
+    /// that answers at another, so this is every chapter's rate.
     pub rate: u32,
     pub seconds: f64,
     pub marks: Vec<Mark>,
@@ -134,11 +105,8 @@ pub struct Audiobook {
 }
 
 impl Audiobook {
-    /// Everything known about `book_id` as an audiobook.
-    ///
-    /// A book with no audio yet is not an error here: it is an audiobook with
-    /// no marks and no seconds, which is the true answer and lets the caller
-    /// say so in its own words.
+    /// A book with no audio yet is not an error: it is an audiobook with no
+    /// marks and no seconds.
     pub fn of(library: &Library, book_id: &str) -> Result<Audiobook> {
         let manifest = library.manifest(book_id)?;
         let mut marks = Vec::new();
@@ -187,18 +155,14 @@ impl Audiobook {
         self.marks.is_empty()
     }
 
-    /// The authors as one line, which is what every audio container has room
-    /// for. Empty when the book names nobody.
+    /// One line, which is all an audio container has room for.
     pub fn by_line(&self) -> String {
         self.authors.join(", ")
     }
 
-    /// The chapter table as taggers and encoders read it: one line per chapter,
-    /// `HH:MM:SS.mmm` then the chapter's name.
-    ///
-    /// This is the same table that goes into the M4B, written out in the form a
-    /// person can also read. It is left beside a chapters export so nothing
-    /// about where the chapters fall is only inside a binary.
+    /// One line per chapter, `HH:MM:SS.mmm` then the name — the form taggers
+    /// and encoders read. The same table that goes into the M4B, left beside a
+    /// chapters export so it is not only inside a binary.
     pub fn chapter_table(&self) -> String {
         let mut out = String::new();
         for mark in &self.marks {
@@ -220,8 +184,7 @@ impl Audiobook {
     }
 }
 
-/// The chapter's own title, then the one the contents page gives it, then its
-/// number. A chapter with no name at all still needs a line in the list.
+/// The chapter's own title, else the contents page's, else its number.
 fn chapter_title(manifest: &crate::BookManifest, chapter: usize) -> String {
     let own = manifest
         .chapter_titles
@@ -251,7 +214,7 @@ fn in_contents(entries: &[crate::TocEntry], chapter: usize) -> Option<String> {
     None
 }
 
-/// A book with no title on it still has to be called something on disk.
+/// A book with no title still has to be called something on disk.
 fn named(title: &str) -> String {
     let trimmed = title.trim();
     if trimmed.is_empty() {
@@ -261,28 +224,21 @@ fn named(title: &str) -> String {
     }
 }
 
-/// The rate used when a stored chapter somehow carries none. Nothing should
-/// reach it; a container with a zero rate in its header is unplayable, so there
-/// is a number here rather than a division by zero later.
+/// For a stored chapter that carries no rate: a container with zero in its
+/// header is unplayable, so there is a number here rather than a later
+/// division by zero.
 const FALLBACK_RATE: u32 = 22_050;
 
-/* ---- WAV ---------------------------------------------------------------- */
-
-/// Bytes before the first sample in the files written here. Fixed, because the
-/// audio scheme in the shell serves byte ranges out of them and has to know
-/// where the samples start without parsing anything.
+/// Must stay fixed: the shell's audio scheme serves byte ranges out of these
+/// files and finds the first sample by arithmetic, without parsing.
 pub const WAV_HEADER_BYTES: usize = 44;
 
-/// The largest a WAV file may be: its sizes are unsigned 32-bit. Twenty-seven
-/// hours of mono at 22.05 kHz, so a book reaches it only if it is very long
-/// indeed — but a book that long must be refused rather than truncated.
+/// WAV sizes are unsigned 32-bit: twenty-seven hours of mono at 22.05 kHz. A
+/// book that long must be refused rather than truncated.
 pub const MAX_WAV_BYTES: u64 = u32::MAX as u64;
 
-/// The 44 bytes in front of `samples` signed 16-bit mono samples at `rate`.
-///
-/// Canonical RIFF/WAVE with one `fmt ` chunk and one `data` chunk, and no
-/// others: every player reads it, and its length never changes, which is what
-/// lets a range request be answered by arithmetic.
+/// Canonical RIFF/WAVE, one `fmt ` and one `data` chunk and no others, so the
+/// header length never changes and a range request is pure arithmetic.
 pub fn wav_header(samples: usize, rate: u32) -> [u8; WAV_HEADER_BYTES] {
     let rate = if rate == 0 { FALLBACK_RATE } else { rate };
     let data = (samples as u64 * 2).min(MAX_WAV_BYTES - WAV_HEADER_BYTES as u64) as u32;
@@ -322,17 +278,9 @@ pub fn samples_le(samples: &[i16]) -> Vec<u8> {
     out
 }
 
-/* ---- The chapters export ------------------------------------------------ */
-
-/// Write the whole audiobook into `into` as a directory of WAVs.
-///
-/// The directory is named after the book and holds one file per rendered
-/// chapter, numbered so they sort in reading order and named after the chapter
-/// itself; the cover, in the format it was stored in; an M3U that names every
-/// track in order with its length; and the chapter table as text, so where the
-/// chapters fall is written somewhere a person can read.
-///
-/// Answers the directory it made.
+/// Writes a directory named after the book: one numbered WAV per rendered
+/// chapter, the cover, an M3U, and the chapter table as text. Answers the
+/// directory it made.
 pub fn write_chapters(library: &Library, book: &Audiobook, into: &Path) -> Result<PathBuf> {
     if book.is_empty() {
         return Err(nothing_rendered());
@@ -369,10 +317,8 @@ pub fn write_chapters(library: &Library, book: &Audiobook, into: &Path) -> Resul
     Ok(dir)
 }
 
-/// One track's filename: its place in the book, then its name.
-///
 /// Numbered to the width the whole book needs, so a hundred-chapter book still
-/// sorts correctly in a file panel that sorts as text — which is all of them.
+/// sorts correctly in a file panel that sorts as text.
 fn track_name(place: usize, of: usize, title: &str) -> String {
     let width = of.to_string().len().max(2);
     format!(
@@ -383,15 +329,9 @@ fn track_name(place: usize, of: usize, title: &str) -> String {
     )
 }
 
-/* ---- The whole book as one file ----------------------------------------- */
-
-/// Write every chapter, in order, as one continuous WAV at `path`.
-///
-/// This is what an encoder is handed: chapter boundaries are carried by the
-/// [`Audiobook`]'s marks, not by the audio, so the file is one unbroken run.
-///
-/// One chapter is in memory at a time. A whole audiobook is gigabytes as
-/// samples and the machine writing it is also drawing a page.
+/// What the encoder is handed. Chapter boundaries are carried by the
+/// [`Audiobook`]'s marks, not by the audio, so the file is one unbroken run,
+/// and one chapter is in memory at a time.
 pub fn write_wav(library: &Library, book: &Audiobook, path: &Path) -> Result<()> {
     if book.is_empty() {
         return Err(nothing_rendered());
@@ -424,8 +364,8 @@ pub fn write_wav(library: &Library, book: &Audiobook, path: &Path) -> Result<()>
     Ok(())
 }
 
-/// A file is written beside its destination and moved into place, so a run that
-/// stops half way leaves no half a chapter looking like a whole one.
+/// Written beside its destination and moved into place, so a run that stops
+/// half way leaves no half file looking like a whole one.
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     let partial = path.with_extension("part");
     fs::write(&partial, bytes)?;
@@ -439,14 +379,8 @@ fn nothing_rendered() -> Error {
     ))
 }
 
-/* ---- Names and times ---------------------------------------------------- */
-
-/// A title as a filename: everything a file system or a file panel would take
-/// badly, taken out.
-///
-/// Deliberately conservative — a colon is legal in a Mac filename and is shown
-/// as a slash in the Finder, which is not what anybody meant by their chapter
-/// title.
+/// Deliberately conservative: a colon is legal in a Mac filename but the Finder
+/// shows it as a slash.
 pub fn safe_name(title: &str) -> String {
     let mut out = String::with_capacity(title.len());
     let mut spaced = false;
@@ -492,26 +426,16 @@ pub fn timestamp(seconds: f64) -> String {
     format!("{hours:02}:{minutes:02}:{secs:02}.{:03}", millis % 1_000)
 }
 
-/* ---- The M4B's chapter table, put into the file ------------------------- */
-
-/// Put the chapter marks, the tags and the cover art into an MPEG-4 file.
+/// Adds what `afconvert` does not write: a Nero chapter list, the title and
+/// authors, the cover, and the media kind that makes a player treat this as a
+/// book and remember the reader's place.
 ///
-/// The encoder that made `file` — `afconvert`, which is the only AAC encoder we
-/// may use — writes audio and nothing else. Everything that makes the result an
-/// audiobook rather than a long song is added here: a Nero chapter list, the
-/// title and the authors, the cover, and the media kind that tells a player
-/// this is a book and it should remember where the reader stopped.
+/// Answers `None` rather than a damaged file — an unfamiliar layout, an offset
+/// table that will not shift, a result that does not parse back — leaving the
+/// caller the encoder's own file, which plays without chapters.
 ///
-/// Answers `None` rather than a damaged file. Every step that could be wrong —
-/// an unfamiliar layout, an offset table that will not shift, a result that
-/// does not parse back — gives up, and the caller keeps the encoder's own file,
-/// which plays perfectly well without chapters. A corrupt audiobook is a worse
-/// outcome than an audiobook with no marks in it.
-///
-/// What this does not write is a QuickTime chapter *track*, which is the form
-/// Apple's own players read and which needs a second track muxed into the media
-/// data. `chpl` is what ffmpeg, VLC, and the audiobook players people actually
-/// use read.
+/// Writes `chpl`, not a QuickTime chapter *track*: the track form needs a
+/// second track muxed into the media data.
 pub fn tagged_m4b(file: &[u8], book: &Audiobook) -> Option<Vec<u8>> {
     let top = atoms(file, 0, file.len())?;
     let moov = top.iter().find(|atom| &atom.kind == b"moov")?;
@@ -537,11 +461,9 @@ pub fn tagged_m4b(file: &[u8], book: &Audiobook) -> Option<Vec<u8>> {
     out.extend_from_slice(&rebuilt);
     out.extend_from_slice(&file[moov.end..]);
 
-    // Chunk offsets are absolute positions in the file. Everything that sat at
-    // or after the old `moov` has just moved by `delta`; everything before it
-    // has not. Nothing points inside `moov` itself, so the one comparison
-    // covers both layouts — the encoder may put the index before the audio or
-    // after it, and both are ordinary.
+    // Chunk offsets are absolute file positions: everything at or after the
+    // old `moov` moved by `delta` and everything before it did not. Nothing
+    // points inside `moov`, so one comparison covers both layouts.
     if delta != 0
         && !shift_offsets(
             &mut out,
@@ -554,16 +476,16 @@ pub fn tagged_m4b(file: &[u8], book: &Audiobook) -> Option<Vec<u8>> {
         return None;
     }
 
-    // Read back what was written. An MPEG-4 file whose atoms no longer tile it
-    // exactly is not one we are willing to hand to a reader.
+    // An MPEG-4 file whose atoms no longer tile it exactly is not one we will
+    // hand to a reader.
     let written = atoms(&out, 0, out.len())?;
     let check = written.iter().find(|atom| &atom.kind == b"moov")?;
     atoms(&out, check.body, check.end)?;
     Some(out)
 }
 
-/// One atom, as a span of the file. `body` is the first byte after the header,
-/// which is eight bytes normally and sixteen for the 64-bit form.
+/// `body` is the first byte after the header: eight bytes, or sixteen for the
+/// 64-bit form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Atom {
     kind: [u8; 4],
@@ -573,10 +495,8 @@ struct Atom {
 }
 
 /// The atoms between `from` and `to`, which must tile that span exactly.
-///
-/// `None` for anything that does not: a truncated file, a size that runs past
-/// its parent, trailing bytes that belong to no atom. Every one of those is a
-/// file we decline to rewrite.
+/// `None` for a truncated file, a size running past its parent, or trailing
+/// bytes belonging to no atom.
 fn atoms(bytes: &[u8], from: usize, to: usize) -> Option<Vec<Atom>> {
     let mut at = from;
     let mut out = Vec::new();
@@ -610,14 +530,13 @@ fn atoms(bytes: &[u8], from: usize, to: usize) -> Option<Vec<Atom>> {
     (at == to).then_some(out)
 }
 
-/// Atoms that hold other atoms and may hold a chunk offset table under them.
-/// `meta` is deliberately absent: it carries four bytes of its own before its
-/// children, and nothing we need to shift is inside one.
+/// Containers that may hold a chunk offset table. `meta` is deliberately
+/// absent: it carries four bytes of its own before its children, and nothing
+/// that needs shifting is inside one.
 const CONTAINERS: &[&[u8; 4]] = &[b"moov", b"trak", b"mdia", b"minf", b"stbl", b"edts"];
 
-/// Add `delta` to every chunk offset at or after `floor`, in the atoms between
-/// `from` and `to`. False if any table is malformed or any offset would leave
-/// the range its field can hold, in which case nothing may be written.
+/// False if any table is malformed or an offset would leave the range its field
+/// can hold, in which case nothing may be written.
 fn shift_offsets(bytes: &mut [u8], from: usize, to: usize, floor: u64, delta: i64) -> bool {
     let Some(children) = atoms(bytes, from, to) else {
         return false;
@@ -638,8 +557,8 @@ fn shift_offsets(bytes: &mut [u8], from: usize, to: usize, floor: u64, delta: i6
     true
 }
 
-/// One `stco` or `co64` table shifted. `width` is four bytes per entry or
-/// eight, which is the only difference between the two atoms.
+/// `width` is four bytes per entry or eight, the only difference between
+/// `stco` and `co64`.
 fn shift_table(bytes: &mut [u8], atom: Atom, width: usize, floor: u64, delta: i64) -> bool {
     let Some(head) = atom.body.checked_add(8) else {
         return false;
@@ -703,9 +622,8 @@ fn wrap(kind: &[u8; 4], payload: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The `udta` that goes into `moov`: whatever the encoder already put there,
-/// less the two things we are about to write, plus the chapter list and the
-/// tags.
+/// Whatever the encoder put in `udta`, less the two atoms rewritten here, plus
+/// the chapter list and the tags.
 fn user_data(held: Option<&[u8]>, book: &Audiobook) -> Option<Vec<u8>> {
     let mut payload = Vec::new();
     if let Some(bytes) = held {
@@ -723,16 +641,15 @@ fn user_data(held: Option<&[u8]>, book: &Audiobook) -> Option<Vec<u8>> {
 /// One hundred nanoseconds is the unit a `chpl` start time is written in.
 const CHPL_TICKS: f64 = 10_000_000.0;
 
-/// The Nero chapter list: version one, then one entry per chapter holding where
-/// it starts and what it is called.
+/// Nero chapter list: version one, then one entry per chapter.
 fn chapter_list(book: &Audiobook) -> Option<Vec<u8>> {
     let mut payload = vec![1u8, 0, 0, 0, 0];
     payload.extend_from_slice(&u32::try_from(book.marks.len()).ok()?.to_be_bytes());
     for mark in &book.marks {
         let at = (mark.start.max(0.0) * CHPL_TICKS).round() as u64;
         payload.extend_from_slice(&at.to_be_bytes());
-        // The title is a counted string, so it is one byte long at most 255,
-        // cut on a character boundary rather than through one.
+        // A counted string with a one-byte length, so at most 255 bytes, cut
+        // on a character boundary.
         let mut title = String::new();
         for ch in mark.title.chars() {
             if title.len() + ch.len_utf8() > 255 {
@@ -746,8 +663,7 @@ fn chapter_list(book: &Audiobook) -> Option<Vec<u8>> {
     wrap(b"chpl", &payload)
 }
 
-/// The iTunes-style `meta` atom: a handler that says what kind of metadata this
-/// is, and the list itself.
+/// The iTunes-style `meta` atom: a handler, then the list itself.
 fn metadata(book: &Audiobook) -> Option<Vec<u8>> {
     let mut items = Vec::new();
     items.extend(text_item(b"\xa9nam", &book.title)?);
@@ -762,8 +678,8 @@ fn metadata(book: &Audiobook) -> Option<Vec<u8>> {
             items.extend(wrap(b"covr", &data(kind, &cover.data)?)?);
         }
     }
-    // Media kind 2 is Audiobook, which is what makes a player keep the reader's
-    // place in it and file it with the books rather than with the music.
+    // Media kind 2 is Audiobook: a player keeps the reader's place in it and
+    // files it with the books.
     items.extend(wrap(b"stik", &data(21, &[2u8])?)?);
 
     let mut payload = vec![0u8; 4];
@@ -772,8 +688,7 @@ fn metadata(book: &Audiobook) -> Option<Vec<u8>> {
     wrap(b"meta", &payload)
 }
 
-/// The handler atom every iTunes-style `meta` begins with: metadata of the
-/// `mdir` kind, written by `appl`, with an empty name.
+/// Metadata of the `mdir` kind, written by `appl`, with an empty name.
 const HDLR: &[u8] = &[
     0x00, 0x00, 0x00, 0x21, b'h', b'd', b'l', b'r', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     b'm', b'd', b'i', b'r', b'a', b'p', b'p', b'l', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -839,8 +754,7 @@ mod tests {
         }
     }
 
-    /// A library holding one narrated book: three chapters, the middle one a
-    /// plate with no audio at all.
+    /// Three chapters, the middle one a plate with no audio at all.
     fn narrated() -> (Library, String) {
         let parsed = book(vec![
             ("The Landing", "<p>Just the place for a Snark!</p>"),
@@ -1086,18 +1000,13 @@ mod tests {
         );
     }
 
-    /* ---- The MPEG-4 side ------------------------------------------------ */
-
     fn atom_of(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
         wrap(kind, payload).expect("an atom")
     }
 
-    /// A file shaped like the encoder's: a brand, an index, and the audio.
-    /// `index_first` puts `moov` in front of `mdat`, which is the layout where
-    /// every chunk offset has to move when the index grows.
-    ///
-    /// Answers the file and the two chunk offsets it holds, which address the
-    /// first byte of the audio and a byte half way through it.
+    /// A brand, an index and the audio. `index_first` puts `moov` before
+    /// `mdat`, the layout where every chunk offset moves when the index grows.
+    /// Answers the file and its two chunk offsets.
     fn mpeg4(index_first: bool, audio: &[u8]) -> (Vec<u8>, Vec<u32>) {
         let mut table = vec![0u8, 0, 0, 0];
         table.extend_from_slice(&2u32.to_be_bytes());
@@ -1136,8 +1045,8 @@ mod tests {
         (file, offsets)
     }
 
-    /// Where an atom of this kind starts, searched flatly. Only sound because
-    /// the fixtures here hold one of each.
+    /// Searched flatly, which is only sound because the fixtures hold one of
+    /// each.
     fn find(bytes: &[u8], kind: &[u8; 4]) -> Option<usize> {
         bytes
             .windows(4)

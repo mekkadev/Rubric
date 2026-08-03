@@ -1,49 +1,41 @@
 #!/usr/bin/env python3
 """Build the Russian stress dictionary the narrator reads from.
 
-Russian stress is lexical: nothing in the spelling of a word says where it
-falls, and everything about how the word sounds follows from it, because vowel
-reduction is driven by stress. Without a dictionary a synthesiser gives every
-vowel its full value and marks no stress at all, which is the difference
-between a reader and a metronome. So the dictionary is not an optimisation, it
-is the feature.
+Russian stress is lexical and drives vowel reduction, so a synthesiser cannot
+get it from the spelling. This builds the lookup table it uses instead.
 
     python3 tools/stress.py                  # fetch, build, write the blob
     python3 tools/stress.py --from ru.jsonl  # build from a copy already here
     python3 tools/stress.py --keep ru.jsonl  # and save the download for next time
 
-The output is `core/src/narrate/stress.bin`, which `core/src/narrate/stress.rs`
-includes with `include_bytes!`. Regenerate it only when the source changes; the
-blob is committed, because a build must not depend on a download.
+Needs nothing but the standard library. The output is
+`core/src/narrate/stress.bin`, which `core/src/narrate/stress.rs` includes with
+`include_bytes!`. The blob is committed, so a build does not depend on a
+download; rerun only when the source changes.
 
-# The source, and the licence
+# Source and licence
 
-The words and their stress marks come from the **English Wiktionary**, taken
-from the machine-readable extraction that Tatu Ylonen's `wiktextract` publishes
-at <https://kaikki.org/dictionary/Russian/>. English Wiktionary's Russian
-entries carry the stress on the headword and on every form of every inflection
-table, which is what makes this worth doing: one lemma yields its whole
-paradigm already accented, so `собака` arrives as `соба́ка, соба́ки, соба́к,
-соба́ке, соба́кам…` rather than as a single citation form that a reader almost
-never meets.
+The words and their stress marks come from the English Wiktionary, via the
+machine-readable extraction `wiktextract` publishes at
+<https://kaikki.org/dictionary/Russian/>. Its Russian entries carry the stress
+on the headword and on every form of every inflection table, so one lemma
+yields its whole paradigm already accented.
 
-**Licence: Creative Commons Attribution-ShareAlike (and GFDL 1.3), which is the
-licence of all English Wiktionary text.** Redistribution is permitted with
-attribution and under the same terms, so the generated `stress.bin` — and only
-that file, not the rest of Rubric — is CC BY-SA, attributed to Wiktionary and
-its contributors. `wiktextract` itself is MIT and is the tool, not the data.
-Nothing here ships data whose licence is unknown.
+Licence: Creative Commons Attribution-ShareAlike and GFDL 1.3, the licence of
+all English Wiktionary text. The generated `stress.bin` — that file alone, not
+the rest of Rubric — is therefore CC BY-SA, attributed to Wiktionary and its
+contributors. `wiktextract` itself is MIT, and is the tool rather than the data.
 
-# What is kept, and what is thrown away
+# What is kept
 
-Only forms that carry an acute accent survive; a form written without one says
-nothing about stress and is not evidence of anything. Beyond that:
+Only forms carrying an acute accent; a form written without one says nothing
+about stress. Beyond that:
 
 * forms tagged obsolete, archaic, dated, dialectal, rare, pre-reform or
-  alternative are dropped — a reader meets the modern spelling;
-* forms with `ё` are dropped, because `ё` is always stressed and the narrator
-  already knows that: storing them would be paying for a rule twice;
-* one-syllable words are dropped for the same reason — there is no choice to
+  alternative are dropped;
+* forms with `ё` are dropped: `ё` is always stressed and the narrator applies
+  that rule itself;
+* one-syllable words are dropped, for the same reason — there is no choice to
   record;
 * anything that is not a single run of Cyrillic letters is dropped: a
   transliteration, a phrase, a hyphenated compound. The narrator reads a
@@ -60,14 +52,11 @@ to, and the narrator resolves them in this order:
    a noun after a preposition, a verb after a subject pronoun;
 2. otherwise the commoner reading, which is the first in the list.
 
-Which reading is commoner is not something this source can answer: Wiktionary
-has no frequency information, and counting how many inflected forms happen to
-attest a reading is not frequency, it is paradigm size. So `COMMONER` below is
-a short hand-written table for the homographs a Russian book actually contains,
-chosen for literary prose, and everything not in it falls back to attestation
-count with ties broken towards the earlier stress. That is a guess, and it is
-labelled as one; it is also only ever wrong about *which* of two real words was
-meant, never about how Russian works.
+Wiktionary carries no frequency information, and counting inflected forms
+measures paradigm size rather than frequency. So `COMMONER` below is a short
+hand-written table covering the homographs common in literary prose, and
+everything outside it falls back to attestation count, ties broken towards the
+earlier stress.
 
 # The format
 
@@ -160,12 +149,10 @@ SKIP = {
     "error-unrecognized-form",
 }
 
-# The homographs a Russian book actually contains, and which reading to take
-# when the sentence around them does not settle it. The value is the stressed
-# vowel counted from zero, the same as everything else in the file.
-#
-# Hand-written, and stated as hand-written: see the note on frequency above.
-# The choices are for literary prose, which is what this application reads.
+# Homographs common in a Russian book, and which reading to take when the
+# sentence around them does not settle it. The value is the stressed vowel
+# counted from zero, the same as everything else in the file. Hand-written, and
+# chosen for literary prose; see the note on frequency in the module docstring.
 COMMONER = {
     "атлас": 0,  # а́тлас, the book of maps, before the fabric
     "большая": 1,  # больша́я, the size, not the comparative
@@ -344,7 +331,7 @@ def build(source: Path, out: Path) -> None:
         if readings is None:
             print(f"  warning: {word} is not in the source at all")
         elif readings[0][0] != COMMONER[word]:
-            print(f"  warning: {word} did not take the reading it was given")
+            print(f"  warning: {word} did not take the reading COMMONER names")
 
 
 def main() -> int:

@@ -1,19 +1,12 @@
-/* The line of furniture that shows while the book is being read aloud.
- *
- * It exists only while a voice is speaking, and it says only what a reader
- * needs while listening: where the voice has got to, and the four things they
- * might want to do about it. No transport, no waveform, no icons — the
- * antecedent is the line of directions at the foot of a page of music, not a
- * media player. */
+/* The line of directions shown while the live system voice is reading aloud.
+ * It exists only while a voice is speaking. */
 
 import { useLang } from "../hooks/useLang";
 import type { SpeechState } from "../hooks/useSpeech";
 import { Button, Stepper } from "./ui";
 import "../styles/speech.css";
 
-/** Characters of the sentence the line carries before it trails off. Enough
- * for the reader to see which sentence is being spoken, not enough to read
- * instead of listening. */
+/** Characters of the sentence the line carries before it trails off. */
 const OPENING = 64;
 
 export interface SpeechProps {
@@ -22,17 +15,15 @@ export interface SpeechProps {
   lang?: string | null;
 }
 
-/** What the hook lets the pace be, and by how much. It clamps to the same
- * figures itself; they are stated here so the two ends of the stepper can go
- * muted at the ends of the range rather than press to no effect. */
+/** Mirrors the range useSpeech clamps to; stated here so the stepper's ends go
+ * muted rather than pressing to no effect. Keep the two equal. */
 const RATE = { min: 120, max: 320, step: 10 };
 
 export function Speech({ speech, lang = null }: SpeechProps) {
   const { t } = useLang();
   if (!speech.speaking) return null;
 
-  /* The hook offers one step at a time, so a value asked for further away is
-   * walked to. The clamping stays in useSpeech, which owns the range. */
+  /* The hook offers one step at a time, so a value further off is walked to. */
   const setRate = (next: number) => {
     const steps = Math.round((next - speech.rate) / RATE.step);
     for (let i = 0; i < Math.abs(steps); i += 1) {

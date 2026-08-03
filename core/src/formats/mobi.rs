@@ -1,19 +1,11 @@
-//! Mobipocket parsing.
+//! Mobipocket parsing. PalmDB container: MOBI 6 is PalmDOC LZ77 over HTML,
+//! KF8/AZW3 carries a second EPUB-like section. DRM-protected files must fail
+//! with `Error::Drm`, never with a parse error.
 //!
-//! PalmDB container. MOBI 6 is PalmDOC LZ77 over HTML; KF8/AZW3 carries a
-//! second, EPUB-like section. DRM-protected files must fail with `Error::Drm`,
-//! never with a parse error.
-//!
-//! How far KF8 goes here: the section is located, its headers and EXTH are
-//! read, its text is decompressed, and flow 0 — the concatenated XHTML — is
-//! split on `<html>` boundaries into chapters. The SKEL and fragment indices
-//! that say how to fold each chunk back into its skeleton are *not* read, so
-//! the prose arrives in reading order but the element nesting is the raw
-//! storage order rather than the publisher's. Cross-part links are dropped.
-//! When any of that fails and the file also carries a MOBI 6 section, that
-//! section is parsed instead.
-//!
-//! See the contract in [`super`] — it is binding, not advisory.
+//! KF8 support stops short of the SKEL and fragment indices, so prose arrives
+//! in reading order but element nesting is raw storage order, and cross-part
+//! links are dropped. If that fails and the file also carries a MOBI 6 section,
+//! that section is parsed instead.
 
 use std::collections::HashMap;
 
@@ -39,10 +31,6 @@ const BREAK: &str = "\u{0}\u{1}break\u{1}\u{0}";
 /// not a division of the book; it joins the piece before it.
 const MIN_CHAPTER: usize = 32;
 
-/// Parse a Mobipocket file into the normalised model.
-///
-/// `source_name` is the original filename or the last path segment of the URL;
-/// use it only as a fallback title.
 pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     let palm = Palm::open(bytes)?;
     let record0 = palm
@@ -164,8 +152,6 @@ fn finish(
     }
 }
 
-// ── the container ────────────────────────────────────────────────────────────
-
 struct Palm<'a> {
     bytes: &'a [u8],
     /// Record starts, plus a final sentinel at the end of the file.
@@ -207,8 +193,6 @@ impl<'a> Palm<'a> {
         self.bytes.get(start..end)
     }
 }
-
-// ── record 0 ─────────────────────────────────────────────────────────────────
 
 struct Header {
     compression: u16,
@@ -430,8 +414,6 @@ fn read_exth(record0: &[u8], at: usize) -> Vec<(u32, Vec<u8>)> {
     out
 }
 
-// ── compression ──────────────────────────────────────────────────────────────
-
 /// PalmDOC LZ77. Appends to `out`, stopping once this record has contributed
 /// `limit` bytes.
 fn unpack_lz77(input: &[u8], out: &mut Vec<u8>, limit: usize) {
@@ -492,11 +474,8 @@ fn trailing_size(data: &[u8]) -> usize {
     result
 }
 
-// ── KF8 ──────────────────────────────────────────────────────────────────────
-
-/// Record index where the KF8 half of a dual-format file starts. EXTH 121
-/// names either the `BOUNDARY` marker or the section itself depending on who
-/// wrote the file, so both readings are offered and the one that lands on a
+/// EXTH 121 names either the `BOUNDARY` marker or the section itself depending
+/// on who wrote the file, so both readings are tried and the one landing on a
 /// MOBI header wins.
 fn kf8_boundary(palm: &Palm, head: &Header) -> Option<usize> {
     let mut candidates = Vec::new();
@@ -576,8 +555,6 @@ fn base32(token: &str) -> Option<u32> {
     Some(value)
 }
 
-// ── images ───────────────────────────────────────────────────────────────────
-
 #[derive(Default)]
 struct Images {
     resources: Vec<Resource>,
@@ -621,8 +598,8 @@ impl Images {
     }
 }
 
-/// Resource records hold art, fonts and a handful of index markers, none of
-/// them labelled. The magic bytes are the only description there is.
+/// Resource records hold art, fonts and index markers, none of them labelled;
+/// the magic bytes are the only description there is.
 fn image_kind(data: &[u8]) -> Option<(&'static str, &'static str)> {
     if data.len() < 12 {
         return None;
@@ -647,8 +624,6 @@ fn image_kind(data: &[u8]) -> Option<(&'static str, &'static str)> {
     }
     None
 }
-
-// ── the text ─────────────────────────────────────────────────────────────────
 
 /// MOBI 6 links are byte offsets into the raw text, so every referenced offset
 /// gets an anchor before the bytes are decoded and split.
@@ -726,24 +701,22 @@ fn anchor_position(raw: &[u8], at: usize) -> Option<usize> {
     find(&raw[at..limit], b"<").map(|offset| at + offset)
 }
 
-/// Elements dropped with their contents. A text record holds a whole
-/// document, and the sanitiser cleans fragments, so the shell has to come off
-/// before it: `<head>` reaching the reading page as markup is the difference
-/// between a chapter and a chapter with the word "ignored" in front of it.
+/// Dropped with their contents. A text record holds a whole document and the
+/// sanitiser cleans fragments, so the shell must come off first or `<head>`
+/// reaches the reading page as prose.
 #[rustfmt::skip]
 const DROPPED: [&str; 8] = [
     "head", "title", "script", "style", "guide", "reference", "svg", "form",
 ];
 
-/// Elements whose tags go but whose contents stay.
+/// Tags go, contents stay.
 #[rustfmt::skip]
 const UNWRAPPED: [&str; 5] = ["html", "body", "mbp:frameset", "mbp:section", "mbp:slave-frameset"];
 
-/// Take the document shell off, and — for MOBI 6, where `images` is given —
-/// turn its own attributes into the model's vocabulary: `recindex` into a
-/// resource reference, `filepos` into a fragment, `<mbp:pagebreak>` into a
-/// mark the splitter can find. Everything else is copied through untouched so
-/// entities and prose survive byte for byte.
+/// Takes the document shell off and, for MOBI 6 (where `images` is given),
+/// rewrites `recindex` into a resource reference, `filepos` into a fragment and
+/// `<mbp:pagebreak>` into [`PAGEBREAK`]. Everything else is copied through
+/// untouched, so entities and prose survive byte for byte.
 fn rewrite(text: &str, images: Option<&Images>) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -921,8 +894,6 @@ fn attr(tag: &str, name: &str) -> Option<String> {
     None
 }
 
-// ── splitting ────────────────────────────────────────────────────────────────
-
 /// Byte offsets of every occurrence of `mark`, which is removed from the
 /// output pieces.
 fn marks(text: &str, mark: &str) -> Vec<Cut> {
@@ -1096,8 +1067,6 @@ fn first_heading(html: &str) -> Option<String> {
     (!title.is_empty()).then_some(title)
 }
 
-// ── metadata ─────────────────────────────────────────────────────────────────
-
 fn metadata(head: &Header, source_name: &str) -> BookMeta {
     let title = head
         .exth_str(503)
@@ -1134,10 +1103,8 @@ fn metadata(head: &Header, source_name: &str) -> BookMeta {
     }
 }
 
-/// The MOBI locale field holds a Windows locale identifier. Only its primary
-/// language matters here: the dialect would narrow `en` to `en-GB`, and
-/// hyphenation does not care. An identifier not in this list yields nothing
-/// rather than a guess.
+/// A Windows locale identifier. Only the primary language is used; an
+/// identifier not listed yields nothing rather than a guess.
 fn language_of(locale: u32) -> Option<String> {
     let code = match locale & 0xFF {
         0x01 => "ar",
@@ -1207,8 +1174,6 @@ fn language_of(locale: u32) -> Option<String> {
     Some(code.to_string())
 }
 
-// ── bytes and text ───────────────────────────────────────────────────────────
-
 fn be_u16(bytes: &[u8], at: usize) -> Option<u16> {
     let field: [u8; 2] = bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
     Some(u16::from_be_bytes(field))
@@ -1258,8 +1223,6 @@ fn collapse(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A PalmDB file assembled record by record, so nothing here depends on a
-    /// binary we did not lay out ourselves.
     fn palm(records: &[Vec<u8>]) -> Vec<u8> {
         let count = records.len();
         let table = 78 + count * 8;
@@ -1389,8 +1352,8 @@ mod tests {
         palm(&records)
     }
 
-    /// A greedy PalmDOC LZ77 packer, written here so the decompressor is
-    /// tested against something other than itself.
+    /// A greedy PalmDOC LZ77 packer, so the decompressor is tested against
+    /// something other than itself.
     fn pack_lz77(input: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut i = 0usize;
@@ -1704,8 +1667,6 @@ mod tests {
         assert!(html.contains("out"), "the anchor text stays");
     }
 
-    // ── AZW3 / KF8 ──────────────────────────────────────────────────────────
-
     fn kf8_part(title: &str) -> String {
         format!(
             "<html><head><title>{title}</title></head><body><h1>{title}</h1>{PROSE}</body></html>"
@@ -1811,8 +1772,6 @@ mod tests {
         bytes[kf8_record + 12..kf8_record + 14].copy_from_slice(&1u16.to_be_bytes());
         assert!(matches!(parse(&bytes, "locked.azw3"), Err(Error::Drm)));
     }
-
-    // ── malformed input ─────────────────────────────────────────────────────
 
     #[test]
     fn truncated_and_nonsense_files_return_errors_rather_than_panicking() {

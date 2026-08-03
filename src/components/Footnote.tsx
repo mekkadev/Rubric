@@ -1,14 +1,6 @@
-/* Footnotes, and the resolver that finds them.
- *
- * The parsers rewrite every internal link as `res:<chapter-id>#anchor`. A click
- * on one must not navigate: the target's text is fetched, taken apart here, and
- * set in the outer margin beside the line that called it — which is where a
- * printed book has always put it, and better than the popover other readers
- * show.
- *
- * When the window is too narrow to carry an outer margin the note falls to a
- * band of type at the foot of the page, above the folio. That is the component
- * below. It is a page, not a card: paper, one hairline, no shadow. */
+/* Footnotes, and the resolver that finds them. The parsers rewrite every
+ * internal link as `res:<chapter-id>#anchor`; a click on one must not navigate,
+ * so the target's text is fetched and taken apart here. */
 
 import { useEffect } from "react";
 import { useLang } from "../hooks/useLang";
@@ -115,10 +107,8 @@ export function forgetNotes(cache: NoteCache = shared, chapter?: string | null):
   else cache.delete(chapter ?? HERE);
 }
 
-/* ---- Resolution -------------------------------------------------------- */
-
 /** Elements that can hold a note. Anything else the anchor sits on is a mark
- * standing in front of the note rather than the note itself. */
+ * in front of the note rather than the note itself. */
 const BLOCK = new Set([
   "ARTICLE",
   "ASIDE",
@@ -140,8 +130,8 @@ const BACK = /^(back|return|↑|↩|⏎|\^|\*|†|‡|§|¶|\[?\d{1,4}\]?)$/i;
 /** How many blocks after a bare anchor are taken to be the note. */
 const FOLLOWING = 3;
 
-/** A note longer than this is not a note: the reference landed on a wrapper
- * around half a chapter, and the margin cannot hold it. */
+/** Past this the reference landed on a wrapper around half a chapter, not on a
+ * note. */
 const LONGEST = 1_200;
 
 function noteIn(html: string, anchor: string): string | null {
@@ -178,8 +168,8 @@ function blockFor(target: Element): Element {
 
 function textOf(block: Element): string {
   const copy = block.cloneNode(true) as Element;
-  // A note nearly always carries a link back to the call. It is apparatus, not
-  // the note, and in the margin it would read as part of the sentence.
+  // The link back to the call is apparatus, not the note; in the margin it
+  // would read as part of the sentence.
   for (const link of Array.from(copy.querySelectorAll("a[href]"))) {
     const href = link.getAttribute("href") ?? "";
     if (!href.startsWith("#") && !href.startsWith("res:")) continue;
@@ -225,8 +215,6 @@ function clean(raw: string, anchor: string): string | null {
   return text || null;
 }
 
-/* ---- The narrow window ------------------------------------------------- */
-
 interface Props {
   /** The note to set, or null when none is open. */
   note: ResolvedNote | null;
@@ -250,7 +238,7 @@ export function Footnote({ note, onDismiss }: Props) {
   if (!note) return null;
 
   return (
-    // The reading view turns the page when the outer thirds are clicked, and it
+    // The reading view turns the page on a click in its outer thirds and
     // listens on the document; a click inside the note is not a turn.
     <aside className="footnote" onPointerUp={(event) => event.stopPropagation()}>
       <p className="footnote__text">

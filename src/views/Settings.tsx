@@ -1,28 +1,6 @@
-/* The settings, as a sheet laid on the page.
- *
- * A type founder sold his faces by printing a specimen sheet: a block of the
- * face, its name beneath, and a paragraph of real prose so a printer could see
- * what he was buying before he bought it. That is still what this is — but it
- * is no longer a place you go to. It is a sheet laid over the page you are
- * reading, covering part of the window and leaving the rest of the book in
- * view, because what is being set is the setting of that page. Change the size
- * and the book behind changes with it.
- *
- * The five groups are chips across the head. The proof under them is the
- * reader's own current page where there is one and the fixture prose where
- * there is not. Everything below is a line of type — the name of a setting at
- * the left, and at the right the control that sets it.
- *
- * That last part is what changed. For three versions the value at the right was
- * a word: "two pages", "19 point", "in the outer margin", in ink against muted
- * ink, and the reader was expected to work out that the word could be pressed,
- * dragged and stepped through. It could not be worked out. DESIGN §6b is the
- * answer, and every value on this sheet is now a Stepper, a Toggle or a Choice
- * from components/ui.tsx — a boundary, four states, and nothing under two and a
- * half baselines. Only the specimens keep a shape of their own, because a paper
- * stock cannot be named in a chip.
- *
- * Every value goes through the shell, which persists it. */
+/* The settings, as a sheet laid over the page being read: what is being set is
+ * the setting of that page, so the page stays. Every value goes through the
+ * shell, which persists it. */
 
 import {
   useCallback,
@@ -55,36 +33,25 @@ import {
 } from "../types";
 import "../styles/settings.css";
 
-/* The proof, the specimen block and the specimen line are prose, and prose is
- * in the catalogue: `settings.proof.*`, `settings.specimen.*`,
- * `settings.faceLine.*`. A specimen sheet is set in a language to show what
- * that language looks like at a measure and a leading, so a translation should
- * carry prose of its own rather than this transliterated.
- *
- * The English is Melville, Moby-Dick, 1851, out of copyright. It is the proof
- * only when no book is open; a reader with a book in hand is shown their own
- * page instead. */
+/* The proof, the specimen block and the specimen line are prose and live in the
+ * catalogue (`settings.proof.*`, `settings.specimen.*`, `settings.faceLine.*`):
+ * a translation should carry prose of its own rather than this transliterated.
+ * The English is Melville, Moby-Dick, 1851, out of copyright. */
 
 /** Which of a specimen block's three lines carries the reader's mark. */
 const SPECIMEN_MARKED = 1;
 
-/* An utterance's `rate` is a multiple of the voice's own pace, and every macOS
- * voice speaks at about this many words a minute at 1. */
+/* An utterance's `rate` is a multiple of the voice's own pace, and a macOS voice
+ * speaks at about this many words a minute at 1. */
 const PLAIN_RATE = 200;
 
-/** Characters of the reader's own page taken as the proof. About a page of
- * prose at any size the reader can ask for; the sheet clips what it cannot
- * show. */
+/** Characters of the reader's own page taken as the proof. */
 const PROOF_CHARS = 900;
 
-/* When a set of chips stands at the right of a row and when it takes the width
- * of the sheet under its own name. A value at the right of a line is short by
- * definition — "Pages", "Ochre" — and four of those sit comfortably against the
- * trailing edge. Three sentences, or thirty-six languages, do not: they wrap
- * into a column of chips down the right-hand side with the name of the setting
- * stranded beside them, which is no longer a row. Counted in characters rather
- * than measured, because a layout that has to be measured before it can be
- * drawn is a layout that flickers. */
+/* Past this, a set of chips takes the width of the sheet under its own name
+ * rather than standing at the right of a row, where it would wrap into a column
+ * and strand the setting's name beside it. Counted in characters rather than
+ * measured: a layout measured before it is drawn is a layout that flickers. */
 const CHIPS_IN_A_ROW = 4;
 const CHARACTERS_IN_A_ROW = 30;
 
@@ -93,13 +60,9 @@ const MEASURE = { min: 48, max: 86, step: 1 };
 const LEADING = { min: 1.35, max: 2.0, step: 0.05 };
 const SPEECH_RATE = { min: 120, max: 320, step: 10 };
 
-/* The three silences, in milliseconds, held to the ranges the engine holds them
- * to — src-tauri/src/commands.rs clamps a stored document to exactly these, so
- * a value this sheet offers is a value that survives being written down.
- *
- * They are the difference between a robot and a reader. A synthesiser given two
- * sentences with nothing between them runs them together, and no voice, however
- * good, recovers from that. */
+/* The three silences, in milliseconds. These ranges must match the clamps in
+ * src-tauri/src/commands.rs, or a value this sheet offers will not survive
+ * being written down. */
 const PAUSE_SENTENCE = { min: 0, max: 3_000, step: 50 };
 const PAUSE_PARAGRAPH = { min: 0, max: 5_000, step: 50 };
 const PAUSE_SECTION = { min: 0, max: 10_000, step: 100 };
@@ -109,8 +72,8 @@ interface Option<T> {
   label: string;
 }
 
-/* Each of these is a value and the key that names it; the words are looked up
- * where the set is built, so a change of language re-writes every chip. */
+/* A value and the key that names it; the words are looked up where the set is
+ * built, so a change of language re-writes every chip. */
 const FOOTNOTES: readonly [FootnoteSpeech, string][] = [
   ["skip", "settings.footnotes.skip"],
   ["after", "settings.footnotes.after"],
@@ -137,14 +100,10 @@ const NOTES: readonly [NotesPlacement, string][] = [
 const chipsOf = <T,>(w: Words, pairs: readonly [T, string][]): Option<T>[] =>
   pairs.map(([value, key]) => ({ value, label: w.t(key) }));
 
-/* The languages DeepL will translate into. They are written as BCP-47 tags,
- * which is what Settings.translateTo holds; the service's own codes (EN-GB,
- * PT-BR, ZH-HANT) are the same tags in another case, and the shell puts them
- * in the case the service wants.
- *
- * The names are not written out here. Intl.DisplayNames has all of them, in
- * the reader's own language rather than in English, and a hand-kept list of
- * thirty-six names is thirty-six chances to be wrong about somebody's. */
+/* The languages DeepL will translate into, as BCP-47 tags — which is what
+ * Settings.translateTo holds. The service's own codes (EN-GB, PT-BR, ZH-HANT)
+ * are the same tags in another case, and the shell recases them. Names come
+ * from Intl.DisplayNames rather than being written out here. */
 const TRANSLATE_INTO: readonly string[] = [
   "ar", "bg", "cs", "da", "de", "el", "en-GB", "en-US", "es", "et", "fi", "fr",
   "he", "hu", "id", "it", "ja", "ko", "lt", "lv", "nb", "nl", "pl", "pt-BR",
@@ -154,9 +113,7 @@ const TRANSLATE_INTO: readonly string[] = [
 
 type Tab = "paper" | "type" | "setting" | "reading" | "speech";
 
-/* The chip at the head of each group, and the name of the panel it opens. The
- * first chip says the same word as the stock called Paper and takes its key;
- * the panel it opens is the paper stock, which is a longer thing to say. */
+/* The chip at the head of each group, and the name of the panel it opens. */
 const TABS: readonly [Tab, string][] = [
   ["paper", "stock.paper"],
   ["type", "settings.tab.type"],
@@ -173,10 +130,8 @@ const TAB_NAMES: Record<Tab, string> = {
   speech: "settings.tab.speech",
 };
 
-/* Which tab was last open. A sheet put down and picked up again is the same
- * sheet: it is not turned back to its first page in between. It is deliberately
- * not a stored setting — where the reader was a minute ago is not something
- * that should still be true tomorrow morning. */
+/* Which tab was last open, for the length of the session. Deliberately not a
+ * stored setting. */
 let openTab: Tab = "paper";
 
 interface Palette {
@@ -228,12 +183,9 @@ function everyRule(): CSSStyleRule[] {
   return found;
 }
 
-/* The specimens have to be drawn in the stock they name, and all nine are on
- * screen at once — so nine palettes are needed while only one of them is the
- * document's. Rather than write those colours out a second time (they are
- * prescribed in tokens.css, and a copy would drift), read them back out of the
- * stylesheet the browser has already parsed. Same for the two reading faces
- * that are not the default. */
+/* All nine specimens are on screen at once, so nine palettes are needed while
+ * only one is the document's. Read back out of the already-parsed stylesheet
+ * rather than copied from tokens.css, where a copy would drift. */
 function readTokens(): Tokens {
   const stocks: Partial<Record<ResolvedStock, Palette>> = {};
   const faces: Partial<Record<Face, string>> = {};
@@ -280,12 +232,8 @@ function readTokens(): Tokens {
   return { stocks, faces };
 }
 
-/* ---- The two shapes a setting takes -------------------------------------- */
-
 /** A line of the sheet: the name at the left, the control that sets it at the
- * right. Row draws no boundary of its own and nothing in it is pressable but
- * the control — which is exactly right here, because the row is a label and the
- * control is the thing. */
+ * right. Nothing in it is pressable but the control. */
 function Setting({
   label,
   note,
@@ -306,10 +254,8 @@ interface PickProps<T> {
   onChange: (value: T) => void;
 }
 
-/** A choice among named options. A few short ones stand as chips at the right
- * of their row like any other value; a long set takes the width of the sheet
- * under its own name, because thirty-six languages ragged against a trailing
- * edge is not a value, it is a paragraph. */
+/** A choice among named options: a short set as chips at the right of its row,
+ * a long one across the width of the sheet. See CHIPS_INLINE. */
 function Pick<T extends string | number | null>({
   label,
   note,
@@ -355,19 +301,13 @@ function useVoices(languages: readonly string[]): SpeechSynthesisVoice[] {
     const mine = all.filter((voice) =>
       tags.some((tag) => voice.lang.toLowerCase().replace("_", "-").startsWith(tag)),
     );
-    // A reader whose languages the system cannot speak is better off with the
-    // whole list than with an empty one.
     return mine.length > 0 ? mine : all;
   }, [all, wanted]);
 }
 
-/** Every voice the engine can render a whole book with: the ones on this Mac,
- * the ones it would fetch first, and the ones a service key has been kept for.
- *
- * Asked once, when the sheet is opened. The sheet only chooses among what is
- * already there — fetching a voice, or keeping a key for one, is the studio's
- * business, because both take a decision the reader has to be shown the size
- * and the cost of. */
+/** Every voice the engine can render a whole book with. Asked once, when the
+ * sheet is opened: this sheet only chooses among what is already there, and
+ * fetching a voice or keeping a key for one is the studio's business. */
 function useNarrationVoices(): Voice[] {
   const [voices, setVoices] = useState<Voice[]>([]);
 
@@ -388,8 +328,7 @@ function useNarrationVoices(): Voice[] {
 }
 
 /** A silence, as the stepper's figure shows it. Milliseconds throughout rather
- * than seconds past a thousand: one unit does not shimmer as the value crosses
- * it. */
+ * than seconds past a thousand, so the unit does not change under a drag. */
 function silence(w: Words, value: number): string {
   const whole = Math.max(0, Math.round(value));
   return whole === 0 ? w.t("settings.silence.none") : w.number(whole);
@@ -401,9 +340,7 @@ function spokenSilence(w: Words, value: number): string {
   return whole === 0 ? w.t("settings.silence.noPause") : w.t("unit.milliseconds", { count: whole });
 }
 
-/** A voice by name, and what it wants before it can speak. A voice that has to
- * be fetched still stands in the list: it is a voice this machine can have,
- * and hiding it is how a reader concludes there are none. */
+/** A voice by name, and what it wants before it can speak. */
 function voiceName(w: Words, voice: Voice): string {
   if (voice.download && !voice.download.installed) {
     return w.t("settings.voice.toFetch", { voice: voice.name });
@@ -420,8 +357,7 @@ interface Proof {
   own: boolean;
 }
 
-/** The fixture, in whatever language the interface is speaking. Its own
- * language is the interface's, since it is the interface's own prose. */
+/** The fixture proof, in whatever language the interface is speaking. */
 function fixtureProof(w: Words): Proof {
   return {
     paragraphs: [
@@ -433,9 +369,8 @@ function fixtureProof(w: Words): Proof {
   };
 }
 
-/** The page the reader is on, fetched so the proof can be set in their own
- * words. A book that will not give them up — a scanned PDF has no prose at all
- * — leaves the fixture standing. */
+/** The page the reader is on, so the proof is set in their own words. A book
+ * with no prose to give — a scanned PDF — leaves the fixture standing. */
 function usePageProof(w: Words, bookId: string | null): Proof {
   const fixture = useMemo(() => fixtureProof(w), [w]);
   const [proof, setProof] = useState<Proof>(fixture);
@@ -477,11 +412,8 @@ export interface SettingsProps {
 
 export function Settings({ bookId = null, language = null, onClose }: SettingsProps) {
   const { go, settings, update } = useShell();
-  /* The sheet is where the language is chosen, so it is also where the choice
-   * is applied: `chooseLang` notifies every component holding `useLang`, and
-   * the whole interface — this sheet and the page behind it — re-renders at
-   * once. Every other page of the application calls this too, so a reader who
-   * never opens the sheet still gets the language they stored. */
+  /* `chooseLang` notifies every component holding `useLang`, so this sheet and
+   * the page behind it re-render at once. */
   useLangSetting(settings.lang);
   const w = useLang();
   const { t } = w;
@@ -525,9 +457,8 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     go(bookId ? { kind: "reader", bookId } : { kind: "index" });
   }, [go, bookId, onClose]);
 
-  /* Escape puts the sheet down. It is taken in the capture phase and stopped
-   * there: the page underneath is still listening, and one Escape must close
-   * the sheet rather than also close the book behind it. */
+  /* Taken in the capture phase and stopped there: the page underneath is still
+   * listening, and one Escape must not also close the book behind. */
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -539,21 +470,14 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, [leave]);
 
-  // The sheet is what the reader is now working in, so it is where the keyboard
-  // is. Without this the arrow keys would still be turning pages behind it.
+  // Without this the arrow keys would still be turning pages behind the sheet.
   useEffect(() => {
     sheet.current?.focus({ preventScroll: true });
   }, []);
 
-  /* Tell the page underneath that a sheet is down. A reading page gives up the
-   * sheet's width and re-sets itself into the paper still showing; without it
-   * the sheet lands halfway across the recto and leaves a column of clipped
-   * line ends against its edge. It is also the point of setting the type from
-   * a sheet rather than from a screen of its own: what is proofed is the
-   * reader's own page, whole and at its own measure.
-   *
-   * How wide that is belongs to settings.css, where the sheet's width is
-   * declared; this says only which sheet is down. */
+  /* Tell the page underneath that a sheet is down, so a reading page gives up
+   * the sheet's width and re-sets itself into the paper still showing. How wide
+   * that is belongs to settings.css; this says only which sheet is down. */
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.sheet = "settings";
@@ -583,17 +507,15 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
   const voices = useVoices(languages);
   const rendering = useNarrationVoices();
 
-  /* The voice a whole book is rendered in, which is a different question from
-   * the voice this Mac speaks with as the reader follows along: one is a file
-   * made once and kept, the other is the synthesiser in the webview. They are
-   * two settings in types.ts for that reason and two rows here. */
+  /* The voice a book is *rendered* in — a file made once and kept — as against
+   * the synthesiser the webview speaks with. Two settings, two rows. */
   const renderingOptions = useMemo<Option<string | null>[]>(() => {
     const options: Option<string | null>[] = [
       { value: null, label: t("settings.voice.best") },
       ...rendering.map((voice) => ({ value: voice.id, label: voiceName(w, voice) })),
     ];
     // A voice chosen on another machine, or one whose key has since been taken
-    // away, still shows as the one in use rather than reading as the default.
+    // away, still shows as the one in use.
     const chosen = settings.voice;
     if (chosen && !options.some((option) => option.value === chosen)) {
       options.push({ value: chosen, label: chosen });
@@ -606,8 +528,8 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
       { value: null, label: t("settings.voice.system") },
       ...voices.map((voice) => ({ value: voice.voiceURI as string | null, label: voice.name })),
     ];
-    // A voice chosen for another language, or on another machine, still has to
-    // show as the one in use rather than silently reading as the default.
+    // A voice chosen for another language, or on another machine, still shows
+    // as the one in use.
     const chosen = settings.speechVoice;
     if (chosen && !options.some((option) => option.value === chosen)) {
       options.push({ value: chosen, label: chosen });
@@ -615,10 +537,8 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     return options;
   }, [voices, settings.speechVoice, t]);
 
-  /* Every language the service takes, by name, in the reader's own language,
-   * and in that language's alphabetical order. A tag already chosen that the
-   * list does not carry is added to it rather than silently reading as
-   * whatever happens to be first. */
+  /* A tag already chosen that the list does not carry is added to it, rather
+   * than silently reading as whatever happens to be first. */
   const languageOptions = useMemo<Option<string>[]>(() => {
     const tags = TRANSLATE_INTO.includes(settings.translateTo)
       ? TRANSLATE_INTO
@@ -633,11 +553,8 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     return options;
   }, [settings.translateTo, w]);
 
-  /* The languages the interface itself speaks, each written in its own — a
-   * reader looking for their language is looking for the word they call it by,
-   * not for what English calls it. The fourth option follows the system, and it
-   * is the one thing in the set that has to be said in the language the reader
-   * is presently being spoken to in. */
+  /* Each language written in its own. The fourth option follows the system and
+   * is the one item that has to be said in the current language. */
   const langOptions = useMemo<Option<Lang | null>[]>(
     () => [
       ...LANGS.map((one) => ({ value: one.key as Lang | null, label: one.endonym })),
@@ -703,13 +620,12 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     hyphens: settings.hyphenate ? "auto" : "manual",
     WebkitHyphens: settings.hyphenate ? "auto" : "manual",
     "--paragraph-space": `calc(var(--baseline) * ${settings.paragraphSpace})`,
-    // With no space between them, paragraphs are told apart the way a book
-    // tells them apart: by indenting the second and every one after it.
+    // With no space between them, paragraphs are told apart by indenting the
+    // second and every one after it.
     "--paragraph-indent": settings.paragraphSpace === 0 ? "calc(var(--baseline) * 2)" : "0",
   } as CSSProperties;
 
-  /** The three lines of a specimen: the stock's ink, its mark, its muted ink.
-   * Kept short enough to sit on one line at the size prose is set in. */
+  /** The three lines of a specimen: the stock's ink, its mark, its muted ink. */
   const specimenLines = [
     t("settings.specimen.first"),
     t("settings.specimen.second"),
@@ -728,10 +644,8 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
     ));
 
   return (
-    /* The sheet covers part of the window and the rest of the page stays in
-     * view beside it. This catches what falls outside the sheet: a click there
-     * puts it down, and nothing else on the page hears the click, or a page
-     * would turn under the sheet as it closed. */
+    /* Catches a click outside the sheet and puts it down. Nothing else on the
+     * page hears it, or a page would turn under the sheet as it closed. */
     <div
       className="settings"
       role="presentation"
@@ -750,7 +664,6 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
         tabIndex={-1}
         ref={sheet}
         // The page behind binds the arrow keys, the space bar and Command-K.
-        // Nothing typed into the sheet belongs to the page behind it.
         onKeyDown={(event) => event.stopPropagation()}
       >
         <div className="settings__head">
@@ -760,9 +673,6 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           </Button>
         </div>
 
-        {/* The five groups. Chips, because that is what a choice among several
-          * looks like everywhere else in the application now, and a tab is a
-          * choice among several. DESIGN §6b. */}
         <div className="settings__tabs">
           <Choice<Tab>
             label={t("settings.groups")}
@@ -772,10 +682,8 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
           />
         </div>
 
-        {/* Set with whatever is currently chosen, in the reader's own words
-          * where there is a book open. The measure is not shown here — the
-          * sheet is narrower than a page and would misreport it. It is shown
-          * on the page behind, which is the whole reason the sheet is a sheet. */}
+        {/* The measure is deliberately not proofed here: the sheet is narrower
+          * than a page and would misreport it. The page behind shows it. */}
         <div className="settings__proof" lang={proof.lang} style={proofStyle} data-ink={settings.ink}>
           {proof.paragraphs.map((paragraph, index) => (
             <p className="settings__paragraph" key={`${index}:${paragraph.slice(0, 24)}`}>
@@ -992,8 +900,6 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
                 options={languageOptions}
                 onChange={(translateTo) => update({ translateTo })}
               />
-              {/* The language the interface itself speaks. Changing it re-writes
-                * every word on this sheet and on the page behind it at once. */}
               <Pick<Lang | null>
                 label={t("settings.lang")}
                 note={t("settings.lang.note")}
@@ -1004,17 +910,6 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
             </Group>
           )}
 
-          {/* Two voices and the preparation they share.
-            *
-            * The first group is the synthesiser in the window, which speaks a
-            * book as the reader follows it. The second belongs to a book
-            * rendered to audio in the studio: which voice it is read in, and
-            * how the text is prepared for it — what a footnote does to a
-            * reading, and the three silences.
-            *
-            * The silences are here rather than in the studio because they are
-            * the reader's own ear and hold for every book, which is what this
-            * sheet is for; the studio decides one book at a time. */}
           {tab === "speech" && (
             <>
               <Group title={t("settings.speech.readAlong")}>
@@ -1131,8 +1026,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
   );
 }
 
-/** A language by name, in the language the interface is speaking. The tag
- * itself where the system will not name it — better a code than a blank. */
+/** A language by name, or the tag itself where the system will not name it. */
 function nameOfLanguage(w: Words, tag: string): string {
   try {
     return new Intl.DisplayNames(w.tag, { type: "language" }).of(tag) ?? tag;
@@ -1154,13 +1048,9 @@ function decimals(w: Words, value: number): string {
   }
 }
 
-/* The passage the reader is on, taken out of the chapter's own markup.
- *
- * Positions everywhere else in the product are character offsets into the
- * concatenated text of a chapter, which is what the reading surfaces measure
- * in. Counting the same way over the block elements is within a character or
- * two of that — block boundaries carry no text of their own — and a proof that
- * begins a word early is a proof that begins where the reader is reading. */
+/* Positions elsewhere in the product are character offsets into a chapter's
+ * concatenated text. Counting the same way over the block elements here is
+ * within a character or two of that, since block boundaries carry no text. */
 function passage(html: string, offset: number, budget: number): string[] {
   if (!html) return [];
   let doc: Document;

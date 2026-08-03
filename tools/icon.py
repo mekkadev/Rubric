@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Draw the application icon.
+"""Draw the application icon: a pilcrow in rubric red on a paper-coloured tile.
 
-macOS insists on an icon; DESIGN.md §9 insists the product has none. The
-resolution is that this is not an interface element but a mark on a cover: the
-rubric itself — a scribe's pilcrow, in the one saturated colour the product
-allows, on the paper stock the reader sees first.
+Writes a 1024x1024 PNG to src-tauri/icons/source.png, which the Tauri CLI then
+expands into the icon set the bundler wants.
 
     python3 tools/icon.py Literata.ttf
     npm run tauri icon src-tauri/icons/source.png
 
-Regenerate only when the mark changes. The generated set is committed, because
-a build must not depend on a font download.
+Needs Pillow and a path to a font with a pilcrow in it; the variation axes are
+set if the face has them. The generated icon set is committed, so a build does
+not depend on a font download. Rerun only when the mark changes.
 """
 
 import sys

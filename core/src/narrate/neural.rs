@@ -1,45 +1,23 @@
-//! Voices that run on this machine.
+//! Voices that run on this machine: a VITS model from the Piper family, one
+//! `.onnx` file of about sixty megabytes plus the `.onnx.json` that says how to
+//! drive it.
 //!
-//! A VITS model from the Piper family is one `.onnx` file of about sixty
-//! megabytes and one `.onnx.json` beside it that says how to drive it. Given
-//! both, a chapter can be narrated with the network off, for nothing, at
-//! several times real time. That is the whole attraction, and this module is
-//! the four things it takes: a registry of which models exist, a download that
-//! is checked against a digest before it is installed, the inference itself,
-//! and — the hard part — turning words into the symbols the model was trained
-//! on.
+//! Every model in the Piper collection declares `phoneme_type: espeak` — none
+//! accepts graphemes — so phonemes come from one of two places:
 //!
-//! # The phonemes, honestly
+//! * If the `espeak-ng` **program** is installed, it is run, and every language
+//!   its models cover is pronounced as they were trained. Nothing is linked; if
+//!   it is absent nothing breaks.
+//! * Otherwise Russian only, from [`ru`]: a grapheme-to-phoneme written against
+//!   espeak-ng's own Russian output. Palatalisation, voicing assimilation, final
+//!   devoicing and the iotated vowels all follow from the spelling. Stress does
+//!   not — it is lexical — and vowel reduction depends on it, so it comes from
+//!   an acute accent in the book, the letter `ё`, a single-vowel word, or
+//!   [`stress`]. When none answers, the word keeps unreduced vowels and no
+//!   stress mark: audibly even, but not the wrong word.
 //!
-//! Piper models are trained on espeak-ng's phoneme output. espeak-ng is a C
-//! library, we are not adding one, and there is no pure-Rust replacement for
-//! its pronunciation dictionaries. Every model in the Piper collection — all
-//! thirty-odd languages of it, checked, not assumed — declares
-//! `phoneme_type: espeak`; not one accepts graphemes, so the easy route does
-//! not exist. What this module does instead is stated plainly:
-//!
-//! * **If `espeak-ng` is installed on the machine**, we run it and every
-//!   language its models cover is pronounced exactly as they were trained.
-//!   Nothing is linked; it is a program, found on `PATH` or in the usual
-//!   Homebrew and MacPorts places, and if it is absent nothing breaks.
-//! * **Otherwise, Russian only**, from [`ru`] below: a grapheme-to-phoneme
-//!   written against espeak-ng's own Russian output. Russian orthography is
-//!   regular enough for this to be worth doing — palatalisation, voicing
-//!   assimilation, final devoicing and the iotated vowels all follow from the
-//!   spelling. **Stress does not.** Russian stress is lexical and unpredictable
-//!   from spelling, and it is the thing the whole reading hangs on, because
-//!   vowel reduction is driven by it: a narrator that does not know where the
-//!   stress falls gives every vowel its full value and reads like a metronome.
-//!   So it comes from four places, in order: an acute accent if the book prints
-//!   one, the letter `ё`, a word with only one vowel and therefore no choice,
-//!   and [`stress`] — 872,742 word forms from Wiktionary, a megabyte compiled
-//!   into the binary. When none of them settles it the word is given its
-//!   unreduced vowels and no stress mark, which is audibly even but is not the
-//!   wrong word.
-//! * **Every other language**, with no espeak-ng on the machine, is not
-//!   offered at all. A voice that would mispronounce a book is worse than no
-//!   voice, so [`Neural::voices`] does not list it and no reader can pick it
-//!   and find out later.
+//! Any other language without espeak-ng is not offered at all —
+//! [`Neural::voices`] does not list it.
 
 use std::collections::HashMap;
 use std::fs;
@@ -56,22 +34,19 @@ use crate::narrate::voice::{primary, Engine, Fetch, Pcm, Result, SpeechError, Vo
 /// Prefix on every id this engine owns.
 pub const NEURAL_PREFIX: &str = "neural:";
 
-/// Where the models are published. Pinned to a tag, not to a branch: the
-/// digests below were taken from this revision and only hold for it.
+/// Pinned to a tag, not a branch: the digests below were taken from this
+/// revision and hold only for it.
 const RELEASE: &str = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/";
 
-/// The most we will read from the network for one file, a little above the
-/// largest model in the registry. A model that grew is a model that changed,
-/// and the digest would refuse it anyway.
+/// A little above the largest model in the registry; a model that grew is one
+/// that changed, and the digest would refuse it anyway.
 const MAX_MODEL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The most metadata we will read. The `.onnx.json` files are five kilobytes.
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
-/* ---- The registry -------------------------------------------------------- */
-
-/// One model that can be installed, and everything needed to fetch it and to
-/// know it arrived intact.
+/// One installable model, with what it takes to fetch it and know it arrived
+/// intact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Model {
     /// Piper's own name for the voice, which is also the filename stem and the
@@ -86,9 +61,8 @@ pub struct Model {
     pub bytes: u64,
     /// Lowercase hex SHA-256 of the `.onnx` file.
     pub sha256: &'static str,
-    /// SHA-256 of the `.onnx.json` beside it. The metadata decides the sample
-    /// rate, the scales and every phoneme id, so it is checked exactly as
-    /// carefully as the weights.
+    /// The metadata decides the sample rate, the scales and every phoneme id,
+    /// so it is checked as carefully as the weights.
     pub config_sha256: &'static str,
 }
 
@@ -106,9 +80,8 @@ impl Model {
         format!("{NEURAL_PREFIX}{}", self.id)
     }
 
-    /// Whether this model can be driven with nothing but what is in this crate.
-    /// See the module documentation for why the answer is `ru` and nothing
-    /// else.
+    /// Whether this model can be driven with nothing but this crate; see the
+    /// module documentation for why that is `ru` alone.
     pub fn speaks_without_espeak(&self) -> bool {
         self.languages
             .first()
@@ -128,12 +101,8 @@ impl Model {
     }
 }
 
-/// Every model Rubric offers.
-///
-/// Deliberately short. The Piper collection runs to hundreds of voices and a
-/// list of hundreds is not a choice, it is a chore; these are the ones worth
-/// a reader's sixty megabytes in the two languages this product is built
-/// around. Sizes and digests are the published files' own, at [`RELEASE`].
+/// Every model Rubric offers. Sizes and digests are the published files' own,
+/// at [`RELEASE`].
 pub const REGISTRY: &[Model] = &[
     Model {
         id: "ru_RU-irina-medium",
@@ -233,8 +202,6 @@ pub fn model_for(voice_id: &str) -> Option<&'static Model> {
     REGISTRY.iter().find(|model| model.id == id)
 }
 
-/* ---- What the metadata says --------------------------------------------- */
-
 /// The `.onnx.json` beside a model, which is the only place the sample rate,
 /// the scales and the phoneme ids are written down.
 #[derive(Debug, Clone, Deserialize)]
@@ -243,16 +210,15 @@ pub struct Config {
     pub audio: Audio,
     #[serde(default)]
     pub inference: Inference,
-    /// `espeak` for every model published so far. `text` would mean the model
-    /// takes lowercased codepoints and needs no phonemiser at all; the branch
-    /// is here because the format allows it, and it is driven if it ever shows
-    /// up.
+    /// `espeak` for every model published so far; `text` would mean lowercased
+    /// codepoints and no phonemiser. The branch exists because the format
+    /// allows it.
     #[serde(default)]
     pub phoneme_type: PhonemeType,
     #[serde(default)]
     pub espeak: Espeak,
-    /// Symbol to model input id. Piper writes a list per symbol; every model in
-    /// the collection uses lists of one.
+    /// Symbol to model input id. Piper writes a list per symbol; every model
+    /// in the collection uses lists of one.
     #[serde(default)]
     pub phoneme_id_map: HashMap<String, Vec<i64>>,
     #[serde(default = "one")]
@@ -316,8 +282,7 @@ pub enum PhonemeType {
 }
 
 impl Config {
-    /// Read a `.onnx.json`. Nothing here may panic: this is a file off the
-    /// network.
+    /// Nothing here may panic: this is a file off the network.
     pub fn parse(json: &str) -> Result<Config> {
         let config: Config = serde_json::from_str(json).map_err(|error| SpeechError::Broken {
             detail: format!("the voice's metadata could not be read: {error}"),
@@ -367,27 +332,18 @@ impl Config {
     }
 }
 
-/* ---- Installing --------------------------------------------------------- */
-
-/// Where models live under the application's support directory. The shell knows
-/// the real path; this is the leaf it appends.
+/// The leaf the shell appends to the application support directory.
 pub const VOICES_FOLDER: &str = "voices";
 
-/// Check bytes against a digest written as hex.
-///
-/// This is the whole reason a digest is in the registry: a model is a program
-/// we are about to run, arriving over somebody else's CDN, and sixty megabytes
-/// truncated by a dropped connection looks exactly like sixty megabytes that
-/// were tampered with. Both are refused the same way.
+/// A model is a program we are about to run, arriving over somebody else's CDN;
+/// a truncated download and a tampered one are refused the same way.
 pub fn digest_matches(bytes: &[u8], expected: &str) -> bool {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     same(&hasher.finalize(), expected)
 }
 
-/// The same check for a file, which is read a piece at a time rather than into
-/// memory: a model is a hundred megabytes and there is no reason for all of it
-/// to be resident at once.
+/// The same check for a file, read a piece at a time rather than into memory.
 fn file_digest_matches(path: &Path, expected: &str) -> Result<bool> {
     let mut file = fs::File::open(path)?;
     let mut hasher = Sha256::new();
@@ -402,8 +358,7 @@ fn file_digest_matches(path: &Path, expected: &str) -> Result<bool> {
     Ok(same(&hasher.finalize(), expected))
 }
 
-/// Compare a digest with the hex it is written as in the registry. Constant
-/// nothing, deliberately plain: this is an integrity check, not a secret.
+/// Not constant-time on purpose: this is an integrity check, not a secret.
 fn same(actual: &[u8], expected: &str) -> bool {
     let expected = expected.trim();
     if expected.len() != actual.len() * 2 {
@@ -419,15 +374,11 @@ fn same(actual: &[u8], expected: &str) -> bool {
         })
 }
 
-/// Fetch a model into `dir`, with the reader's consent already given.
-///
-/// Resumable: the download goes to a `.part` file beside its destination and a
-/// second attempt asks the server to continue from where the first stopped.
-/// A server that ignores the range starts the file again rather than producing
-/// a file that is half one download and half another.
-///
-/// Nothing is installed until the digest matches. On a mismatch the partial
-/// file is removed, so a corrupt download cannot be resumed into place.
+/// Resumable: the download goes to a `.part` file and a second attempt asks the
+/// server to continue from where the first stopped; a server that ignores the
+/// range starts the file again rather than splicing two downloads. Nothing is
+/// installed until the digest matches, and a mismatch removes the partial file
+/// so it cannot be resumed into place.
 pub fn install(model: &Model, dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)?;
 
@@ -453,7 +404,7 @@ pub fn install(model: &Model, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Remove an installed model. The reader gets their sixty megabytes back.
+/// Remove an installed model.
 pub fn uninstall(model: &Model, dir: &Path) -> Result<()> {
     for path in [
         model.file(dir),
@@ -539,15 +490,9 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/* ---- The engine --------------------------------------------------------- */
-
-/// The models on this machine, and the runtime that drives them.
-///
-/// Sessions are opened once and kept: loading sixty megabytes of weights takes
-/// long enough that doing it per utterance would halve the speed of a
-/// narration. The lock is around the whole session because ONNX Runtime's own
-/// `Run` wants exclusive use of it, and a book is narrated one chapter at a
-/// time anyway.
+/// Sessions are opened once and kept, because loading sixty megabytes of
+/// weights per utterance would halve narration speed. The lock covers the whole
+/// session: ONNX Runtime's `Run` wants exclusive use of it.
 pub struct Neural {
     dir: PathBuf,
     espeak: Option<PathBuf>,
@@ -573,9 +518,8 @@ impl Neural {
         }
     }
 
-    /// Set the reading speed from the reader's words-per-minute setting, taking
-    /// the default 190 as the model's own pace. A model has no idea what a word
-    /// is, so this is a stretch of every phoneme and nothing cleverer.
+    /// Takes the default 190 wpm as the model's own pace. A model has no idea
+    /// what a word is, so this stretches every phoneme and nothing cleverer.
     pub fn paced(mut self, words_per_minute: u16) -> Neural {
         let wpm = f32::from(words_per_minute.clamp(60, 400));
         self.pace = 190.0 / wpm;
@@ -593,7 +537,7 @@ impl Neural {
         self.espeak.is_some()
     }
 
-    /// Fetch a model. The reader has already been shown the size and said yes.
+    /// Fetch a model, the reader having already agreed to the size.
     pub fn install(&self, voice_id: &str) -> Result<()> {
         let model =
             model_for(voice_id).ok_or_else(|| SpeechError::NoSuchVoice(voice_id.to_string()))?;
@@ -794,22 +738,15 @@ fn infer(loaded: &mut Loaded, ids: &[i64], pace: f32) -> Result<Pcm> {
     Ok(Pcm::from_f32(samples, loaded.config.audio.sample_rate))
 }
 
-/* ---- espeak-ng, if the machine happens to have it ------------------------ */
-
-/// Driving the `espeak-ng` **program**, when one is installed.
-///
-/// Not a dependency and not linked: the crate has no idea whether it exists,
-/// asks once at startup, and carries on without it. When it is there, every
-/// language in the registry is pronounced as the models were trained; when it
-/// is not, only Russian is offered.
+/// Driving the `espeak-ng` **program**, when one is installed. Not a dependency
+/// and not linked: asked for once at startup, and absent it nothing breaks.
 pub mod espeak {
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
 
     use crate::narrate::voice::{Result, SpeechError};
 
-    /// Places a Mac keeps it, in the order they are worth trying: Homebrew on
-    /// Apple silicon, Homebrew on Intel, MacPorts, then a system install.
+    /// Homebrew on Apple silicon, Homebrew on Intel, MacPorts, system.
     const PLACES: &[&str] = &[
         "/opt/homebrew/bin/espeak-ng",
         "/usr/local/bin/espeak-ng",
@@ -832,8 +769,8 @@ pub mod espeak {
             .find(|candidate| candidate.is_file())
     }
 
-    /// Phonemise one passage. The text goes in on standard input so that no
-    /// amount of punctuation in a book can turn into an argument.
+    /// Text goes in on standard input, so no amount of punctuation in a book
+    /// can turn into an argument.
     pub fn phonemise(binary: &Path, voice: &str, text: &str) -> Result<String> {
         let mut child = Command::new(binary)
             .arg("-q")
@@ -875,33 +812,19 @@ pub mod espeak {
     }
 }
 
-/* ---- Russian, without espeak-ng ------------------------------------------ */
-
-/// The stress dictionary, which is a file of its own because it is three
-/// hundred lines and a megabyte of data, and a part of this module because it
-/// exists for exactly one caller: [`ru`], below.
+/// The stress dictionary: a megabyte of data, for exactly one caller, [`ru`].
 #[path = "stress.rs"]
 pub mod stress;
 
-/// Russian spelling to the phonemes a Piper model was trained on.
+/// Russian spelling to the phonemes a Piper model was trained on, written
+/// against espeak-ng's own Russian output. Covers palatalisation before
+/// `е ё и ю я ь` (with `ж ш ц` always hard and `ч щ й` always soft), regressive
+/// voicing assimilation, final devoicing, the iotated vowels, and the few
+/// spellings Russian does not read as written (`что`, genitive `-ого/-его`,
+/// `-тся/-ться`).
 ///
-/// Written against espeak-ng's own Russian output, which is what the models
-/// heard, and tested against passages recorded from it. What follows from the
-/// spelling is done properly:
-///
-/// * palatalisation before `е ё и ю я ь`, with `ж ш ц` always hard and
-///   `ч щ й` always soft;
-/// * regressive voicing assimilation through a consonant cluster, with `в` not
-///   voicing what precedes it;
-/// * devoicing at the end of a word, through a final cluster;
-/// * the iotated vowels, at the start of a word, after a vowel and after
-///   `ь ъ`;
-/// * the handful of spellings Russian does not read as written: `что`, the
-///   genitive `-ого/-его`, and `-тся/-ться`.
-///
-/// What does **not** follow from the spelling is stress, and with it vowel
-/// reduction. See [`stress`] for the three places it can come from and what
-/// happens when none of them answers.
+/// Stress does not follow from spelling, and vowel reduction depends on it; see
+/// [`stress`].
 pub mod ru {
     /// Vowels, in the order their properties are indexed.
     const VOWELS: &str = "аеёиоуыэюя";
@@ -917,16 +840,13 @@ pub mod ru {
         Cons { ch: char, soft: bool, voiced: bool },
     }
 
-    /// Phonemise a passage. Returns the phonemes and whether anything had to be
-    /// dropped for want of a pronunciation — a Latin word left in a Russian
-    /// sentence, most often — so the caller can refuse rather than quietly read
-    /// half a sentence.
+    /// Returns the phonemes and whether anything was dropped for want of a
+    /// pronunciation, so the caller can refuse rather than read half a sentence.
     ///
-    /// A word is phonemised knowing the word before it, because that is what
-    /// tells `за́мок` from `замо́к`: see [`super::stress`]. Only the word
-    /// immediately before, and only across a space — a comma or a full stop
-    /// ends the run, since a preposition on the far side of a clause boundary
-    /// governs nothing here.
+    /// A word is phonemised knowing the word before it, which is what tells
+    /// `за́мок` from `замо́к` (see [`super::stress`]). Only the immediately
+    /// preceding word, and only across a space: a comma or full stop ends the
+    /// run, since a preposition across a clause boundary governs nothing.
     pub fn phonemise(text: &str) -> (String, bool) {
         let mut out = String::new();
         let mut dropped = false;
@@ -956,10 +876,9 @@ pub mod ru {
         (squeeze(&out), dropped)
     }
 
-    /// Anything that is part of a word rather than between words. Deliberately
-    /// wider than Cyrillic: a Latin word or a bare figure left in a Russian
-    /// sentence has to be *noticed* so it can be reported, and a run of letters
-    /// silently turned into spaces would not be.
+    /// Deliberately wider than Cyrillic: a Latin word left in a Russian
+    /// sentence has to be noticed so it can be reported, which silently
+    /// turning it into spaces would not do.
     fn is_word_char(ch: char) -> bool {
         ch.is_alphanumeric() || ch == '\u{0301}'
     }
@@ -968,9 +887,8 @@ pub mod ru {
         matches!(ch, 'а'..='я' | 'А'..='Я' | 'ё' | 'Ё')
     }
 
-    /// Punctuation the models were trained with. Anything else is a space:
-    /// a symbol the model has no id for would be dropped by the id map anyway,
-    /// and a word boundary is the safer thing to leave behind.
+    /// Punctuation the models were trained with. Anything else becomes a
+    /// space: the id map would drop it, and a word boundary is safer.
     fn punctuation(ch: char) -> Option<&'static str> {
         Some(match ch {
             ',' | ';' => ",",
@@ -1024,9 +942,8 @@ pub mod ru {
         Some(render(&units(&spelling), placed))
     }
 
-    /// The vowel a printed acute marks, counted in vowels. Books that set
-    /// stress — dictionaries, verse, anything for learners — settle the
-    /// question themselves, and nothing else needs to be consulted.
+    /// The vowel a printed acute marks, counted in vowels. A book that sets
+    /// stress has answered the question and nothing else is consulted.
     fn marked_vowel(word: &str) -> Option<usize> {
         let mut index = 0usize;
         let mut previous_was_vowel = false;
@@ -1044,18 +961,12 @@ pub mod ru {
         None
     }
 
-    /// Which vowel of a word is stressed, counted from zero.
+    /// Which vowel is stressed, counted from zero: `ё` is always stressed, a
+    /// one-vowel word has no choice, otherwise [`super::stress`]. `before` is
+    /// the preceding word, which settles a homograph where anything can.
     ///
-    /// Three answers and one refusal: `ё` is always stressed, a word with one
-    /// vowel has no choice, and [`super::stress`] is the dictionary — Wiktionary's
-    /// Russian, whole paradigms and all. `before` is the word in front of this
-    /// one, which is how a homograph is settled where it can be settled;
-    /// see that module for what happens when it cannot.
-    ///
-    /// Anything the dictionary does not hold returns `None`, and [`render`]
-    /// then leaves the vowels unreduced and prints no stress mark — the model
-    /// reads the word evenly, which is wrong the way a foreigner is wrong, not
-    /// wrong the way a different word is wrong.
+    /// `None` when the dictionary does not hold the word; [`render`] then leaves
+    /// the vowels unreduced and prints no stress mark.
     pub fn stress(word: &str, before: Option<&str>) -> Option<usize> {
         let vowels: Vec<char> = word.chars().filter(|c| VOWELS.contains(*c)).collect();
         if vowels.is_empty() {
@@ -1070,9 +981,8 @@ pub mod ru {
         super::stress::look_up(word, super::stress::expected(before))
     }
 
-    /// The spellings Russian does not read as written. Short on purpose: every
-    /// entry is a rule with no exceptions worth the bytes, and a longer list
-    /// would be a pronunciation dictionary, which is the thing we do not have.
+    /// The spellings Russian does not read as written. Must stay short: a
+    /// longer list would be a pronunciation dictionary, which we do not have.
     fn respell(word: &str) -> String {
         let fixed = match word {
             "что" | "чтоб" => return word.replacen("ч", "ш", 1),
@@ -1104,9 +1014,8 @@ pub mod ru {
         out
     }
 
-    /// Resolve every letter into a unit: which consonants are soft, which
-    /// vowels carry a `j`, and which obstruents have taken their neighbour's
-    /// voicing.
+    /// Which consonants are soft, which vowels carry a `j`, and which
+    /// obstruents have taken their neighbour's voicing.
     fn units(word: &str) -> Vec<Unit> {
         let letters: Vec<char> = word.chars().collect();
         let mut units: Vec<Unit> = Vec::with_capacity(letters.len());
@@ -1244,9 +1153,8 @@ pub mod ru {
         }
     }
 
-    /// Whether a consonant's softness is written with a following `ʲ`. `щ` and
-    /// `й` are soft by their own symbol and take no mark; `ц ж ш` are never
-    /// soft at all.
+    /// `щ` and `й` are soft by their own symbol and take no mark; `ц ж ш` are
+    /// never soft at all.
     fn marks_softness(ch: char) -> bool {
         !matches!(ch, 'щ' | 'й' | 'ц' | 'ж' | 'ш')
     }
@@ -1338,11 +1246,9 @@ pub mod ru {
         reduced: bool,
     }
 
-    /// One vowel letter, as it is actually said.
-    ///
     /// The reduction is espeak-ng's: unstressed `о` is always `ʌ`, unstressed
-    /// `а` is `a` before the stress and at the end of a word and `ʌ` between
-    /// them, and `е и я` fall to `i` before the stress and `ɪ` after it.
+    /// `а` is `a` before the stress and at the end of a word and `ʌ` between,
+    /// and `е и я` fall to `i` before the stress and `ɪ` after it.
     fn vowel(ch: char, shape: Shape) -> &'static str {
         if !shape.reduced {
             // Stress unknown: full vowels, and the model reads them evenly.
@@ -1436,8 +1342,7 @@ pub mod ru {
             phonemise(word).0
         }
 
-        /// The Pushkin the interface's own fixture sets, which is the first
-        /// Russian a reader of this product ever sees.
+        /// The Pushkin the interface's own fixture sets.
         const ONEGIN: &str = "Мой дядя самых честных правил, \
              Когда не в шутку занемог, \
              Он уважать себя заставил И лучше выдумать не мог. \
@@ -1446,8 +1351,8 @@ pub mod ru {
              Руслана! С героем моего романа без предисловий, сей же час \
              позвольте познакомить вас.";
 
-        /// Ordinary modern prose, written for this test rather than quoted, so
-        /// that the measurement is not taken twice on the same century.
+        /// Modern prose, so the measurement is not taken twice on the same
+        /// century.
         const PROSE: &str = "Утром она открыла окно и долго стояла, глядя на \
              мокрую улицу. Дождь кончился ночью, и теперь по крышам домов \
              ползли низкие облака. В комнате пахло старыми книгами и остывшим \
@@ -1487,10 +1392,8 @@ pub mod ru {
             (placed, total)
         }
 
-        /// What share of a real page of Russian the dictionary actually
-        /// answers for. This is the number the whole exercise was for, so it is
-        /// measured rather than asserted about in the abstract, and printed
-        /// with `--nocapture` so it can be read.
+        /// What share of a real page of Russian the dictionary answers for,
+        /// printed with `--nocapture` rather than only asserted.
         #[test]
         fn most_of_a_page_of_russian_resolves_to_a_stress() {
             for (name, text) in [("Onegin", ONEGIN), ("prose", PROSE)] {
@@ -1507,12 +1410,9 @@ pub mod ru {
             }
         }
 
-        /// Given the stress, the phonemes match espeak-ng's own Russian
-        /// output, which is what the models were trained on. Every reference on
-        /// the right was recorded from espeak-ng 1.51; every word on the left
-        /// is written with its accent so that the test is about the segmental
-        /// rules — palatalisation, voicing, iotation, reduction — and not about
-        /// how much of Russian the word list happens to cover.
+        /// Every reference on the right was recorded from espeak-ng 1.51.
+        /// Words on the left carry their accent, so this tests the segmental
+        /// rules and not the word list's coverage.
         #[test]
         fn given_the_stress_the_phonemes_are_the_ones_the_models_heard() {
             for (written, expected) in [
@@ -1601,8 +1501,7 @@ pub mod ru {
         }
 
         /// A homograph is settled by the word in front of it where that word
-        /// settles anything, and takes the commoner reading where it does not.
-        /// The stress mark is where the difference is audible.
+        /// settles anything, and takes the commoner reading otherwise.
         #[test]
         fn a_homograph_is_read_by_the_company_it_keeps() {
             // пропасть: a verb on its own, a noun after a preposition, and the
@@ -1735,8 +1634,7 @@ mod tests {
         }
     }
 
-    /// A `.onnx.json` of the shape every Piper voice publishes, cut down to the
-    /// symbols the tests need.
+    /// The shape every Piper voice publishes, cut to the symbols tests need.
     const METADATA: &str = r#"{
         "audio": { "sample_rate": 22050, "quality": "medium" },
         "espeak": { "voice": "ru" },
@@ -1991,12 +1889,10 @@ mod tests {
         assert!(!dir.exists(), "and nothing was created on the way");
     }
 
-    /// The one check that cannot be done without the network and a real model,
-    /// and therefore the one check that is never part of a test run.
-    ///
-    /// It fetches a sixty-megabyte voice, verifies it against the digest in the
-    /// registry above, opens it in ONNX Runtime and reads a sentence of
-    /// Russian. Run it by hand when the registry or the inference changes:
+    /// Never part of a test run: fetches a sixty-megabyte voice, verifies it
+    /// against the registry digest, opens it in ONNX Runtime and reads a
+    /// sentence of Russian. Run by hand when the registry or inference
+    /// changes:
     ///
     /// ```text
     /// cargo test -p rubric-core -- --ignored --nocapture installs_a_voice
@@ -2031,9 +1927,7 @@ mod tests {
         println!("{:.2} seconds of Irina", said.seconds());
     }
 
-    /// The English half of the same claim, and the reason it is a separate
-    /// test: it only means anything on a machine that has espeak-ng, and most
-    /// do not.
+    /// Separate because it only means anything on a machine with espeak-ng.
     #[test]
     #[ignore = "downloads a voice and runs it; not part of a test run"]
     fn with_espeak_here_an_english_voice_reads_english() {
@@ -2063,8 +1957,7 @@ mod tests {
         println!("{:.2} seconds of Alan", said.seconds());
     }
 
-    /// espeak-ng is a program, not a dependency: where it is absent this does
-    /// nothing, which is exactly what the engine does.
+    /// Where espeak-ng is absent this does nothing, as the engine does.
     #[test]
     fn espeak_is_driven_when_the_machine_happens_to_have_it() {
         let Some(binary) = espeak::binary() else {

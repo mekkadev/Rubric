@@ -1,10 +1,6 @@
 /* A fixture-backed stand-in for the engine, used when the interface runs in a
- * plain browser instead of the desktop shell.
- *
- * This exists so the reading page can be developed, reviewed and screenshotted
- * on any machine, including one that cannot build a macOS application. It is
- * not a second implementation of anything: it serves canned prose and keeps
- * state in memory for the length of a session. */
+ * plain browser instead of the desktop shell. It serves canned prose and keeps
+ * state in memory for the length of a session; it implements nothing. */
 
 import aliceRaw from "../../core/tests/fixtures/alice.txt?raw";
 import { ALICE_COVER, ONEGIN_COVER } from "./covers";
@@ -38,9 +34,7 @@ function paragraphsToHtml(text: string): string {
     .join("\n");
 }
 
-/** Plain-text emphasis, as core/src/formats/txt.rs resolves it. Without this
- * the fixture shows Gutenberg's bare _underscores_ and misrepresents the
- * engine. */
+/** Plain-text emphasis, as core/src/formats/txt.rs resolves it. */
 function emphasise(s: string): string {
   return s.replace(/_([^_\n]{1,120})_/g, "<em>$1</em>");
 }
@@ -274,8 +268,8 @@ export function mockApi(): Api {
     ],
     installVoice: async () => undefined,
     narrate: async () => undefined,
-    // The first book is narrated and the second is not, so both states of the
-    // studio and of a library row can be seen without a Mac.
+    // The first book is narrated and the second is not, so both states can be
+    // seen without a Mac.
     narrationStatus: async (bookId) =>
       bookId === "alice"
         ? {

@@ -1,18 +1,5 @@
-/* Catalogues: OPDS feeds — a Calibre library on the desk, Standard Ebooks,
- * Gutenberg — set the way the library index is set.
- *
- * A publisher's list, not a shop: lines of type separated by hairlines, the
- * title, the author in italic, and at the right either the word for the format
- * on offer or a section mark for a row that leads to another list. Following a
- * row pushes onto a stack; the way back is a button that says where back is,
- * because a reader who cannot see the way out of a feed they have gone three
- * levels into has been trapped by the interface. A book is fetched through the
- * same importer the index uses, and says in words what is happening to it.
- *
- * The library's controls, again (DESIGN §6b): the address is a search with the
- * button that answers it beside it, every row that leads somewhere is a row
- * that fills under the pointer, and the next page is a button that says what it
- * is doing while it does it. */
+/* OPDS feeds. Following a row pushes onto a stack; a book is fetched through
+ * the same importer the library index uses. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
@@ -25,10 +12,8 @@ import "../styles/catalogue.css";
 
 const LANDED: Said = { key: "catalogue.landed" };
 
-/** Offered when nothing has been visited yet, because a bare text field on an
- * empty page teaches nobody where a catalogue address comes from. The names
- * are the services' own and stand in the catalogue only so the line under each
- * of them can be translated with it. */
+/** Offered when nothing has been visited yet. The names are the services' own
+ * and stand in the catalogue only so the line under each can be translated. */
 const KNOWN: readonly { key: string; url: string }[] = [
   { key: "catalogue.known.standardEbooks", url: "https://standardebooks.org/feeds/opds" },
   { key: "catalogue.known.gutenberg", url: "https://m.gutenberg.org/ebooks.opds/" },
@@ -87,7 +72,6 @@ const domId = (key: string) => `catalogue-${key}`;
 
 export function Catalogue({ onLeave }: { onLeave?: () => void }) {
   const { go, settings } = useShell();
-  /* The interface's language, settled by the page in front. See Index.tsx. */
   useLangSetting(settings.lang);
   const { t } = useLang();
   const [stack, setStack] = useState<Level[]>([]);
@@ -97,8 +81,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
   const [next, setNext] = useState<string | null>(null);
   const [note, setNote] = useState<Said | null>(null);
   const [moreNote, setMoreNote] = useState<Said | null>(null);
-  /** A further page is being fetched, so the button that asked for it says so
-   * instead of standing there as though nothing had happened. */
+  /** A further page is being fetched, so its button can say so. */
   const [fetchingMore, setFetchingMore] = useState(false);
   const [typed, setTyped] = useState("");
   const [arrivals, setArrivals] = useState<Record<string, Arrival>>({});
@@ -126,8 +109,8 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
     setTyped("");
   }, []);
 
-  /* A second search from a page of results is still one search: it takes the
-   * place of the first rather than burying it on the stack. */
+  /* A second search from a page of results replaces the first rather than
+   * burying it on the stack. */
   const replace = useCallback((level: Level) => {
     setStack((held) => [...held.slice(0, -1), level]);
     setSelected(null);
@@ -206,16 +189,12 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
   }, []);
 
   const rows = useMemo<Row[]>(() => {
-    /* §, the mark for a further section. DESIGN §9: structural marks come from
-     * the characters the family already sets, and there are no arrows. */
     const section = t("mark.section");
 
     if (!here) {
       const known: Row[] = KNOWN.map((entry) => ({
         key: `known-${entry.url}`,
         title: t(entry.key),
-        // The address, not a line about the collection: it is the thing the
-        // Calibre row below asks the reader to recognise.
         aside: entry.url,
         plain: true,
         mark: section,
@@ -274,8 +253,7 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      // A control has already answered this keystroke; the list does not answer
-      // it a second time.
+      // A control has already answered this keystroke.
       if (event.defaultPrevented) return;
       const target = event.target;
       if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
@@ -342,15 +320,12 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
       ? t("catalogue.searchIn", { catalogue: here.title })
       : t("catalogue.searchAgain");
   const hint = t(!here ? "catalogue.hintAddress" : "catalogue.hintWord");
-  /* The word on the button beside the field. English spells the two alike;
-   * `catalogue.open` follows an address and `action.search` runs a search, and
-   * a language that inflects a verb by its object cannot serve both from one
-   * string. */
+  /* `catalogue.open` follows an address and `action.search` runs a search.
+   * English spells the two alike; a language that inflects a verb by its object
+   * cannot serve both from one string. */
   const does = t(!here ? "catalogue.open" : "action.search");
 
-  /* Where back is, named. One level in, back is the list of catalogues and not
-   * the library — the button used to promise the library from there and take
-   * the reader somewhere else. */
+  /* One level in, back is the list of catalogues and not the library. */
   const backWords =
     stack.length === 0
       ? t("action.backToLibrary")
@@ -389,13 +364,11 @@ export function Catalogue({ onLeave }: { onLeave?: () => void }) {
         </div>
       )}
 
-      {/* One line, whatever it is carrying: what is being fetched, what went
-        * wrong, or — when nothing is happening — how the field above works. */}
       <p className="catalogue-note">{note ? say(t, note) : field ? hint : ""}</p>
 
       {emptied && <p className="catalogue-empty">{t("catalogue.empty")}</p>}
 
-      {/* Rows, not options of a listbox: a row here is a real target and the
+      {/* Deliberately not a listbox: a row here is a real target and the
         * keyboard walks the list from the handler above. */}
       {rows.length > 0 && (
         <ol className="catalogue-list" aria-label={here?.title ?? t("nav.catalogues")}>

@@ -1,17 +1,10 @@
-//! Voices that belong to somebody else.
-//!
-//! This is the route to a genuinely beautiful reading. The models are far
-//! larger than anything that would fit on a laptop, they hold a breath before
-//! an attribution, and they read Russian and English equally well. They also
-//! cost money, need the network, and send the book — a paragraph at a time — to
-//! a company. That is the reader's decision, so it is made the same way the
-//! translation key is made: **nothing leaves this machine until a key is
+//! Voices that belong to somebody else. They cost money, need the network, and
+//! send the book to a company, so: **nothing leaves this machine until a key is
 //! pasted in Settings.**
 //!
-//! Four services, and under the covers they are one request each: a POST with a
-//! key, differing only in the address, the shape of the body, and what comes
-//! back. So there is one [`Ask`] built by one pure function, one sender, and
-//! one decoder.
+//! Four services, each one POST with a key, differing only in the address, the
+//! shape of the body and what comes back — so there is one [`Ask`] built by one
+//! pure function, one sender, and one decoder.
 //!
 //! | Service | Key | Asked for | Comes back |
 //! | --- | --- | --- | --- |
@@ -20,14 +13,11 @@
 //! | Azure | `Ocp-Apim-Subscription-Key` | `riff-24khz-16bit-mono-pcm` | a WAV file |
 //! | Google | `?key=` | `LINEAR16` | a WAV file, in base64 |
 //!
-//! Every one of them is asked for raw or WAV where it offers it, so there is no
-//! decoder in this product and no codec in the dependency list.
+//! Each is asked for raw or WAV where it offers it, so this product has no
+//! decoder and no codec in its dependency list.
 //!
-//! # What is not sent
-//!
-//! One utterance per request, and nothing else: no book title, no reader, no
-//! identifier, no history. The request carries the sentence and the voice, and
-//! that is the whole of it.
+//! One utterance per request and nothing else: no book title, no reader, no
+//! identifier, no history.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -42,24 +32,16 @@ use crate::store::Library;
 /// Prefix on every id this engine owns: `cloud:<service>:<voice>`.
 pub const CLOUD_PREFIX: &str = "cloud:";
 
-/// The most we will send in one request.
-///
-/// Every service here accepts more — the smallest ceiling of the four is around
-/// four thousand characters — and none of them should ever be near it: an
-/// [`Utterance`] is a sentence or a line of dialogue. This cap is not about
-/// their limits, it is about ours. A paragraph handed over whole because
-/// something upstream stopped segmenting would be billed as one request and
-/// come back as one unpausable lump, and the reader pays for both.
+/// Well under every service's own ceiling. The cap is ours, not theirs: a
+/// paragraph handed over whole because something upstream stopped segmenting
+/// would be billed as one request and come back as one unpausable lump.
 pub const MAX_CHARS: usize = 2_000;
 
-/// How long we will wait when a service asks us to come back later. Beyond
-/// this it is not a pause, it is a refusal, and the reader should be told
-/// rather than left watching a progress line that has stopped.
+/// Beyond this a `Retry-After` is a refusal, not a pause, and the reader is
+/// told rather than left watching a stopped progress line.
 const MAX_RETRY_SECONDS: u64 = 30;
 
 const BASE64: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
-
-/* ---- The four services -------------------------------------------------- */
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Service {
@@ -97,16 +79,15 @@ impl Service {
         }
     }
 
-    /// Where the reader's key is kept: one row in the library's settings table,
-    /// under the name the interface already shows them.
+    /// One row in the library's settings table, under the name the interface
+    /// shows the reader.
     pub fn key_setting(self) -> String {
         format!("voice.{}.key", self.slug())
     }
 
-    /// Azure is the one that needs a second thing: its endpoint is per region.
-    /// The region may be pasted on its own row, or in front of the key with a
-    /// colon between, because that is how it is written on the portal page the
-    /// reader copies from.
+    /// Azure's endpoint is per region. The region may be on its own row or in
+    /// front of the key with a colon between, which is how the portal page
+    /// writes it.
     pub fn region_setting(self) -> String {
         format!("voice.{}.region", self.slug())
     }
@@ -120,8 +101,7 @@ impl Service {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CloudVoice {
     pub service: Service,
-    /// What the service calls it in a request. For ElevenLabs that is an
-    /// opaque identifier, not a name.
+    /// What the service calls it in a request; for ElevenLabs an opaque id.
     pub key: &'static str,
     pub name: &'static str,
     pub languages: &'static [&'static str],
@@ -152,12 +132,8 @@ const EN_US: &[&str] = &["en-US"];
 const EN_GB: &[&str] = &["en-GB"];
 const RU_RU: &[&str] = &["ru-RU"];
 
-/// The voices on offer.
-///
-/// Short on purpose, again: these services publish hundreds between them and a
-/// reader choosing a narrator does not want a catalogue. OpenAI's and
-/// ElevenLabs' models are multilingual and the same voice reads both languages;
-/// Azure's and Google's are per language, and are listed as what they are.
+/// OpenAI's and ElevenLabs' models are multilingual and one voice reads both
+/// languages; Azure's and Google's are per language.
 pub const CATALOGUE: &[CloudVoice] = &[
     // OpenAI, gpt-4o-mini-tts. One multilingual model, ten voices.
     CloudVoice::new(Service::OpenAi, "alloy", "Alloy", EN_RU),
@@ -197,8 +173,6 @@ pub fn voice_for(voice_id: &str) -> Option<&'static CloudVoice> {
         .find(|voice| voice.service == service && voice.key == key)
 }
 
-/* ---- What a request looks like ------------------------------------------ */
-
 /// What comes back, and therefore how it is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Container {
@@ -210,8 +184,8 @@ pub enum Container {
     Base64Wav,
 }
 
-/// One request, built and not yet sent. Separating this from the sending is
-/// what lets the shapes below be tested without a network.
+/// Built and not yet sent, which is what lets the shapes be tested with no
+/// network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
     pub url: String,
@@ -241,12 +215,9 @@ pub struct Keys {
 }
 
 impl Keys {
-    /// Read every key out of the library in one go.
-    ///
-    /// A settings table that cannot be read is treated as a settings table with
-    /// no keys in it, which is the same as a reader who has not pasted any:
-    /// the engine offers nothing and nothing is sent. A narration is not the
-    /// place to raise a database error.
+    /// A settings table that cannot be read is treated as one with no keys in
+    /// it: the engine offers nothing and nothing is sent. A narration is not
+    /// the place to raise a database error.
     pub fn from_library(library: &Library) -> Keys {
         let read = |name: String| {
             library
@@ -278,7 +249,6 @@ impl Keys {
         }
     }
 
-    /// The key for a service, if the reader has given us one that can be used.
     /// Azure without a region cannot be used, and says so here rather than at
     /// the moment of synthesis.
     pub fn of(&self, service: Service) -> Option<&str> {
@@ -298,11 +268,8 @@ impl Keys {
     }
 }
 
-/// Build the request for one passage, without sending it.
-///
 /// `text` is clamped to [`MAX_CHARS`] on a word boundary before it goes
-/// anywhere, so the caller cannot spend a reader's allowance on a mis-segmented
-/// chapter.
+/// anywhere, so a mis-segmented chapter cannot spend a reader's allowance.
 pub fn request_for(voice: &CloudVoice, text: &str, lang: &str, keys: &Keys) -> Result<Ask> {
     let key = keys.of(voice.service).ok_or(SpeechError::NoKey {
         service: voice.service.name(),
@@ -394,9 +361,8 @@ fn json(value: &serde_json::Value) -> Vec<u8> {
     serde_json::to_vec(value).unwrap_or_else(|_| b"{}".to_vec())
 }
 
-/// The language tag to ask in: the passage's own when the voice holds it,
-/// otherwise the voice's first, because a request with a tag the voice does not
-/// have is refused by Azure and ignored by Google.
+/// The passage's own tag when the voice holds it, else the voice's first: a tag
+/// the voice does not have is refused by Azure and ignored by Google.
 fn language_of(voice: &CloudVoice, lang: &str) -> String {
     let wanted = primary(lang);
     voice
@@ -408,8 +374,7 @@ fn language_of(voice: &CloudVoice, lang: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Cut a passage down to what we will send, ending on a word so the request
-/// does not stop mid-syllable.
+/// Cuts on a word boundary so the request does not stop mid-syllable.
 fn clamp(text: &str) -> String {
     if text.chars().count() <= MAX_CHARS {
         return text.to_string();
@@ -425,9 +390,8 @@ fn clamp(text: &str) -> String {
     }
 }
 
-/// XML escaping for the one service that takes a document rather than a field.
-/// A book is full of ampersands and angle brackets and every one of them would
-/// otherwise be markup.
+/// XML escaping for the one service that takes a document rather than a
+/// field.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -437,16 +401,14 @@ fn escape(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
-            // A control character in a book is a scanning artefact, and it
-            // makes the whole document unparseable.
+            // A control character is a scanning artefact and would make the
+            // whole document unparseable.
             c if (c as u32) < 0x20 && c != '\n' && c != '\t' => out.push(' '),
             c => out.push(c),
         }
     }
     out
 }
-
-/* ---- The engine --------------------------------------------------------- */
 
 /// The cloud voices the reader has actually paid for.
 #[derive(Debug, Clone, Default)]
@@ -474,12 +436,8 @@ impl Cloud {
 }
 
 impl Engine for Cloud {
-    /// Only the voices there is a key for.
-    ///
-    /// A service with no key offers nothing at all rather than offering a voice
-    /// that fails the first time it is asked. The reader should meet the
-    /// sentence about the key in Settings, where the key goes, and not four
-    /// hours into a narration.
+    /// A service with no key offers nothing rather than a voice that fails the
+    /// first time it is asked.
     fn voices(&self) -> Vec<Voice> {
         CATALOGUE
             .iter()
@@ -518,12 +476,9 @@ impl Engine for Cloud {
     }
 }
 
-/// Send one request, retrying once if the service asks us to wait.
-///
-/// Once, not repeatedly: a narration is thousands of requests and a service
-/// that is rate-limiting us wants us to slow down, not to try harder. The
-/// second refusal is reported to the reader, and whatever is driving the
-/// narration can decide whether to carry on.
+/// Retries once, not repeatedly: a narration is thousands of requests and a
+/// service that is rate-limiting us wants us to slow down. The second refusal
+/// is reported to the reader.
 fn send(ask: &Ask, service: Service) -> Result<Vec<u8>> {
     match attempt(ask, service)? {
         Answer::Audio(bytes) => Ok(bytes),
@@ -548,7 +503,7 @@ enum Answer {
 fn attempt(ask: &Ask, service: Service) -> Result<Answer> {
     let mut request = crate::fetch::agent()
         .post(&ask.url)
-        // The status is wanted, not an error: a 429 carries the one header that
+        // The status is wanted, not an error: a 429 carries the header that
         // says what to do about it.
         .config()
         .http_status_as_error(false)
@@ -623,8 +578,7 @@ pub fn decode(bytes: &[u8], container: Container) -> Result<Pcm> {
             let text = std::str::from_utf8(bytes).map_err(|_| SpeechError::Undecodable {
                 detail: "the answer was not text".to_string(),
             })?;
-            // Google writes it as audioContent; serde is told the shape rather
-            // than the crate acquiring a rename attribute for one field.
+            // Google writes it as audioContent.
             let value: serde_json::Value =
                 serde_json::from_str(text).map_err(|error| SpeechError::Undecodable {
                     detail: error.to_string(),
@@ -656,9 +610,8 @@ mod tests {
     use super::*;
     use crate::narrate::score::UtteranceKind;
 
-    /// Every test in this module runs with the network off. The only paths that
-    /// would reach it are [`send`] and [`attempt`], and nothing here calls
-    /// them: the request is built and read, and the answer is a fixture.
+    /// Every test here runs with the network off: nothing calls [`send`] or
+    /// [`attempt`], so requests are built and read and answers are fixtures.
     fn keys() -> Keys {
         Keys {
             openai: Some("sk-test".to_string()),

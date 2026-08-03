@@ -1,70 +1,41 @@
-/* Listening to a book that has already been rendered to audio.
+/* Listening to a chapter the engine has already rendered to audio: a file plus
+ * a table of timings — every spoken span, the characters it came from and the
+ * second it begins. The element reports its own position and the table is
+ * searched, never walked: a novel's chapter runs to two or three thousand spans
+ * and `timeupdate` fires four times a second.
  *
- * This is the other half of reading aloud. `useSpeech` drives the system
- * synthesiser sentence by sentence and has to guess where it has got to;
- * here the whole chapter is a file the engine made earlier, and it arrives
- * with a table of timings — every spoken span, with the characters it came
- * from and the second it begins. Nothing has to be guessed and nothing has to
- * be polled: the element reports its own position, the table is searched, and
- * the span it lands in is the span being spoken.
- *
- * The search is a binary search. A chapter of an ordinary novel is two or
- * three thousand spans and `timeupdate` fires four times a second; walking the
- * table would be four thousand comparisons a second for no reason, and reading
- * the page to find out where the voice is — which is the other way this is
- * usually done — is worse still, because the page is set from the same offsets
- * this table is written in and would be measuring itself.
- *
- * Every position here is a character offset into the chapter's visible text, by
- * the definition core/src/sanitize.rs states once for the whole product:
- * character references resolved, runs of ASCII whitespace collapsed to one
- * space, a block boundary counting as whitespace and an inline one not. That
- * rule is mirrored twice below — over the chapter's HTML, to name the sentence
- * being spoken, and over the reading surface's own nodes, to wash it. Offsets
- * are counted in UTF-16 code units, which is what every other surface in the
- * interface counts in.
- *
- * Three things a listener does that a reader does not, and each of them is a
- * rule here:
- *
- *  - The end of a chapter is not the end of the reading. The audio runs out,
- *    the book moves on, and the next chapter's file picks it up.
- *  - The page follows the voice — until the reader turns a page themselves, at
- *    which point it stops following and waits to be asked again. A page that
- *    snatches itself back is worse than one that never moved.
- *  - A sleep does not cut. It fades over a few seconds, which is the
- *    difference between falling asleep to a book and being woken by it
- *    stopping.
- */
+ * Every position here is a character offset into the chapter's visible text as
+ * core/src/sanitize.rs::text_of defines it — whitespace runs collapsed, a block
+ * boundary counting as whitespace, an inline one not — in UTF-16 code units.
+ * That rule is mirrored twice below: over the chapter's HTML to name the
+ * sentence, and over the reading surface's own nodes to wash it. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/ipc";
 import type { Timing } from "../types";
 import { SPOKEN_HIGHLIGHT, type Sentence, type SpokenRange } from "./useSpeech";
 
-/** Speed as a multiple of the voice's own pace. A rendered voice is already
- * paced properly, so this is a preference rather than a correction, and it
- * stays where the reader put it between sessions. */
+/** Speed as a multiple of the voice's own pace. */
 const RATE = { min: 0.5, max: 3, step: 0.1 };
 const RATE_KEY = "rubric.listening-speed";
 
 /** The minutes a sleep may be set for. */
 export const SLEEPS: readonly number[] = [15, 30, 45, 60];
 
-/** How often the sleep is counted down. Short enough that the fade at the end
- * of it is a fade rather than four steps. */
+/** Short enough that the fade at the end of a sleep is a fade and not four
+ * steps. */
 const SLEEP_TICK = 250;
 /** The fade at the end of a sleep. A cut wakes people; this does not. */
 const FADE = 4_000;
 
-/** Further than this into a sentence, Back repeats it rather than going to the
- * one before. A listener who missed a phrase wants that phrase again. */
+/** Seconds into a sentence past which Back repeats it rather than going to the
+ * one before. */
 const BACK_WINDOW = 1.5;
 
-/** What the reading is to pick up from, once this chapter's audio has arrived.
- * It carries the chapter it was made for: a step into another chapter sets one
- * of these and then moves the book, and the file for the chapter being left
- * must not be seeked and played on the way out. */
+/** What the reading is to pick up from once this chapter's audio has arrived.
+ * It carries the chapter it was made for, because a step across a chapter edge
+ * sets one of these and then moves the book — the file being left must not be
+ * seeked and played on the way out. */
 type Resume =
   | { chapter: number; kind: "start" }
   | { chapter: number; kind: "end" }
@@ -87,28 +58,26 @@ export interface NarrationOptions {
   /** The chapter's HTML, as the reading surface received it. Read only to name
    * the sentence being spoken; empty while a chapter is loading. */
   html: string;
-  /** Move the book to another chapter. Called when the audio runs off the end
-   * of this one, and when a step goes past either edge of it. */
+  /** Move the book to another chapter: the audio ran off the end of this one,
+   * or a step went past either edge of it. */
   onChapter?: (chapter: number) => void;
-  /** Where the voice has got to, so the page can follow it. Not called while
-   * the reader has the page. */
+  /** Where the voice has got to. Not called while the reader has the page. */
   onOffset?: (offset: number) => void;
 }
 
 export interface NarrationState {
   /** Whether the engine has answered for the chapter in hand yet. */
   ready: boolean;
-  /** This chapter has audio rendered for it. Where it has not, the caller
-   * falls back to the live system voice. */
+  /** This chapter has audio. Where it has not, the caller falls back to the
+   * live system voice. */
   rendered: boolean;
   /** A reading is under way, whether or not it is paused. */
   listening: boolean;
   paused: boolean;
-  /** The span being spoken, and the words in it. This is what the page marks. */
+  /** The span being spoken. This is what the page marks. */
   sentence: Sentence | null;
   /** Speed, as a multiple of the voice's own pace. Pitch is preserved. */
   rate: number;
-  /** Whether the page is still following the voice. */
   following: boolean;
   /** Whole minutes before the reading fades out, or null when no sleep is
    * set. */
@@ -118,8 +87,7 @@ export interface NarrationState {
   pause: () => void;
   resume: () => void;
   stop: () => void;
-  /** The reader pointed at a sentence: the voice goes there. It does not begin
-   * playing of its own accord. */
+  /** Move the voice to the sentence holding `offset`. Does not begin playing. */
   seek: (offset: number) => void;
   /** Whole sentences back or forward, over a chapter edge if need be. */
   step: (sentences: number) => void;
@@ -151,22 +119,19 @@ export function useNarration(options: NarrationOptions): NarrationState {
   const ready = source !== null && source.chapter === chapter;
   const rendered = ready && source.url !== null;
 
-  /** The chapter's visible text, by the one definition of that phrase the
-   * product has. The timings address this string. */
+  /** The chapter's visible text. The timings address this string. */
   const plain = useMemo(() => textOf(html), [html]);
 
   /** Milliseconds left of the sleep. A ref, not state: it changes four times a
    * second and only the whole minute is ever shown. */
   const left = useRef<number | null>(null);
 
-  /** Everything the element's own handlers need to see without being rebuilt
-   * every render. */
+  /** What the element's own handlers see, without being rebuilt every render. */
   const live = useRef({ chapter, chapters, source, listening, paused, onChapter, onOffset });
   live.current = { chapter, chapters, source, listening, paused, onChapter, onOffset };
 
-  /* One element for the life of the hook. It is made in an effect rather than
-   * during a render so that a double render does not leave a second one
-   * holding a file handle. */
+  /* Made in an effect rather than during a render, so a double render does not
+   * leave a second element holding a file handle. */
   useEffect(() => {
     if (typeof Audio === "undefined") return;
     const made = new Audio();
@@ -180,8 +145,8 @@ export function useNarration(options: NarrationOptions): NarrationState {
     };
   }, []);
 
-  /* What the element tells us. `timeupdate` is the whole of the position
-   * reporting: nothing here reads the page and nothing polls. */
+  /* `timeupdate` is the whole of the position reporting: nothing here reads the
+   * page and nothing polls. */
   useEffect(() => {
     if (!audio) return;
 
@@ -229,10 +194,9 @@ export function useNarration(options: NarrationOptions): NarrationState {
     };
   }, [audio]);
 
-  /* This chapter's audio and its timings. A chapter with no audio answers with
-   * a null address rather than an error, and the caller falls back to the live
-   * voice; anything that does go wrong is the same answer, because a listener
-   * does not need to be told which of the two it was. */
+  /* A chapter with no audio answers with a null address rather than an error,
+   * and so does anything that goes wrong: either way the caller falls back to
+   * the live voice, and a listener does not need to be told which it was. */
   useEffect(() => {
     if (!bookId) {
       setSource(null);
@@ -256,10 +220,8 @@ export function useNarration(options: NarrationOptions): NarrationState {
     };
   }, [bookId, chapter]);
 
-  /* A chapter arrived that the reading did not ask for: the reader turned to
-   * it while listening. Pick up at the top of it, as the live voice does. A
-   * step that set its own resume keeps it — that one knows where it wants to
-   * land. */
+  /* A chapter the reading did not ask for: the reader turned to it while
+   * listening, so pick up at the top. A step that set its own resume keeps it. */
   useEffect(() => {
     if (!live.current.listening || live.current.paused) return;
     setWant((current) => current ?? { chapter, kind: "start" });
@@ -281,9 +243,8 @@ export function useNarration(options: NarrationOptions): NarrationState {
     }
   }, [audio, ready, source]);
 
-  /* Pick the reading up. It waits for the chapter it was made for: a step over
-   * a chapter edge sets this and then moves the book, and until the new
-   * chapter's file has arrived there is nothing to seek. */
+  /* Waits for the chapter the resume was made for: until that file has arrived
+   * there is nothing to seek. */
   useEffect(() => {
     if (!audio || !want || !source || source.chapter !== want.chapter) return;
     if (source.url === null) {
@@ -310,8 +271,6 @@ export function useNarration(options: NarrationOptions): NarrationState {
     };
   }, [audio, want, source]);
 
-  /* Speed, and the pitch it would otherwise cost. A voice sped up without this
-   * is a chipmunk reading a book. */
   useEffect(() => {
     if (!audio) return;
     audio.preservesPitch = true;
@@ -320,18 +279,16 @@ export function useNarration(options: NarrationOptions): NarrationState {
     audio.playbackRate = rate;
   }, [audio, rate, source]);
 
-  /* The page follows the voice, unless the reader has the page. Asking to
-   * follow again is also what brings the page back, which is why this runs on
-   * `following` and not only on the span. */
+  /* Runs on `following` as well as on the span: asking to follow again is also
+   * what brings the page back. */
   useEffect(() => {
     if (!following || index < 0) return;
     const span = source?.spans[index];
     if (span) live.current.onOffset?.(span.start);
   }, [index, following, source]);
 
-  /* The sleep. It counts only while the voice is actually running — a reader
-   * who paused to answer the door has not slept — and the last few seconds of
-   * it are a fade rather than a stop. */
+  /* Counts only while the voice is actually running: a reader who paused to
+   * answer the door has not slept. */
   useEffect(() => {
     if (!audio || !sleeping) return;
     const timer = window.setInterval(() => {
@@ -401,8 +358,6 @@ export function useNarration(options: NarrationOptions): NarrationState {
     audio.volume = 1;
   }, [audio]);
 
-  /** The reader pointed at a sentence. The voice goes there and does not start
-   * itself: pointing is not pressing play. */
   const seek = useCallback(
     (offset: number) => {
       const at = live.current.source;
@@ -501,13 +456,9 @@ export function useNarration(options: NarrationOptions): NarrationState {
   };
 }
 
-/* ---- Searching the timings ---------------------------------------------- */
-
-/** The span being spoken at `seconds`: the last one that has begun.
- *
- * The table is in order and is searched, never walked. A silence between two
- * spans keeps the span before it — the voice is between sentences and the eye
- * should stay where it was, not go out and come back. */
+/** The span being spoken at `seconds`: the last one that has begun. A silence
+ * between two spans keeps the span before it, so the eye stays where it was
+ * rather than going out and coming back. */
 export function indexAt(spans: readonly Timing[], seconds: number): number {
   let low = 0;
   let high = spans.length - 1;
@@ -558,14 +509,12 @@ function place(audio: HTMLAudioElement, spans: readonly Timing[], where: Resume)
   audio.currentTime = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
 }
 
-/* ---- Speed, remembered --------------------------------------------------- */
-
 function rememberedRate(): number {
   try {
     const kept = Number(window.localStorage.getItem(RATE_KEY));
     if (Number.isFinite(kept) && kept >= RATE.min && kept <= RATE.max) return kept;
   } catch {
-    // A webview with no storage. The speed is simply 1 again next time.
+    // A webview with no storage.
   }
   return 1;
 }
@@ -574,18 +523,15 @@ function remember(rate: number): void {
   try {
     window.localStorage.setItem(RATE_KEY, String(rate));
   } catch {
-    // Nothing to do, and nothing a listener needs to be told about.
+    // A webview with no storage.
   }
 }
 
-/* ---- The chapter's visible text ------------------------------------------ */
-
-/* core/src/sanitize.rs::text_of states the rule once for the whole product and
- * this is that rule, in the interface's terms: character references resolved
- * (the parser does it), runs of ASCII whitespace collapsed to a single space, a
+/* The three sets below mirror core/src/sanitize.rs::text_of, which states the
+ * rule once for the whole product: whitespace runs collapsed to one space, a
  * block boundary counting as whitespace and an inline one not, no space at
- * either end. U+00A0 is a character and not whitespace, which is why the test
- * below is an explicit set and not \s — \s would eat it. */
+ * either end. U+00A0 is a character and not whitespace, which is why SPACE is
+ * an explicit set and not \s. */
 
 const BLOCK = new Set([
   "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BR", "CAPTION", "COL", "COLGROUP", "DD",
@@ -651,20 +597,13 @@ function gather(node: Node, build: Build): void {
   }
 }
 
-/* ---- Marking the sentence on the page ------------------------------------ */
-
 /** Wash the span being spoken over the text, or clear it when there is none.
  *
- * The wash is ink at low opacity and it is never the vermilion: the vermilion
- * is the reader's own hand, and a machine reading aloud made no mark. DESIGN §3.
- *
- * It is painted through the CSS Custom Highlight API, which touches no nodes.
- * Wrapping the sentence in an element would split text nodes under the
- * paginator's feet, move every offset the page is measured in, and reflow the
- * column several times a second. It uses the same registry entry as the live
- * voice's wash, so the two can never mark the page at once. Where the engine
- * has no highlight registry the text is left unmarked and the voice still
- * reads. */
+ * Painted through the CSS Custom Highlight API, which touches no nodes:
+ * wrapping the sentence in an element would split text nodes under the
+ * paginator's feet and move every offset the page is measured in. Uses the same
+ * registry entry as the live voice's wash, so the two can never mark at once.
+ * Where the engine has no highlight registry the voice still reads. */
 export function markNarrated(root: HTMLElement | null, range: SpokenRange | null): void {
   if (typeof CSS === "undefined" || typeof CSS.highlights === "undefined") return;
   if (typeof Highlight === "undefined") return;
@@ -693,12 +632,10 @@ interface Trace {
   last: { node: Text; at: number } | null;
 }
 
-/** A DOM range over the offsets the timings are written in.
- *
- * The same collapse `textOf` performs, replayed over the live nodes: the
- * mapping has to be the engine's, not the DOM's own, or the wash lands a few
- * characters out on every paragraph in the chapter. Reference marks the
- * interface added are stepped over — they are not part of the book's text. */
+/** A DOM range over the offsets the timings are written in: the same collapse
+ * `textOf` performs, replayed over the live nodes. The mapping has to be the
+ * engine's and not the DOM's own, or the wash lands a few characters out on
+ * every paragraph. Reference marks the interface added are stepped over. */
 function spanOf(root: HTMLElement, range: SpokenRange): Range | null {
   if (typeof document === "undefined") return null;
   const trace: Trace = {

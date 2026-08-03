@@ -1,45 +1,8 @@
-/* What a selected passage offers.
+/* The line of controls a selected passage offers.
  *
- * One line of controls on paper, set beside the passage and never over it: the
- * four inks the reader may mark in, as a set of chips, then Mark, Note, Copy,
- * Look up, Translate and Read aloud as quiet buttons. Not nine icons — a word
- * is unambiguous, translatable and searchable, and no one has to learn what a
- * glyph meant to a designer (DESIGN §9, §11).
- *
- * This line is where a boundary matters most in the whole application, because
- * it is the one surface that stands over the prose. Six words in the muted ink
- * on a sheet of the same paper the book is set on is a sentence, and it was
- * read as one. Everything here is now a control from components/ui.tsx: the
- * inks are a Choice, where the ink in hand is a filled chip rather than a
- * darker word, and the six actions are quiet Buttons with a hairline apiece.
- * DESIGN §6b.
- *
- * The inks are named rather than shown as four blocks of pigment. The four
- * marker inks and the vermilion belong to the reader's own marks, and a control
- * — a chip, chosen or not — is not one of the reader's marks (DESIGN §3,
- * §10.2, §10.14). The names are the pigments' own, which is what a scribe would
- * have called for anyway.
- *
- * Choosing an ink is also marking in it: a reader who wants vermilion presses
- * Mark, and a reader who wants ochre presses the Ochre chip. The chip they
- * press becomes the ink the next mark is made in, through settings.ink, so the
- * choice is made once and then forgotten about.
- *
- * Everything here is reachable from the keyboard while the selection stands:
- * the first letter of each word runs it, 1–4 mark in each ink, the arrow keys
- * walk the line, and Escape puts the offer down. The keys are taken in the
- * capture phase, so the page does not also turn when LOOK UP is pressed — `l`
- * is a page forward everywhere else.
- *
- * READ ALOUD is the one word here that does not act on the passage but starts
- * something with it. It begins the reading at the passage rather than at the
- * top of the page, in whichever voice the book has: a rendered audiobook is
- * seeked to that sentence, and a book with no audio is spoken from it. The
- * reader pointed at a place; the difference between the two voices is not
- * theirs to care about and this line does not mention it.
- *
- * The whole line is a sheet by DESIGN §6: the same paper, opaque, square, one
- * hairline, no shadow. */
+ * Its keys are taken in the capture phase, because the reading page turns on
+ * `l`, `h`, the arrows and the space bar and listens on the window; without
+ * that, LOOK UP would also turn the page. */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useShell } from "../App";
@@ -57,14 +20,13 @@ const FALLBACK_BASELINE = 15.5;
 
 /** A selection this short is a term the dictionary can answer; a longer one is
  * looked up by its first word. macOS defines words and small phrases, not
- * paragraphs, and a reader who selected a sentence and asked for a definition
- * meant the thing they were reading, not the sentence. */
+ * paragraphs. */
 const TERM_WORDS = 4;
 const TERM_CHARS = 48;
 
 interface Action {
-  /** The key that runs it: the first letter of the word, which moves with the
-   * word when the word is translated. The catalogue carries both. */
+  /** The key that runs it, from the catalogue: it moves with the word when the
+   * word is translated. */
   key: string;
   word: string;
   run: () => void;
@@ -88,19 +50,11 @@ export interface SelectionProps {
   onMark: (selected: Selected, ink: MarkerInk) => void;
   /** Keep it and open its note for writing. Falls back to marking. */
   onNote?: (selected: Selected, ink: MarkerInk) => void;
-  /** Begin reading aloud at the passage.
-   *
-   * Which voice that is belongs to the page and not to this line: a book the
-   * studio has rendered is seeked to the passage in its own audio, and one that
-   * has not been is spoken from the passage by the system synthesiser. Either
-   * way the reader pointed at a place and the reading begins there, which is
-   * the whole of what READ ALOUD promises here.
-   *
-   * Left out where the book has neither — no rendered audio and no voice on the
-   * machine — and then the line does not offer the word. */
+  /** Begin reading aloud at the passage; which voice belongs to the page, not
+   * to this line. Left out where the book has neither, and then the line does
+   * not offer the word. */
   onSpeak?: (selected: Selected) => void;
-  /** The offer is done with: the passage stands, or it does not, but this line
-   * is no longer on the page. */
+  /** Take this line off the page. */
   onDismiss: () => void;
 }
 
@@ -131,8 +85,8 @@ export function Selection({
     [onMark, onDismiss, selected],
   );
 
-  /* An ink is chosen by marking in it. The choice is kept as the default for
-   * the next mark, which is the only setting a reader changes while reading. */
+  /* An ink is chosen by marking in it, and kept as the default for the next
+   * mark. */
   const pick = useCallback(
     (ink: MarkerInk) => {
       if (ink !== settings.ink) update({ ink });
@@ -141,8 +95,7 @@ export function Selection({
     [mark, settings.ink, update],
   );
 
-  /** The four pigments, as the chips name them. Their order is the order the
-   * digits 1–4 pick them in. */
+  /** Their order is the order the digits 1–4 pick them in. */
   const inkChips = useMemo(
     () => INKS.map((ink) => ({ value: ink.key, label: t(`ink.${ink.key}`) })),
     [t],
@@ -169,8 +122,6 @@ export function Selection({
     {
       key: t("selection.lookUp.key"),
       word: t("selection.lookUp"),
-      /* The system dictionary, which is a better dictionary than one we would
-       * ship and is already on the machine. macOS shows its own panel. */
       run: () => {
         const term = termOf(selected.text);
         if (term) {
@@ -201,17 +152,16 @@ export function Selection({
 
   const count = INKS.length + actions.length;
 
-  /** Move the keyboard along the line. The buttons are in document order, so
-   * the inks come first and the words follow them. */
+  /** Move the keyboard along the line, in document order: inks, then words. */
   const move = (to: number) => {
     const next = ((to % count) + count) % count;
     setAt(next);
     lineRef.current?.querySelectorAll<HTMLButtonElement>("button")[next]?.focus();
   };
 
-  /** What the key handler reads. Held in a ref so the handler is registered
-   * once: it is a capture-phase listener on the window, and re-attaching it
-   * every render would race with the page's own keys. */
+  /** Held in a ref so the handler is registered once: it is a capture-phase
+   * listener on the window, and re-attaching it every render would race with
+   * the page's own keys. */
   const latest = useRef({ actions, pick, move, dismiss: onDismiss, at, count, translating });
   latest.current = { actions, pick, move, dismiss: onDismiss, at, count, translating };
 
@@ -225,8 +175,6 @@ export function Selection({
 
       const stop = () => {
         event.preventDefault();
-        // The reading page turns on `l`, `h`, the arrows and the space bar, and
-        // it listens on the window. Taken here first, and taken for good.
         event.stopPropagation();
       };
 
@@ -284,20 +232,14 @@ export function Selection({
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, []);
 
-  /* Clear of the passage, and on the grid the passage is set on: the line takes
-   * the slot under the last line of the passage, or — where the foot of the
-   * page leaves no room for it — the slot above the passage's first line.
+  /* The line must land on a whole line of the column, so it takes the slot
+   * under the passage's last line — `selected.y` is exactly where the next line
+   * of type begins — or the slot above its first where the foot of the page
+   * leaves no room. Offsetting it by anything less than a whole leading cuts two
+   * lines of prose in half instead of covering whole ones.
    *
-   * It has to land on a whole line of the column. `selected.y` is the foot of
-   * the passage's last line, which is exactly where the next line of type
-   * begins, and the line is two leadings deep now that it holds controls rather
-   * than words (selection.css holds its border box to four baselines). Setting
-   * it half a leading lower, as it was, cuts two lines of prose in half instead
-   * of covering whole ones: the reader was left with the tops of one line
-   * showing above the paper and the tails of the next below it.
-   *
-   * The width is measured rather than guessed, being the width of six words in
-   * the reader's own language. */
+   * The width is measured rather than guessed: it is six words in whichever
+   * language the reader is in. */
   useLayoutEffect(() => {
     const line = lineRef.current;
     if (!line || translating) return;
@@ -339,8 +281,6 @@ export function Selection({
       onPointerDown={(event) => event.preventDefault()}
       onPointerUp={(event) => event.stopPropagation()}
     >
-      {/* The ink in hand is the filled chip. Pressing one marks the passage in
-        * that ink and keeps it as the ink the next mark is made in. */}
       <Choice
         className="selection__inks"
         label={t("selection.markIn")}

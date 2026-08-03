@@ -1,45 +1,24 @@
-//! The studio: a whole book rendered to audio, and kept.
+//! The studio: a whole book rendered to audio, and kept. Asks a voice for one
+//! utterance at a time, joins the answers with real silence, and writes each
+//! chapter and its timings into the library as it goes.
 //!
-//! Everything upstream of here decided *what* is said.
-//! [`crate::narrate::score`] cut the chapter into utterances, put each one in
-//! its own language, and wrote down the silence that should follow it;
-//! [`crate::narrate::speakable`] turned the written text into text a voice can
-//! read. This module is what turns that into an audiobook: it asks a voice for
-//! one utterance at a time, joins the answers with the silences as real
-//! silence, and writes each chapter and its timings into the library as it
-//! goes.
+//! Four rules hold the arithmetic together:
 //!
-//! Four things here are not decoration.
-//!
-//! **The chunk is the utterance, not the chapter.** A neural model drifts over
-//! long input — pace wanders, the voice thins out — and a chapter handed over
-//! whole is also a chapter lost whole when the tenth minute of it fails. One
-//! utterance is a sentence or a clause; it is the unit the score already cut,
-//! the unit a timing addresses, and the unit a failure costs.
-//!
-//! **The seams are brought to zero.** Two pieces of audio butted together step
-//! from one sample value to another in a single sample, and a step is a click.
-//! At a sentence boundary every few seconds, for eight hours. So each join
-//! ramps the outgoing side down to silence and the incoming side up from it
-//! over [`CROSSFADE_MS`] milliseconds, and the two meet at exactly zero. This
-//! is a defect being fixed, not a nicety.
-//!
-//! The ramps are made *inside* the two pieces rather than by overlapping them,
-//! so a join costs no time at all. That is what lets the arithmetic come out: a
-//! chapter is exactly its utterances plus its pauses, the pause the reader
-//! configured is the pause they get, and the timings written beside the audio
-//! are exact rather than nearly right.
-//!
-//! **The silence is generated, never spoken.** No voice is ever handed an empty
-//! string or a run of spaces and asked to pause: [`Pcm::silence`] makes the
-//! pause, at the rate everything else is being joined at.
-//!
-//! **Stopping keeps what it made.** Cancellation is honoured between
-//! utterances. Whatever chapters were finished stay in the library, and so does
-//! the half of the chapter that was in hand. Asking again carries on: a chapter
-//! is re-rendered only when what is stored was made by a different voice, or
-//! when its timings do not cover the whole of its score — which is exactly the
-//! chapter that was cut short.
+//! * **The chunk is the utterance, not the chapter.** A neural model drifts
+//!   over long input, and a chapter handed over whole is lost whole when its
+//!   tenth minute fails.
+//! * **The seams are brought to zero.** Butted audio steps from one sample
+//!   value to another in a single sample, and a step is a click. Each join ramps
+//!   the outgoing side down and the incoming side up over [`CROSSFADE_MS`], and
+//!   the two meet at exactly zero. The ramps are made *inside* the two pieces
+//!   rather than by overlapping, so a join costs no time and a chapter is
+//!   exactly its utterances plus its pauses.
+//! * **The silence is generated, never spoken.** No voice is handed an empty
+//!   string and asked to pause; [`Pcm::silence`] makes it.
+//! * **Stopping keeps what it made.** Cancellation is honoured between
+//!   utterances, and a chapter is re-rendered only when what is stored was made
+//!   by a different voice or its timings do not cover the whole score — which
+//!   is exactly the chapter that was cut short.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -51,26 +30,21 @@ use crate::narrate::voice::{Engine, Pcm};
 use crate::store::Library;
 use crate::Result;
 
-/* ---- What the interface watches ----------------------------------------- */
-
-/// Where a book's narration has got to. Mirrors `NarrationState` in
-/// `src/types.ts`.
+/// Mirrors `NarrationState` in `src/types.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NarrationState {
     /// Nothing has been rendered and nothing is waiting to be.
     #[default]
     None,
-    /// Some of the book is rendered and the rest is not: a run that was
-    /// stopped, and can be asked for again.
+    /// A run that was stopped, and can be asked for again.
     Queued,
     Rendering,
     Ready,
     Failed,
 }
 
-/// What [`Library::narration_status`] answers and the interface polls. Mirrors
-/// `NarrationStatus` in `src/types.ts` field for field.
+/// Mirrors `NarrationStatus` in `src/types.ts` field for field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NarrationStatus {
     pub book_id: String,
@@ -86,13 +60,9 @@ pub struct NarrationStatus {
     pub message: Option<String>,
 }
 
-/// One spoken span, tying the audio back to the text it came from. Mirrors
-/// `Timing` in `src/types.ts`.
-///
-/// `start` and `end` are character offsets into
-/// [`crate::sanitize::text_of`] of the chapter — the same coordinate a
-/// highlight, a bookmark and the reader's position use — so the page can follow
-/// the voice and the voice can be resumed from where the eye stopped.
+/// Mirrors `Timing` in `src/types.ts`. `start` and `end` are character offsets
+/// into [`crate::sanitize::text_of`] of the chapter, the same coordinate a
+/// highlight and the reading position use.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Timing {
     pub start: usize,
@@ -102,14 +72,9 @@ pub struct Timing {
     pub seconds: f64,
 }
 
-/* ---- The joins ---------------------------------------------------------- */
-
-/// How long the ramp at each side of a seam is, in milliseconds. Short enough
-/// that no syllable is quietened by it, long enough that what would have been a
-/// step in one sample is spread over more than a hundred.
+/// Ramp at each side of a seam. Short enough that no syllable is quietened,
+/// long enough to spread a one-sample step over more than a hundred.
 pub const CROSSFADE_MS: u32 = 5;
-
-/* ---- The studio --------------------------------------------------------- */
 
 /// Why a run stopped before the end of the book.
 enum Halt {
@@ -119,11 +84,9 @@ enum Halt {
     Failed(String),
 }
 
-/// A rendering of one book, in progress.
-///
-/// One studio is one run: it holds the voice engine to ask, the score options
-/// the reader's settings imply, and the flag that stops it. The shell keeps one
-/// per book being rendered, and `cancelNarration` sets that book's flag.
+/// One run: the voice engine to ask, the score options the reader's settings
+/// imply, and the flag that stops it. The shell keeps one per book being
+/// rendered, and `cancelNarration` sets that book's flag.
 pub struct Studio<'a> {
     engine: &'a dyn Engine,
     options: ScoreOptions,
@@ -147,8 +110,8 @@ impl<'a> Studio<'a> {
         self
     }
 
-    /// Share the flag with whoever will set it. Handed out rather than owned
-    /// privately so the shell can stop a run from the thread the reader is on.
+    /// Handed out so the shell can stop a run from the thread the reader is
+    /// on.
     #[must_use]
     pub fn with_cancel(mut self, cancel: Arc<AtomicBool>) -> Studio<'a> {
         self.cancel = cancel;
@@ -169,14 +132,12 @@ impl<'a> Studio<'a> {
         self.cancel.load(Ordering::SeqCst)
     }
 
-    /// Render `book_id` in `voice`, chapter by chapter, writing each chapter's
-    /// audio and timings as it finishes and keeping `narration_state` current
-    /// throughout so the interface has something true to show at every moment.
+    /// Renders chapter by chapter, writing each chapter's audio and timings as
+    /// it finishes and keeping `narration_state` current throughout.
     ///
-    /// Returns the status it ended on. A voice that refuses is not an error
-    /// here: it is a [`NarrationState::Failed`] status carrying the voice's own
-    /// sentence, because that is what the reader has to be shown either way.
-    /// Only the library failing underneath is an `Err`.
+    /// A voice that refuses is not an `Err` but a [`NarrationState::Failed`]
+    /// status carrying the voice's own sentence; only the library failing
+    /// underneath is an `Err`.
     pub fn narrate(
         &self,
         library: &mut Library,
@@ -211,8 +172,8 @@ impl<'a> Studio<'a> {
             let html = library.chapter_source(book_id, chapter)?;
             let utterances = score(&html, &language, &self.options);
 
-            // A chapter with nothing to say — a plate, a blank leaf — is
-            // finished the moment it is looked at, and holds no audio at all.
+            // A chapter with nothing to say is finished the moment it is
+            // looked at, and holds no audio at all.
             if utterances.is_empty() {
                 library.clear_narration_chapter(book_id, chapter)?;
                 status.done += 1;
@@ -253,9 +214,9 @@ impl<'a> Studio<'a> {
                 status.message = Some(sentence);
             }
             Some(Halt::Stopped) => {
-                // Stopped before a single chapter was made: there is nothing to
-                // keep and nothing to resume, so the book is back to having no
-                // narration rather than an empty one.
+                // Stopped before a single chapter was made: nothing to keep
+                // and nothing to resume, so the book has no narration rather
+                // than an empty one.
                 if library.narrated_chapters(book_id)?.is_empty() {
                     library.clear_narration(book_id)?;
                     return Ok(NarrationStatus {
@@ -277,12 +238,9 @@ impl<'a> Studio<'a> {
         Ok(status)
     }
 
-    /// One chapter, spoken utterance by utterance and joined into one run of
-    /// audio, with a timing for every utterance.
-    ///
-    /// `rate` is the rate the book is already being joined at, or zero when
-    /// this is the first audio of the book, in which case the first voice to
-    /// answer sets it.
+    /// `rate` is the rate the book is already joined at, or zero when this is
+    /// the book's first audio, in which case the first voice to answer sets
+    /// it.
     fn render(
         &self,
         utterances: &[Utterance],
@@ -313,7 +271,7 @@ impl<'a> Studio<'a> {
 
             let at = join(&mut run, &to_rate(&spoken, rate).samples, fade);
             let ends = run.len();
-            // The pause is made here, never asked for. A voice handed nothing
+            // The pause is made here, never asked for: a voice handed nothing
             // to say says something.
             let pause = Pcm::silence(utterance.pause_after_ms, rate);
             join(&mut run, &pause.samples, fade);
@@ -330,10 +288,9 @@ impl<'a> Studio<'a> {
     }
 }
 
-/// The seconds already rendered for this chapter, when what is stored can be
-/// kept: made by this voice, and holding a timing for every utterance of the
-/// score. A chapter cut short by a stop or a refusal has fewer timings than the
-/// score has utterances, which is how it is recognised and re-rendered.
+/// The seconds already rendered, when what is stored can be kept: made by this
+/// voice, with a timing for every utterance of the score. A chapter cut short
+/// has fewer timings than utterances, which is how it is recognised.
 fn kept(
     library: &Library,
     book_id: &str,
@@ -350,25 +307,15 @@ fn kept(
     Ok(Some(rendered.seconds))
 }
 
-/* ---- Joining ------------------------------------------------------------ */
-
-/// Append `next` to `run` without a click at the seam, and answer where in
-/// `run` the appended audio begins.
+/// Appends `next` to `run` without a click at the seam, answering where in
+/// `run` the appended audio begins. The last `fade` samples of `run` are ramped
+/// down and the first `fade` of `next` up, then the two are butted together, so
+/// both sides of the seam are exactly zero.
 ///
-/// The last `fade` samples of `run` are ramped down to silence and the first
-/// `fade` of `next` are ramped up from it; then the two are butted together.
-/// Both sides of the seam are exactly zero, so there is no step to hear.
-///
-/// This is deliberately not an overlap-add. An overlap would take `fade`
-/// milliseconds out of every seam, which is to say out of every pause the
-/// reader configured — a 250 ms sentence pause would come out at 240, a chapter
-/// would be shorter than the sum of what went into it, and every timing after
-/// the first would be a little early. Ramping inside the two pieces costs no
-/// time at all, so the arithmetic is exact.
-///
-/// The cost is five milliseconds of quietening at each end of an utterance.
-/// What is on the other side of that seam is almost always the pause, where
-/// nothing is being quietened but silence; a click is audible everywhere.
+/// Deliberately not an overlap-add: an overlap would take `fade` milliseconds
+/// out of every pause the reader configured, making every timing after the
+/// first a little early. Ramping inside the two pieces costs no time, so the
+/// arithmetic stays exact.
 fn join(run: &mut Vec<i16>, next: &[i16], fade: usize) -> usize {
     if next.is_empty() {
         return run.len();
@@ -411,17 +358,10 @@ fn fade_in(edge: &mut [i16]) {
     }
 }
 
-/* ---- Rates -------------------------------------------------------------- */
-
-/// Put `pcm` at `rate`.
-///
-/// The interpolation is **linear**, and is stated as linear rather than
-/// described as resampling: each output sample is read off the straight line
-/// between the two input samples either side of it. It is not band limited and
-/// does not pretend to be. What it is for is the case where one book is read by
-/// voices that answer at different rates — 22.05 kHz from a model on disk,
-/// 24 kHz from a service — where the alternative is a chapter that plays back
-/// at the wrong pitch. For that, plain and predictable beats clever.
+/// Linear interpolation, not band limited: each output sample is read off the
+/// straight line between the two inputs either side of it. It exists for the
+/// book read by voices answering at different rates, where the alternative is a
+/// chapter played back at the wrong pitch.
 fn to_rate(pcm: &Pcm, rate: u32) -> Pcm {
     if pcm.rate == rate || pcm.rate == 0 || rate == 0 || pcm.samples.is_empty() {
         return Pcm {
@@ -450,8 +390,7 @@ fn ms_samples(ms: u32, rate: u32) -> usize {
     (u64::from(rate) * u64::from(ms) / 1_000) as usize
 }
 
-/// A sample count as seconds. Zero when there is no rate, rather than a
-/// division by zero.
+/// Zero when there is no rate, rather than a division by zero.
 fn seconds_of(samples: usize, rate: u32) -> f64 {
     if rate == 0 {
         return 0.0;
@@ -459,8 +398,7 @@ fn seconds_of(samples: usize, rate: u32) -> f64 {
     samples as f64 / f64::from(rate)
 }
 
-/// Back to 16-bit, saturating. A sum past full scale should be loud, not
-/// inverted.
+/// Saturating: a sum past full scale should be loud, not inverted.
 fn clamp(value: f32) -> i16 {
     if value.is_nan() {
         return 0;
@@ -479,19 +417,15 @@ mod tests {
 
     const VOICE: &str = "neural:test-tone";
     const RATE: u32 = 24_000;
-    /// Samples in one cycle of the test tone. A whole number of them fits in
-    /// every utterance, so the tone begins and ends on a zero and the joins can
-    /// be reasoned about exactly.
+    /// A whole number of cycles fits every utterance, so the tone begins and
+    /// ends on a zero and the joins can be reasoned about exactly.
     const PERIOD: usize = 60;
     /// Cycles of tone per character of text.
     const PER_CHAR: usize = 1;
 
-    /// A voice that says nothing and is entirely predictable: a tone whose
-    /// length follows the text it was handed, beginning and ending at zero.
-    ///
-    /// It also keeps the book of what it was asked to say, which is how the
-    /// tests check that a resumed run does not re-speak a finished chapter and
-    /// that no pause was ever spoken.
+    /// A tone whose length follows the text it was handed, beginning and
+    /// ending at zero. Keeps a record of what it was asked to say, which is how
+    /// the tests check that nothing is re-spoken and no pause was spoken.
     struct Tone {
         rate: u32,
         /// From this call on, the voice answers at a different rate — a second
@@ -522,8 +456,8 @@ mod tests {
         }
     }
 
-    /// How long the tone for `text` is: a whole number of cycles, plus the one
-    /// sample that makes it end on a zero as well as begin on one.
+    /// A whole number of cycles, plus the sample that makes it end on a zero
+    /// as well as begin on one.
     fn tone_samples(text: &str) -> usize {
         text.chars().count() * PER_CHAR * PERIOD + 1
     }
@@ -635,9 +569,8 @@ mod tests {
         )
     }
 
-    /// What the joined length of a chapter must be: every piece of audio, less
-    /// one overlap per seam. Written out here rather than taken from the studio
-    /// so the test and the code can disagree.
+    /// Written out here rather than taken from the studio, so the test and the
+    /// code can disagree.
     fn expected_samples(utterances: &[Utterance]) -> usize {
         utterances
             .iter()

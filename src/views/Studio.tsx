@@ -1,45 +1,6 @@
-/* The studio: where a reader turns a book into an audiobook.
- *
- * Set as a page of the book's apparatus and not as a wizard. There are no
- * steps, nothing is disclosed one panel at a time, and nothing is hidden until
- * a previous decision has been made: the whole of it — what the book is, which
- * voices this machine can offer, what a cloud voice would cost, what has been
- * rendered so far and the two ways out — stands on one page in the order a
- * reader would ask about it. A page can be read in any direction. A wizard
- * cannot, and a reader who wants to know the cost before choosing a voice
- * should not have to choose one to find out.
- *
- * Five things here are deliberate.
- *
- * **The actions are objects, not words.** For three versions "fetch", "keep"
- * and "begin" were words in ink at the end of a line, indistinguishable from
- * the prose they sat in, and a reader could not tell what was pressable.
- * DESIGN §6b settled it: they are Buttons now, from components/ui.tsx, and
- * begin is the primary one because rendering a book is what this page exists
- * for. The words did not change. The boundary is what was missing.
- *
- * **No voice is silently withheld.** A voice that cannot read this book's
- * language is listed, disabled, with the reason on its own second line — an
- * absent voice reads as a broken application, and a reader hunting for the
- * voice they installed yesterday will conclude the feature is broken rather
- * than that their book is in Russian.
- *
- * **A key is written and never read back.** `api().setSecret` takes it and
- * `api().hasSecret` answers whether one is set; that is the whole of what this
- * page knows. The field is emptied the moment the key is kept, so the key is
- * not left sitting in a form for the next person at the machine.
- *
- * **Cost is stated before the work, as a range, and called an estimate.** It is
- * characters times the service's published rate. Rates change and none of them
- * is ours, so it is given as a range and as "about", and the sentence says
- * plainly whose bill it is.
- *
- * **Progress is a line of type.** Which chapter of how many, and the audio so
- * far. Not a bar: a bar of a book being read aloud is a lie about linearity —
- * chapters differ in length by a factor of ten — and DESIGN §7 has no animation
- * for "work is happening" because a sentence that changes is the honest form of
- * it.
- */
+/* A key is written and never read back: `api().setSecret` takes one and
+ * `api().hasSecret` answers whether one is set. That is the whole of what this
+ * page knows about a key. */
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useShell } from "../App";
@@ -53,27 +14,19 @@ import "../styles/studio.css";
 /** Characters to a word, as the colophon reckons a book's length. */
 const CHARS_PER_WORD = 5.6;
 
-/* Signed 16-bit mono, which is the one format the studio keeps. A neural voice
- * renders at 22,050 samples a second and a cloud voice at 24,000, so this is
- * the larger of the two: a figure for the space audio takes should never be
- * short of what it actually took. */
+/* Signed 16-bit mono at 24,000 samples a second — the cloud rate, which is the
+ * larger of the two the studio renders at, so an estimate of the space audio
+ * takes is never short of what it actually took. */
 const BYTES_PER_SECOND = 48_000;
 
-/** How often the rendering is asked where it has got to. */
 const POLL_MS = 2_000;
 
 /** Every cloud voice's id is `cloud:<service>:<voice>`; core/src/narrate/cloud.rs. */
 const CLOUD_PREFIX = "cloud:";
 
-/* ---- The services that bill ---------------------------------------------- */
-
-/** One service the engine can speak through, with what it charges.
- *
- * The rates are dollars for a million characters, as each service publishes
- * them, and they are held as a range because every one of these has more than
- * one tier and none of them is bound to keep the price. They are used for one
- * purpose only: telling a reader roughly what an eight-hour book will cost
- * before they start it rather than after. */
+/** One service the engine can speak through. The rates are a range because
+ * every one of these has more than one tier and none is bound to keep its
+ * price; they are used only for the estimate. */
 interface Service {
   /** The slug in the voice's id, and in the name its key is kept under. */
   slug: string;
@@ -81,11 +34,10 @@ interface Service {
   /** US dollars for a million characters, low and high. */
   low: number;
   high: number;
-  /** Anything else the reader has to paste, named by key. A service's own name
-   * is the same in every language; its two sentences of instruction are not. */
+  /** A key for the extra instruction this service needs pasted, if any. */
   aside: string | null;
-  /** The key for what this service will not accept, or null where nothing
-   * about a key can be judged before it is tried. */
+  /** The message key for what this service will not accept, or null where
+   * nothing about a key can be judged before it is tried. */
   malformed?: (key: string) => string | null;
 }
 
@@ -106,9 +58,9 @@ const SERVICES: readonly Service[] = [
 /** Where a cloud voice's key is kept. The engine reads it under this name. */
 const secretName = (slug: string) => `voice.${slug}.key`;
 
-/** The service a voice belongs to, or null for a voice that belongs to this
- * machine. A cloud voice from a service this page has no rate for is still
- * shown, and still takes a key; it is only the cost that goes unstated. */
+/** The service a voice belongs to, or null for a voice on this machine. A cloud
+ * voice from a service with no rate here is still shown and still takes a key;
+ * only the cost goes unstated. */
 function slugOf(voiceId: string): string | null {
   if (!voiceId.startsWith(CLOUD_PREFIX)) return null;
   const rest = voiceId.slice(CLOUD_PREFIX.length);
@@ -118,21 +70,16 @@ function slugOf(voiceId: string): string | null {
 
 const serviceOf = (slug: string) => SERVICES.find((service) => service.slug === slug) ?? null;
 
-/* ---- Languages ----------------------------------------------------------- */
-
 /** The primary subtag, lowercased, as core/src/narrate/voice.rs::primary has
  * it: `ru-RU`, `ru_RU` and `RU` all give `ru`. */
 function primary(tag: string): string {
   return (tag.split(/[-_]/)[0] ?? "").trim().toLowerCase();
 }
 
-/** A language's name in the reader's own language, or the tag when the machine
- * has no name for it.
- *
- * Named by the primary subtag alone, because that is the whole of what decides
- * whether a voice may read a book: "English", not "British English", so that a
- * `en-GB` voice offered for an `en-US` book does not read as a mismatch it is
- * not. */
+/** A language's name in the reader's own language, or the tag where there is no
+ * name for it. Named by the primary subtag alone — "English", not "British
+ * English" — so an `en-GB` voice offered for an `en-US` book does not read as a
+ * mismatch it is not. */
 function languageName(w: Words, tag: string | null): string {
   const clean = primary(tag ?? "");
   if (!clean) return "";
@@ -143,11 +90,9 @@ function languageName(w: Words, tag: string | null): string {
   }
 }
 
-/** Whether a voice should be offered for a book in `lang`, by the engine's own
- * rule: the primary subtag and nothing else, so an `en-GB` voice reads an
- * `en-US` book and a `ru-RU` voice does not go near it. A book that states no
- * language matches everything — there is nothing to judge a voice against, and
- * hiding every voice would leave the page empty for no stated reason. */
+/** Whether a voice may be offered for a book in `lang`, by the engine's own
+ * rule: the primary subtag and nothing else. A book that states no language
+ * matches everything. */
 function speaks(voice: Voice, lang: string | null): boolean {
   const wanted = primary(lang ?? "");
   if (!wanted) return true;
@@ -155,10 +100,8 @@ function speaks(voice: Voice, lang: string | null): boolean {
 }
 
 /** The languages a voice holds, written out: "English and Russian".
- *
- * `studio.languages.and` is standing in for Intl.ListFormat, which lib/i18n.ts
- * has no helper for; the last conjunction is the only part of a list that
- * differs between these three languages, so one key carries it. */
+ * `studio.languages.and` stands in for Intl.ListFormat, which lib/i18n.ts has
+ * no helper for. */
 function languagesOf(w: Words, voice: Voice): string {
   const names = [...new Set(voice.languages.map((tag) => languageName(w, tag)).filter(Boolean))];
   if (names.length === 0) return w.t("studio.languages.none");
@@ -169,12 +112,10 @@ function languagesOf(w: Words, voice: Voice): string {
   });
 }
 
-/* ---- Choosing a voice ---------------------------------------------------- */
-
-/** Mirrors core/src/narrate/voice.rs::best_for, which is what the engine will
- * actually use when the reader has chosen no voice: the exact tag before the
- * same language in another region, then a voice that needs nothing fetched,
- * then the order the engines offered them in. */
+/** Mirrors core/src/narrate/voice.rs::best_for, which is what the engine uses
+ * when the reader has chosen no voice: the exact tag before the same language
+ * in another region, then a voice that needs nothing fetched, then the order
+ * the engines offered them in. Keep the two in step. */
 function bestFor(voices: readonly Voice[], lang: string | null): Voice | null {
   let best: Voice | null = null;
   let bestKey = -1;
@@ -207,17 +148,12 @@ function impediment(w: Words, voice: Voice, lang: string | null): string | null 
   return null;
 }
 
-/* ---- Figures, in words --------------------------------------------------- */
-
-/** Rounded to a figure the reader can trust, not to the character. */
 function roundWords(words: number): number {
   if (words >= 10_000) return Math.round(words / 1_000) * 1_000;
   if (words >= 1_000) return Math.round(words / 100) * 100;
   return Math.round(words / 10) * 10;
 }
 
-/** A length of audio, as a person says it out loud. Under a minute is not
- * worth a figure, and `duration` in lib/i18n.ts does the rest. */
 function spellDuration(w: Words, seconds: number): string {
   return seconds < 60 ? w.t("duration.lessThanAMinute") : w.duration(seconds);
 }
@@ -231,19 +167,16 @@ function spellBytes(w: Words, bytes: number): string {
   return w.t("unit.bytes", { count: Math.round(bytes) });
 }
 
-/** A sentence the engine wrote, closed. Null and empty stay null, so a caller
- * can fall back to a sentence of its own. */
+/** A sentence the engine wrote, given a full stop. Null and empty stay null, so
+ * a caller can fall back to a sentence of its own. */
 function stopped(message: string | null): string | null {
   const said = message?.trim() ?? "";
   if (said === "") return null;
   return /[.!?…]$/.test(said) ? said : `${said}.`;
 }
 
-/* Dollars, to the cent where a cent still means something.
- *
- * lib/i18n.ts has no money helper, so `unit.dollars` carries the sign and the
- * figure goes through Intl here. Every one of these services publishes in US
- * dollars and bills in them, so the currency is not the reader's to choose. */
+/* Every one of these services publishes and bills in US dollars, so the
+ * currency is not the reader's to choose. `unit.dollars` carries the sign. */
 function money(w: Words, dollars: number): string {
   const amount =
     dollars >= 10
@@ -255,28 +188,19 @@ function money(w: Words, dollars: number): string {
   return w.t("unit.dollars", { amount });
 }
 
-/** A voice's name set inside a sentence rather than at the head of one. The
- * system's voice is called "The system voice", and "Read by The system voice"
- * is a capital in the middle of a clause. Only a leading article is touched.
- *
- * It is an English rule and it is applied only to English. A name the engine
- * hands over is not the interface's to re-spell: "Gelesen von the system voice"
- * and «Читает the system voice» are an English article dropped into a German
- * and a Russian sentence, which is worse than the capital it was avoiding.
- * German and Russian get the name exactly as it arrived. */
+/** Lower-case a voice name's leading article so it can sit inside a sentence:
+ * "Read by The system voice" is a capital mid-clause. English only — dropping
+ * an English article into a German or Russian sentence is worse than the
+ * capital it avoided. */
 function inSentence(w: Words, name: string): string {
   if (w.lang !== "en") return name;
   return name.startsWith("The ") ? `the ${name.slice(4)}` : name;
 }
 
-/* ---- The page ------------------------------------------------------------ */
-
 export interface StudioProps {
-  /** The book being made into an audiobook. */
   bookId: string;
-  /** Where the reader came from, which is where the way out leads and what it
-   * is called. The word at the foot of the reading page sends "reader"; a
-   * book's row in the library sends "library". */
+  /** Where the reader came from: the way out leads back there and is named for
+   * it. */
   from?: "reader" | "library";
   /** Overrides the default way out, for a host that shows this as a sheet. */
   onClose?: () => void;
@@ -284,7 +208,6 @@ export interface StudioProps {
 
 export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   const { go, settings, update } = useShell();
-  /* The interface's language, settled by the page in front. See Index.tsx. */
   useLangSetting(settings.lang);
   const w = useLang();
   const { t } = w;
@@ -296,16 +219,11 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   const [status, setStatus] = useState<NarrationStatus | null>(null);
   /** What is typed in a key field, by service, until it is kept. */
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  /** Why the key last offered to a service was not kept, by service. It is set
-   * under the field it belongs to, not at the foot of the page. */
+  /** Why the key last offered to a service was not kept, by service. */
   const [keyTrouble, setKeyTrouble] = useState<Record<string, Said | null>>({});
-  /** The voice being fetched, so its button can say so while it happens. */
   const [fetching, setFetching] = useState<string | null>(null);
-  /** The audiobook being written out, for the same reason. */
   const [writing, setWriting] = useState<AudioExport | null>(null);
-  /** Where an audiobook was last written. */
   const [written, setWritten] = useState<string | null>(null);
-  /** A sentence about the last thing asked for that did not work. */
   const [trouble, setTrouble] = useState<Said | null>(null);
   /** Bumped to ask the engine for the voices and the keys again. */
   const [reloads, setReloads] = useState(0);
@@ -328,17 +246,16 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     };
   }, [bookId]);
 
-  // The voices, and whether each service has a key. Asked for again whenever a
-  // voice is fetched or a key is kept, because both change what is on offer:
-  // the engine lists a service's voices only once its key is there.
+  // Asked for again whenever a voice is fetched or a key is kept: the engine
+  // lists a service's voices only once its key is there.
   useEffect(() => {
     let live = true;
     void api()
       .then(async (engine) => {
         const offered = await engine.voices();
-        // Every service this page knows of, and any the engine turns out to be
+        // Every service this page knows of, plus any the engine turns out to be
         // offering that it does not, so a desk never says "no key yet" over a
-        // list of voices that only a key could have produced.
+        // list of voices only a key could have produced.
         const wanted = [
           ...new Set([
             ...SERVICES.map((service) => service.slug),
@@ -383,9 +300,6 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
 
   const state = status?.state ?? "none";
 
-  /* The rendering is asked where it has got to while there is anywhere for it
-   * to get to. A finished book and a failed one are asked once and then left
-   * alone; asking again is what the buttons below do. */
   useEffect(() => {
     if (state === "ready" || state === "failed") return;
     const timer = window.setInterval(refresh, POLL_MS);
@@ -413,9 +327,8 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
 
   const lang = book?.language ?? null;
 
-  /* The voice this book would be read in: the reader's own choice where they
-   * have made one and it is here, and otherwise the one the engine would pick
-   * for the book's language. */
+  /* The reader's own choice where they have made one and it is still here,
+   * otherwise the one the engine would pick for the book's language. */
   const chosen = useMemo<Voice | null>(() => {
     const kept = settings.voice
       ? (voices.find((voice) => voice.id === settings.voice) ?? null)
@@ -521,8 +434,6 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     [bookId],
   );
 
-  /* ---- What each group holds --------------------------------------------- */
-
   const here = voices.filter(
     (voice) => voice.kind !== "cloud" && (!voice.download || voice.download.installed),
   );
@@ -539,19 +450,15 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
   ];
   const desks = [...new Set(slugs)];
 
-  /* Whether there is audio to throw away. A book with no narration has none
-   * whatever else the page says: offering to discard it under the sentence
-   * "Nothing rendered yet." is the page contradicting itself. */
+  /* Whether there is audio to throw away, which gates the discard button: it
+   * must not appear under the sentence "Nothing rendered yet." */
   const rendered = status
     ? status.state !== "none" && (status.seconds > 0 || status.done > 0)
     : false;
   const cloudService = chosen ? serviceOf(slugOf(chosen.id) ?? "") : null;
 
-  /* What the book is, and what it would come to. Each shape of the opening is a
-   * whole sentence in the catalogue rather than clauses joined here: English
-   * can hang "Read by Ava, at 190 words a minute" off a comma and lower-case
-   * the clause it borrowed, and no other language will take that apart the same
-   * way. */
+  /* Each shape of the opening is a whole sentence in the catalogue rather than
+   * clauses joined here: no two of these languages join clauses the same way. */
   const opening = (() => {
     if (!book) return "";
     const length = t("studio.length", {
@@ -608,9 +515,8 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
       case "ready":
         return t("studio.progress.ready", { count: total, duration });
       case "failed":
-        // The engine writes its refusals as sentences for a reader, but it
-        // writes them as clauses to be put in a sentence. Here one stands on
-        // its own between two full stops, so it is given one.
+        // The engine writes its refusals as clauses to be set in a sentence.
+        // Here one stands on its own, so it is given a full stop.
         return stopped(status.message) ?? t("studio.progress.failed");
       case "none":
       default:
@@ -618,11 +524,6 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
     }
   })();
 
-  /* A voice, as a line of a list that leads to its own choosing. The row is the
-   * target across its whole width; the button at its end, where there is one,
-   * is its own. A voice that cannot read this book is disabled with its reason
-   * on the second line — not in a parenthesis after its name, which is where a
-   * reason goes to be missed. */
   const voiceRow = (voice: Voice, note: string | null, trailing?: ReactNode) => {
     const blocked = !speaks(voice, lang);
     const reason = blocked ? impediment(w, voice, lang) : null;
@@ -793,10 +694,6 @@ export function Studio({ bookId, from = "reader", onClose }: StudioProps) {
           )}
 
           {state === "ready" && (
-            /* What each one is, set under its own name rather than opposite it.
-             * A value at the right of a row is two or three words; these are
-             * sentences, and a sentence set right-aligned rags down its left
-             * edge the moment it wraps. */
             <Group title={t("studio.group.waysOut")}>
               <Row
                 title={t("studio.m4b")}

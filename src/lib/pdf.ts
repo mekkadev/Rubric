@@ -1,14 +1,10 @@
-/* pdf.js, kept entirely on disk.
+/* pdf.js, kept entirely on disk: the application makes no network request, so
+ * the worker, the CMaps a CJK file needs, the standard font data and the
+ * WebAssembly image decoders are all bundled by Vite and handed over from
+ * memory. The wasm is not optional — a scanned book is nearly always CCITT G4
+ * or JBIG2, and pdf.js cannot decode one without it.
  *
- * The application never makes a network request, so everything pdf.js would
- * otherwise fetch is bundled by Vite and handed to it from memory: the worker,
- * the CMaps a CJK file needs, the standard font data, and the WebAssembly that
- * decodes JBIG2, CCITT and JPEG 2000 images. That last one is not optional —
- * a scanned book is nearly always CCITT G4 or JBIG2, and without the wasm here
- * pdf.js cannot decode a single page of one.
- *
- * This module is the whole of the pdf.js surface. PdfPages.tsx calls what is
- * exported here and nothing else. */
+ * This module is the whole of the pdf.js surface. */
 
 import type {
   PDFDocumentProxy,
@@ -279,8 +275,6 @@ function cancelled(error: unknown): boolean {
     (error as { name?: unknown }).name === "RenderingCancelledException"
   );
 }
-
-/* ---- The stock the page is printed on ---------------------------------- */
 
 export interface Stock {
   /** The paper colour itself. */

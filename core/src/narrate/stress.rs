@@ -1,63 +1,35 @@
-//! Where the stress falls in a Russian word.
+//! Where the stress falls in a Russian word: 872,742 word forms, each with the
+//! vowel it stresses, in one megabyte compiled into the binary. Russian stress
+//! is lexical, and vowel reduction depends on it, so
+//! [`crate::narrate::neural`] cannot get it from the spelling.
 //!
-//! [`crate::narrate::neural`] can turn Russian spelling into the phonemes a
-//! Piper model was trained on, and its own documentation named the hole it was
-//! left with: Russian stress is lexical, so nothing in the spelling of a word
-//! says where it lands. Without it every vowel keeps its full value and no
-//! stress mark is printed, which is exactly what makes a reading sound wooden —
-//! Russian vowel reduction is driven by stress, so a narrator that does not
-//! know the stress is a metronome with a vocabulary.
-//!
-//! This module is the dictionary that closes it: 872,742 word forms, each with
-//! the vowel it stresses, in one megabyte compiled into the binary.
-//!
-//! # Where the words come from
-//!
-//! The **English Wiktionary**, whose Russian entries carry the stress on the
-//! headword and on every cell of every inflection table, taken from the
-//! machine-readable extraction published at
+//! The words come from the English Wiktionary's machine-readable extraction at
 //! <https://kaikki.org/dictionary/Russian/>. `tools/stress.py` fetches it,
-//! throws away everything that is not a modern accented Cyrillic word form, and
-//! writes `stress.bin` beside this file.
+//! keeps the modern accented Cyrillic word forms, and writes `stress.bin`
+//! beside this file.
 //!
 //! **`stress.bin` is Creative Commons Attribution-ShareAlike (and GFDL 1.3) —
 //! the licence of all English Wiktionary text — attributed to Wiktionary and
-//! its contributors.** The rest of Rubric is not; a bundled dictionary keeps
-//! the licence it arrived under. Redistribution is what that licence is for, so
-//! shipping it is allowed, and nothing here ships data whose licence is
-//! unknown.
+//! its contributors.** The rest of Rubric is not: a bundled dictionary keeps
+//! the licence it arrived under.
 //!
-//! # The shape of the file
-//!
-//! A sorted table with a block index, front-coded and deflated. Sorted because
-//! a lookup is then a binary search over 27,274 block heads followed by a scan
-//! of at most 32 entries; front-coded because Russian inflection means the
-//! table is mostly a list of words that share their first six letters with the
-//! one above; deflated because a megabyte in the binary is cheaper than four,
-//! and the four are only paid for by a reader who actually narrates a Russian
-//! book on a machine with no espeak-ng.
-//!
-//! The exact layout is written down in `tools/stress.py`, which is the only
+//! The file is a sorted, front-coded, deflated table with a block index, so a
+//! lookup is a binary search over 27,274 block heads and a scan of at most 32
+//! entries. Its exact layout is written down in `tools/stress.py`, the only
 //! thing that writes it.
 //!
-//! # Homographs
-//!
-//! `замок` is two words in Russian and one on the page, and so are `мука`,
-//! `потом`, `дома` and about sixteen thousand others. **A spelling with more
-//! than one reading is resolved by part of speech when the words around it
-//! settle which one it is — a noun after a preposition, a verb after a subject
-//! pronoun — and otherwise takes the commoner reading**, which is the first one
-//! in the file. Which is commoner was decided by hand for the homographs a book
-//! actually contains; see `COMMONER` in `tools/stress.py`, where the list and
-//! the reasoning are written out. This is a guess about which word was meant,
-//! never a guess about how Russian works.
+//! A spelling with more than one reading is resolved by part of speech when the
+//! words around it settle which one it is — a noun after a preposition, a verb
+//! after a subject pronoun — and otherwise takes the commoner reading, which is
+//! the first in the file. Which is commoner was decided by hand; see `COMMONER`
+//! in `tools/stress.py`.
 
 use std::cmp::Ordering;
 use std::io::Read as _;
 use std::sync::OnceLock;
 
-/// The dictionary, compiled in. Built by `tools/stress.py`; see this module's
-/// documentation for the source and the licence.
+/// Built by `tools/stress.py`; see the module documentation for the source and
+/// the licence.
 const BLOB: &[u8] = include_bytes!("stress.bin");
 
 /// The first eight bytes of the blob, the last of them the format version.
@@ -66,22 +38,18 @@ const MAGIC: &[u8; 8] = b"RUBSTRS\x01";
 /// Magic, alphabet size, block size, two reserved, then four `u32` counts.
 const HEADER: usize = 8 + 1 + 1 + 2 + 4 * 4;
 
-/// The 32 letters a key may be spelled with, in Unicode order, with `ё` left
-/// out on purpose: `ё` is always stressed, the narrator knows that without
-/// being told, and a word containing it is never filed here. Because the codes
-/// follow Unicode order, comparing two keys byte by byte is the same as
-/// comparing the words, which is what makes the binary search legitimate.
+/// The 32 letters a key may be spelled with, in Unicode order. `ё` is left out
+/// because it is always stressed and never filed here. The Unicode ordering is
+/// what makes a byte-by-byte key comparison the same as comparing the words,
+/// and so what makes the binary search legitimate.
 const ALPHABET: &str = "абвгдежзийклмнопрстуфхцчшщъыьэюя";
 
-/// The longest key the length byte can describe. Six bits of it are the length;
-/// the other two say how many readings follow.
+/// Six bits of the length byte are the length; the other two say how many
+/// readings follow.
 const MAX_KEY: usize = 63;
 
-/* ---- Parts of speech ----------------------------------------------------- */
-
-/// As much grammar as this module has, which is as much as the words around a
-/// homograph will honestly support. Anything finer needs a parser; anything
-/// coarser does not separate `вести́` the verb from `ве́сти` the noun.
+/// As much grammar as the words around a homograph support: anything finer
+/// needs a parser, anything coarser cannot separate `вести́` from `ве́сти`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     Noun,
@@ -90,8 +58,8 @@ pub enum Part {
     Adverb,
 }
 
-/// The codes the file is written with. Zero means a spelling with one reading,
-/// where there is nothing to disambiguate and the byte is spent elsewhere.
+/// The codes the file is written with. Zero means one reading, where there is
+/// nothing to disambiguate.
 const NOUN: u8 = 1;
 const VERB: u8 = 2;
 const ADJECTIVE: u8 = 3;
@@ -109,9 +77,8 @@ impl Part {
     }
 }
 
-/// Prepositions, after which the next word belongs to a noun phrase and is not
-/// a finite verb. This settles `пропа́сть`/`про́пасть`, `вести́`/`ве́сти`,
-/// `село́`/`се́ло` and their kind whenever a book writes them with one in front.
+/// After one of these the next word belongs to a noun phrase and is not a
+/// finite verb, which settles `пропа́сть`/`про́пасть` and its kind.
 #[rustfmt::skip]
 const PREPOSITIONS: &[&str] = &[
     "без", "в", "во", "для", "до", "за", "из", "изо", "к", "ко", "между", "на",
@@ -125,11 +92,8 @@ const SUBJECTS: &[&str] = &[
     "она", "они", "оно", "он", "вы", "кто", "мы", "ты", "что", "я",
 ];
 
-/// What the word before this one says about which part of speech it is.
-///
-/// Two rules and no more, because two rules can be stated and checked. Anything
-/// they do not settle is left to the commoner reading, which is what happens
-/// for the great majority of words in any case.
+/// Two rules only, because two can be stated and checked; anything they do not
+/// settle falls to the commoner reading.
 pub fn expected(before: Option<&str>) -> Option<Part> {
     let previous = before?.trim().to_lowercase().replace('\u{0301}', "");
     if previous.is_empty() {
@@ -144,8 +108,6 @@ pub fn expected(before: Option<&str>) -> Option<Part> {
     None
 }
 
-/* ---- The table ----------------------------------------------------------- */
-
 struct Table {
     /// Where each block begins in `body`.
     offsets: Vec<u32>,
@@ -155,9 +117,8 @@ struct Table {
 }
 
 /// Read once, on the first Russian word that needs it, and kept. A blob that
-/// does not parse is `None` and every lookup then answers `None`, which is the
-/// behaviour this module had before the dictionary existed: even vowels and no
-/// stress mark. Nothing here may panic.
+/// does not parse is `None` and every lookup then answers `None`, giving even
+/// vowels and no stress mark. Nothing here may panic.
 fn table() -> Option<&'static Table> {
     static TABLE: OnceLock<Option<Table>> = OnceLock::new();
     TABLE.get_or_init(|| parse(BLOB)).as_ref()
@@ -208,8 +169,8 @@ fn parse(blob: &[u8]) -> Option<Table> {
 }
 
 impl Table {
-    /// The key a block begins with, which is written out whole so that a binary
-    /// search can read it without decoding anything before it.
+    /// Written out whole, so a binary search reads it without decoding
+    /// anything before it.
     fn head(&self, block: usize) -> Option<&[u8]> {
         let at = *self.offsets.get(block)? as usize;
         if *self.body.get(at)? != 0 {
@@ -265,9 +226,9 @@ impl Table {
     }
 }
 
-/// One word as the key it is filed under: one byte a letter, indexed into
-/// [`ALPHABET`]. `None` for anything the table cannot hold — a word with `ё` in
-/// it, a Latin letter, a digit, a word longer than the length byte allows.
+/// One byte a letter, indexed into [`ALPHABET`]. `None` for anything the table
+/// cannot hold: `ё`, a Latin letter, a digit, or a word too long for the length
+/// byte.
 fn encode(word: &str) -> Option<Vec<u8>> {
     let mut key = Vec::with_capacity(word.len() / 2);
     for letter in word.chars() {
@@ -285,13 +246,9 @@ fn encode(word: &str) -> Option<Vec<u8>> {
 }
 
 /// Which vowel of `word` is stressed, counted from zero, or `None` when the
-/// dictionary does not hold it.
-///
-/// `expecting` is what the sentence around the word says it is, from
-/// [`expected`]. A spelling with one reading ignores it. A spelling with
-/// several takes the first reading of that part of speech, and where there is
-/// none — because the context said nothing, or because both readings are nouns,
-/// as `за́мок` and `замо́к` are — it takes the commoner reading instead.
+/// dictionary does not hold it. `expecting` comes from [`expected`]; a spelling
+/// with one reading ignores it, and one with several takes the first reading of
+/// that part of speech, falling back to the commoner reading.
 pub fn look_up(word: &str, expecting: Option<Part>) -> Option<usize> {
     let key = encode(word)?;
     let readings = table()?.find(&key)?;
@@ -305,16 +262,15 @@ pub fn look_up(word: &str, expecting: Option<Part>) -> Option<usize> {
     readings.first().map(|reading| usize::from(reading & 0x1F))
 }
 
-/// Whether the dictionary holds this spelling at all, whatever it says about
-/// it. This is how coverage over a real page of Russian is measured.
+/// Whether the dictionary holds this spelling at all; how coverage is
+/// measured.
 pub fn holds(word: &str) -> bool {
     encode(word)
         .and_then(|key| table().and_then(|table| table.find(&key)))
         .is_some()
 }
 
-/// How many word forms the dictionary holds. Zero if the blob did not parse,
-/// which is the one thing worth being able to see from outside.
+/// Zero if the blob did not parse.
 pub fn words() -> usize {
     table().map_or(0, |table| table.words)
 }
@@ -332,9 +288,8 @@ mod tests {
         assert_eq!(table.offsets.len(), table.words.div_ceil(32));
     }
 
-    /// A table of words whose stress is not in dispute, written out by hand.
-    /// The index is the stressed vowel counted from zero, and every one of them
-    /// was checked against the accent Wiktionary prints for it.
+    /// The index is the stressed vowel counted from zero, checked against the
+    /// accent Wiktionary prints.
     #[test]
     fn the_dictionary_agrees_with_words_whose_stress_is_known() {
         for (word, at) in [
@@ -386,8 +341,8 @@ mod tests {
         assert_eq!(look_up("МОСКВА", None), Some(1));
     }
 
-    /// Homographs: the part of speech decides where the sentence settles it,
-    /// and the commoner reading stands where it does not.
+    /// The part of speech decides where the sentence settles it; the commoner
+    /// reading stands where it does not.
     #[test]
     fn a_homograph_takes_the_reading_the_sentence_asks_for() {
         // Two nouns, and no context can tell them apart: the commoner reading
@@ -464,8 +419,8 @@ mod tests {
         assert!(!holds(""));
     }
 
-    /// A blob that is damaged is refused rather than read: nothing here may
-    /// panic on bytes, even bytes we shipped ourselves.
+    /// A damaged blob is refused rather than read: nothing here may panic on
+    /// bytes, even bytes we shipped ourselves.
     #[test]
     fn a_damaged_blob_is_refused_rather_than_read() {
         assert!(parse(&[]).is_none());

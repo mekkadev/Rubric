@@ -1,11 +1,7 @@
 @import "./fonts.css";
 @import "./tokens.css";
 
-/* The four sizes DESIGN §4 tabulates that tokens.css does not yet name, held
- * as ratios of the body so they keep their proportion when the reader changes
- * it. Each stylesheet had otherwise been writing its own literal or its own
- * ratio for the same role. The comment beside each is its value at 19px, which
- * is the figure in the table. These belong in tokens.css. */
+/* Ratios of --size-body; the comment on each is its value at the 19px default. */
 :root {
   --size-title: calc(var(--size-body) * 1.79); /* 34px */
   --size-entry: calc(var(--size-body) * 0.895); /* 17px */
@@ -14,18 +10,6 @@
   --size-furniture: calc(var(--size-body) * 0.58); /* 11px */
 }
 
-/* The four marker inks DESIGN §3 names, which tokens.css does not yet carry.
- * Every surface that offers them — the settings sheet, the line a selection
- * offers, the wash on a mark in the text — was reaching for these names and
- * falling back to plain ink, so three of the four pigments were the same grey
- * and the reader was being offered a choice that did not exist.
- *
- * The vermilion is the stock's own, so a mark made in it is the same red as
- * the reader's other traces on that paper. The other three are the values in
- * DESIGN §3, in their light and dark castings. They are never text colour and
- * never the interface's: they are washed behind a passage the reader chose,
- * at the one strength every wash in the product is mixed at. These belong in
- * tokens.css beside the stocks. */
 :root {
   --ink-rubric: var(--rubric);
   --ink-ochre: #b8860b;
@@ -41,27 +25,10 @@
   --ink-azure: #5b84d6;
 }
 
-/* A sheet is laid on the page and the page gives up the room it takes.
- *
- * Every sheet in the product — the settings, a translation — stands against the
- * trailing edge and publishes its width as `--sheet-width` while it is down
- * (settings.css and selection.css declare the widths; the components set
- * `data-sheet` on this element). Without this the sheet lands halfway across
- * whatever is behind it and leaves a column of three-letter line ends and
- * cut-off furniture against its edge: half a recto on the reading page, the
- * count of books and CHOOSE A FILE on the library.
- *
- * Giving the room up is also the point of setting the type from a sheet rather
- * than from a screen of its own. What is being proofed is the reader's own
- * page, whole and at its own measure, and it re-sets under them as they set it.
- *
- * The pages are named rather than selected structurally, so that the sheets
- * themselves — which are also children of the root — are not given a margin
- * against their own edge. A page never gives up so much that it has nothing
- * left to set.
- *
- * A fixed-layout book is not in this list. It is a stack of pictures of paper
- * with no type of ours to cut, and the sheet simply covers part of a picture. */
+/* An open sheet publishes its width as --sheet-width (declared in settings.css
+ * and selection.css) and the page below insets by it. Pages are listed by name,
+ * not selected structurally: the sheets are root children too and must not be
+ * inset against their own edge. */
 .index,
 .catalogue,
 .log,
@@ -70,7 +37,6 @@
   padding-inline-end: min(var(--sheet-width, 0px), calc(100% - var(--baseline) * 12));
 }
 
-/* Reset, but only as far as a reading application needs. */
 *,
 *::before,
 *::after {
@@ -96,7 +62,12 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 
-  /* Restock: the only thing that animates on a theme change. */
+  /* Use font-variant-*, never font-feature-settings: the latter does not
+   * inherit as a set (a descendant setting one feature drops the rest) and
+   * silently wins over font-variant-* for the same OpenType tag. */
+  font-kerning: normal;
+  font-variant-ligatures: common-ligatures contextual;
+
   transition:
     background-color var(--restock-duration) ease,
     color var(--restock-duration) ease;
@@ -107,7 +78,6 @@ body {
   color: var(--ink);
 }
 
-/* The window is draggable by its top strip, since there is no title bar. */
 .titlebar-drag {
   position: fixed;
   inset: 0 0 auto 0;
@@ -125,8 +95,6 @@ button {
   cursor: default;
 }
 
-/* Focus is shown with ink, never with the rubric — the accent belongs to the
- * reader's marks alone. */
 :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
@@ -138,16 +106,10 @@ a {
   text-decoration-thickness: from-font;
 }
 
-/* Numbers must never shift horizontally as they change. */
 .tnum {
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
-/* Running heads, folios, and every other piece of page furniture.
- *
- * DESIGN §4 gives this 11px over 14; §5 says every vertical dimension is a
- * multiple of the baseline, and 14 is not. The grid wins, as it does for the
- * marginalia in reader.css. */
 .furniture {
   font-size: var(--size-furniture);
   line-height: var(--baseline);
@@ -155,4 +117,5 @@ a {
   letter-spacing: 0.11em;
   text-transform: uppercase;
   color: var(--ink-muted);
+  font-variant-numeric: lining-nums tabular-nums;
 }

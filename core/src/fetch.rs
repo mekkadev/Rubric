@@ -1,9 +1,6 @@
-//! Getting books off the internet.
-//!
-//! The interface accepts one thing: an address. Whatever a reader pastes should
-//! end up as a book if a book is reachable from it — a direct file link, a
-//! Project Gutenberg or Standard Ebooks landing page, a redirect chain, a
-//! `Content-Disposition` attachment with no extension in the URL.
+//! Getting books off the internet. Whatever a reader pastes should end up as a
+//! book if a book is reachable from it: a direct file link, a catalogue landing
+//! page, a redirect chain, a `Content-Disposition` attachment.
 
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -13,7 +10,6 @@ use ureq::ResponseExt;
 use crate::model::Format;
 use crate::{Error, Result};
 
-/// A downloaded file, before detection.
 #[derive(Debug, Clone)]
 pub struct Download {
     pub bytes: Vec<u8>,
@@ -21,8 +17,7 @@ pub struct Download {
     /// segment, else `download`.
     pub filename: String,
     pub content_type: Option<String>,
-    /// The address actually fetched, after redirects and page resolution. This
-    /// is what the library records as the book's source.
+    /// The address actually fetched, after redirects and page resolution.
     pub final_url: String,
 }
 
@@ -42,19 +37,10 @@ const PROSE_CHARS: usize = 4096;
 /// Prose per link a page must carry to read as a book rather than an index.
 const CHARS_PER_LINK: usize = 500;
 
-/// Fetch an address and return the bytes of a book.
-///
-/// Requirements:
-///
-/// * Follow up to 8 redirects; refuse to leave `http`/`https`.
-/// * Refuse anything over [`crate::MAX_BOOK_BYTES`], checking
-///   `Content-Length` first and enforcing the cap during streaming too, since
-///   the header lies.
-/// * Send a real `User-Agent`; some catalogues refuse empty ones.
-/// * If the response is an HTML page rather than a book, hand it to
-///   [`resolve_book_link`] and fetch what that finds. If it finds nothing,
-///   fail with [`crate::Error::NotABook`] — not with a book made of the web
-///   page.
+/// `Content-Length` is checked first but the size cap is enforced during
+/// streaming too, because the header lies. An HTML response goes to
+/// [`resolve_book_link`]; if that finds nothing the call fails with
+/// [`crate::Error::NotABook`] rather than returning a book made of a web page.
 pub fn download(url: &str) -> Result<Download> {
     let mut target = match address(url) {
         Some(_) => url.trim().to_string(),
@@ -93,11 +79,9 @@ pub fn download(url: &str) -> Result<Download> {
     Err(Error::NotABook)
 }
 
-/// Find the best book file linked from an HTML page.
-///
-/// Prefer, in order: EPUB, FB2, AZW3, MOBI, PDF, plain text. Ignore links
-/// marked as samples, excerpts or "with images" duplicates when a plain
-/// alternative exists. Resolve relative links against `base_url`.
+/// The best book file linked from an HTML page, preferring the formats in
+/// `RANKED` order and demoting samples and duplicate builds. Relative links
+/// resolve against `base_url`.
 pub fn resolve_book_link(html: &str, base_url: &str) -> Option<String> {
     let mut best: Option<(u8, u32, usize, String)> = None;
 
@@ -179,9 +163,8 @@ fn get(url: &str) -> Result<Download> {
     })
 }
 
-/// The one agent the crate makes requests with: one user agent string, one
-/// redirect policy, one connection pool. Shared with [`crate::translate`] so a
-/// second module cannot quietly acquire a second set of manners.
+/// The one agent the crate makes requests with. Shared with
+/// [`crate::translate`]: one user agent, one redirect policy, one pool.
 pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -218,8 +201,8 @@ fn too_large() -> Error {
 }
 
 /// Whether an HTML response is a book set in HTML rather than a page about
-/// books. `text_of` drops scripts and styles, so a page padded with a hundred
-/// kilobytes of analytics does not read as prose.
+/// books. `text_of` drops scripts and styles, so analytics do not read as
+/// prose.
 fn reads_as_prose(html: &str) -> bool {
     let chars = crate::sanitize::text_of(html).chars().count();
     chars >= PROSE_CHARS && links(html).len() * CHARS_PER_LINK <= chars
@@ -242,8 +225,7 @@ const RANKED: [(&str, u8); 12] = [
     ("pdf", 4),
 ];
 
-/// Plain text last: nearly every catalogue offers it, and it is the format
-/// that loses the most.
+/// Plain text last: nearly every catalogue offers it, and it loses the most.
 const TEXT_RANK: u8 = 5;
 
 fn rank_of_tokens(tokens: &[String]) -> Option<u8> {
@@ -276,8 +258,7 @@ fn rank_of_mime(mime: &str) -> Option<u8> {
     })
 }
 
-/// A link that is not the whole book. These are never followed, whatever
-/// format they claim.
+/// Never followed, whatever format they claim.
 fn is_partial(path_tokens: &[String], text: &str) -> bool {
     const WORDS: [&str; 8] = [
         "sample", "samples", "excerpt", "excerpts", "preview", "previews", "extract", "teaser",
@@ -288,10 +269,8 @@ fn is_partial(path_tokens: &[String], text: &str) -> bool {
             .any(|word| text.contains(word))
 }
 
-/// How much worse than the plain edition this link is. Gutenberg publishes the
-/// same book with and without illustrations; Standard Ebooks publishes a Kobo
-/// build and a typographically "advanced" one. All of them open, and all of
-/// them are the second choice.
+/// How much worse than the plain edition this link is: catalogues publish the
+/// same book as illustrated, Kobo and "advanced" builds, all second choices.
 fn penalty(path_tokens: &[String], text: &str) -> u32 {
     let mut penalty = 0;
     for token in path_tokens {
@@ -313,11 +292,9 @@ struct Link {
     mime: Option<String>,
 }
 
-/// Anchors and `<link rel="alternate">` elements, in document order.
-///
-/// A scanner, not a parser. Catalogue pages are hand-written HTML with
-/// unclosed tags and stray `<` in them; a real parse would not find more links
-/// and could find fewer.
+/// Anchors and `<link rel="alternate">` elements, in document order. A scanner,
+/// not a parser: catalogue pages carry unclosed tags and stray `<`, and a real
+/// parse could find fewer links.
 fn links(html: &str) -> Vec<Link> {
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -702,9 +679,8 @@ fn extended_value(value: &str) -> Option<String> {
     }
 }
 
-/// Reduce a claimed filename to something that can only ever name a file. Path
-/// separators do not survive: a header may say `../../etc/passwd`, and what we
-/// keep of that is `passwd`.
+/// Path separators do not survive: a header saying `../../etc/passwd` keeps
+/// only `passwd`.
 fn usable_name(raw: &str) -> Option<String> {
     let last = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
     let name: String = last.chars().filter(|c| !c.is_control()).collect();
@@ -736,8 +712,8 @@ fn url_filename(url: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// The download table of a Project Gutenberg landing page, with the
-    /// surrounding navigation that makes it a page rather than a book.
+    /// A Project Gutenberg landing page: a download table plus the navigation
+    /// that makes it a page rather than a book.
     const GUTENBERG: &str = r#"
 <!DOCTYPE html>
 <html lang="en"><head>
@@ -760,8 +736,8 @@ mod tests {
 </body></html>
 "#;
 
-    /// A Standard Ebooks book page: the plain EPUB alongside the Kobo and
-    /// "advanced" builds of the same text.
+    /// A Standard Ebooks book page: plain EPUB alongside Kobo and "advanced"
+    /// builds of the same text.
     const STANDARD_EBOOKS: &str = r#"
 <!DOCTYPE html>
 <html><body>

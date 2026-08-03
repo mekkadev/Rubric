@@ -1,16 +1,9 @@
-//! OPDS catalogue browsing.
+//! OPDS catalogue browsing. A feed is a list of rows; a row is a book when it
+//! carries an acquisition link and another feed when it carries a catalogue
+//! link.
 //!
-//! OPDS is Atom with a small vocabulary bolted on. A feed is a list of rows,
-//! and a row is one of two things: a book, when it carries an acquisition
-//! link, or another feed, when it carries a catalogue link. That is the whole
-//! standard as far as a reading application is concerned, and it is what
-//! Calibre, Standard Ebooks, Project Gutenberg and most public library systems
-//! publish.
-//!
-//! Everything here is defensive. A catalogue is someone else's server and half
-//! of them are hand-rolled, so a feed that stops in the middle of an entry
-//! yields the entries it managed to close rather than an error, and a document
-//! that is not a feed at all is the only thing that fails.
+//! Everything here is defensive: a feed that stops mid-entry yields the entries
+//! it managed to close, and only a document that is not a feed at all fails.
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
 use quick_xml::events::{BytesEnd, BytesStart, Event};
@@ -43,7 +36,6 @@ const QUERY: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-/// What following a row leads to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EntryKind {
@@ -77,12 +69,9 @@ pub struct Catalogue {
     pub next: Option<String>,
 }
 
-/// Fetch and parse the feed at `url`.
-///
-/// When the feed points at an OpenSearch description document rather than
-/// giving a template outright, that document is fetched too and its template
-/// becomes [`Catalogue::search`]. Failing to reach it is not an error: the
-/// catalogue is still browsable, only not searchable.
+/// A feed pointing at an OpenSearch description document has it fetched too and
+/// its template becomes [`Catalogue::search`]. Failing to reach it is not an
+/// error: the catalogue is still browsable, only not searchable.
 pub fn browse(url: &str) -> Result<Catalogue> {
     let (xml, address) = get(url)?;
     let parsed = parse_feed(&xml, &address)?;
@@ -97,8 +86,6 @@ pub fn browse(url: &str) -> Result<Catalogue> {
     Ok(catalogue)
 }
 
-/// Run `query` against a search address taken from [`Catalogue::search`].
-///
 /// `url` is an OpenSearch template when the catalogue gave one; otherwise the
 /// query is appended as an ordinary parameter.
 pub fn search(url: &str, query: &str) -> Result<Catalogue> {
@@ -106,8 +93,7 @@ pub fn search(url: &str, query: &str) -> Result<Catalogue> {
     let parsed = parse_feed(&xml, &address)?;
     let mut catalogue = parsed.catalogue;
     // A results page advertises the same search address as the feed it came
-    // from. We are already holding the resolved template, so there is nothing
-    // to fetch a second time.
+    // from, and the template is already resolved.
     if catalogue.search.is_none() && parsed.opensearch.is_some() {
         catalogue.search = Some(url.to_string());
     }
@@ -120,13 +106,8 @@ pub fn parse(xml: &str, url: &str) -> Result<Catalogue> {
     Ok(parse_feed(xml, url)?.catalogue)
 }
 
-// ---- fetching --------------------------------------------------------------
-
-/// Fetch a document and return it with the address it finally came from.
-///
-/// This goes through [`crate::fetch`] so that the size cap, the redirect limit
-/// and the user agent are decided in one place. A feed is XML, which detection
-/// leaves alone, so the bytes come back untouched.
+/// Goes through [`crate::fetch`] so the size cap, redirect limit and user agent
+/// are decided in one place.
 fn get(url: &str) -> Result<(String, String)> {
     let download = crate::fetch::download(url)?;
     Ok((decode(&download.bytes), download.final_url))
@@ -162,8 +143,6 @@ fn declared_encoding(bytes: &[u8]) -> Option<&'static encoding_rs::Encoding> {
     let label = value[1..].split(quote).next()?;
     encoding_rs::Encoding::for_label(label.as_bytes())
 }
-
-// ---- parsing ---------------------------------------------------------------
 
 struct Parsed {
     catalogue: Catalogue,
@@ -440,8 +419,6 @@ impl Draft {
     }
 }
 
-// ---- relations, media types and formats ------------------------------------
-
 /// How free an acquisition relation is, best first. `/sample` is absent on
 /// purpose: a sample is not the book.
 fn acquisition_rank(rel: &str) -> Option<u8> {
@@ -555,9 +532,7 @@ fn format_of(mime: Option<&str>, href: &str) -> Option<Format> {
         .find(|format| format.extensions().contains(&extension.as_str()))
 }
 
-/// Which download to offer when a book is published in several formats. Plain
-/// text is last: nearly every catalogue offers it and it is the format that
-/// loses the most.
+/// Plain text is last: nearly every catalogue offers it and it loses the most.
 fn format_rank(format: Option<Format>) -> u8 {
     match format {
         Some(Format::Epub) => 0,
@@ -572,8 +547,6 @@ fn format_rank(format: Option<Format>) -> u8 {
         Some(Format::Unknown) | None => 9,
     }
 }
-
-// ---- search templates ------------------------------------------------------
 
 /// The best search template in an OpenSearch description document, resolved
 /// against the address that document came from.
@@ -611,12 +584,9 @@ fn opensearch_template(xml: &str, base: &str) -> Option<String> {
     best.map(|(_, template)| template)
 }
 
-/// Put `query` into a search address.
-///
 /// OpenSearch templates carry `{searchTerms}`, sometimes namespaced and
-/// sometimes marked optional. Other placeholders — `{startIndex?}` and its
-/// relatives — are dropped, which leaves the server its own defaults. An
-/// address with no template at all gets the query appended.
+/// sometimes optional. Other placeholders are dropped, leaving the server its
+/// own defaults; an address with no template gets the query appended.
 fn expand(template: &str, query: &str) -> String {
     let encoded = percent_encoding::utf8_percent_encode(query.trim(), QUERY).to_string();
     let mut out = String::with_capacity(template.len() + encoded.len());
@@ -652,8 +622,6 @@ fn expand(template: &str, query: &str) -> String {
     }
     out
 }
-
-// ---- addresses -------------------------------------------------------------
 
 /// Resolve a link against the feed it was found in. `None` for anything we do
 /// not fetch: `mailto:`, `javascript:`, `data:`.
@@ -771,8 +739,6 @@ fn filename_of(href: &str) -> Option<String> {
             .into_owned(),
     )
 }
-
-// ---- xml and text ----------------------------------------------------------
 
 fn xml_reader(text: &str) -> Reader<&[u8]> {
     let mut reader = Reader::from_reader(text.as_bytes());
@@ -943,9 +909,8 @@ mod tests {
 </feed>
 "#;
 
-    /// A bare ampersand, a `link` element left open, a final entry cut off in
-    /// the middle and no closing feed tag. Servers really do emit this when
-    /// they time out partway through writing a response.
+    /// A bare ampersand, an unclosed `link`, a truncated final entry and no
+    /// closing feed tag — what a server emits when it times out mid-response.
     const MALFORMED: &str = r#"<?xml version="1.0"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>Rare &amp; Damaged</title>

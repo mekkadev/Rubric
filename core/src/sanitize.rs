@@ -1,10 +1,5 @@
-//! HTML cleaning.
-//!
-//! Chapter HTML is injected into the reading page, so this is a security
-//! boundary as much as a typographic one. It is also where the design system is
-//! enforced: books arrive full of publisher CSS — coloured headings, multi-
-//! column layouts, decorative rules — and all of it must go. The page is set by
-//! Rubric, not by the publisher.
+//! HTML cleaning. Chapter HTML is injected into the reading page, so this is a
+//! security boundary as much as a typographic one.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -12,19 +7,9 @@ use std::sync::OnceLock;
 
 use ammonia::{Builder, UrlRelative};
 
-/// Clean a chapter fragment.
-///
-/// Removes: `<script>`, `<style>`, `<link>`, `<meta>`, `<iframe>`, `<object>`,
-/// every `on*` handler, every `style` attribute, every `class` that is not a
-/// link target, and all `src`/`href` schemes except `res:`, `#fragment` and
-/// `mailto:`.
-///
-/// Keeps: paragraphs, headings, emphasis, blockquotes, lists, tables, `<img>`,
-/// `<sup>`/`<sub>`, `<hr>` and anchors — the structural vocabulary a book
-/// actually uses.
-///
-/// Link targets in a book are `id` attributes, so `id` survives and `class`
-/// never does: there is no class a chapter could carry that Rubric would honour.
+/// Strips every `style` attribute, `on*` handler and `class`, and every
+/// `src`/`href` scheme but `res:`, `#fragment` and `mailto:`. `id` survives
+/// because link targets in a book are `id` attributes.
 pub fn clean_fragment(html: &str) -> String {
     cleaner().clean(html).to_string()
 }
@@ -66,10 +51,9 @@ const ALLOWED_TAGS: [&str; 63] = [
     "sub", "sup", "table", "tbody", "td", "tfoot", "th", "thead", "tr", "u", "ul", "var", "wbr",
 ];
 
-/// Tags whose contents are discarded along with the tag. `<link>`, `<meta>`,
-/// `<iframe>` and friends are simply absent from [`ALLOWED_TAGS`], which drops
-/// the element but keeps any fallback prose inside it; these carry no prose at
-/// all, so their text would be leaked markup if we kept it.
+/// Contents discarded along with the tag. Merely omitting a tag from
+/// [`ALLOWED_TAGS`] keeps the prose inside it; these carry no prose at all, so
+/// their text would surface as leaked markup.
 const DROPPED_WITH_CONTENT: [&str; 12] = [
     "script", "style", "head", "title", "template", "noscript", "svg", "math", "canvas", "select",
     "textarea", "button",
@@ -100,20 +84,19 @@ fn tag_attributes() -> HashMap<&'static str, HashSet<&'static str>> {
     ])
 }
 
-/// Visible text of an HTML fragment, with whitespace collapsed. Used for search
-/// indexing, highlight offsets and excerpts. Offsets produced here must agree
-/// with what the reading view sees, so this is the single definition of
-/// "character position within a chapter" in the product.
+/// The single definition of "character position within a chapter": search
+/// indexing, highlight offsets and excerpts all count against this, and the
+/// interface must agree with it.
 ///
-/// The rules, stated once so the interface can match them: character references
-/// are resolved; runs of ASCII whitespace collapse to one space; a block-level
-/// boundary counts as whitespace, an inline one does not, so `<p>a</p><p>b</p>`
-/// is `a b` and `<b>a</b><i>b</i>` is `ab`; leading and trailing space is gone.
-/// `&nbsp;` is a character, not whitespace, and survives as U+00A0.
+/// The rules: character references are resolved; runs of ASCII whitespace
+/// collapse to one space; a block-level boundary counts as whitespace, an
+/// inline one does not, so `<p>a</p><p>b</p>` is `a b` and `<b>a</b><i>b</i>`
+/// is `ab`; leading and trailing space is gone. `&nbsp;` is a character, not
+/// whitespace, and survives as U+00A0.
 ///
-/// The input is expected to have been through [`clean_fragment`], which is true
-/// of every [`crate::Chapter`]. Malformed markup that a real parser would
-/// repair — a reference missing its semicolon, say — is repaired there.
+/// Input is expected to have been through [`clean_fragment`] (which repairs
+/// malformed markup) and [`crate::typeset`] (which alters this text), as every
+/// stored [`crate::Chapter`] has been.
 pub fn text_of(html: &str) -> String {
     let mut out = String::with_capacity(html.len() / 2);
     let mut pending = false;
@@ -185,10 +168,9 @@ fn push_text(out: &mut String, text: &str, pending: &mut bool) {
     }
 }
 
-/// Whether an element boundary reads as whitespace. Everything not listed here
-/// is inline, including tags we have never heard of — a made-up element inside
-/// a word must not split the word.
-fn breaks_text(name: &str) -> bool {
+/// Everything not listed here counts as inline, including unknown tags — a
+/// made-up element inside a word must not split the word.
+pub(crate) fn breaks_text(name: &str) -> bool {
     #[rustfmt::skip]
     const BLOCK: [&str; 40] = [
         "address", "article", "aside", "blockquote", "br", "caption", "col", "colgroup", "dd",
@@ -199,12 +181,9 @@ fn breaks_text(name: &str) -> bool {
     BLOCK.iter().any(|b| name.eq_ignore_ascii_case(b))
 }
 
-/// Rewrite `src` and `href` attributes through `resolve`, which maps an
-/// original reference to a `res:<name>` form. Returning `None` drops the
-/// element for images and unwraps it for anchors.
-///
-/// References that are already a bare `#fragment` point inside the chapter and
-/// are left alone; `resolve` is never asked about them.
+/// `resolve` maps an original `src`/`href` to a `res:<name>` form; `None` drops
+/// the element for images and unwraps it for anchors. Bare `#fragment`
+/// references point inside the chapter, so `resolve` is never asked about them.
 pub fn rewrite_refs(html: &str, resolve: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(html.len());
     let mut anchors: Vec<bool> = Vec::new();
@@ -365,7 +344,10 @@ fn render_tag(name: &str, attrs: &[Attr], self_closing: bool) -> String {
     out
 }
 
-enum Token<'a> {
+/// Crate-visible because [`crate::typeset`] must walk the same tokens: two
+/// scanners would disagree about where a tag ends on exactly the malformed
+/// markup that makes a scanner necessary.
+pub(crate) enum Token<'a> {
     Text(&'a str),
     Open {
         raw: &'a str,
@@ -382,16 +364,14 @@ enum Token<'a> {
 }
 
 /// A tag scanner, not a parser: it never builds a tree and never corrects
-/// nesting. Both consumers here work token by token, and the input is often
-/// malformed enough that a real parse would disagree with the reading view
-/// anyway.
-struct Scanner<'a> {
+/// nesting.
+pub(crate) struct Scanner<'a> {
     src: &'a str,
     pos: usize,
 }
 
 impl<'a> Scanner<'a> {
-    fn new(src: &'a str) -> Self {
+    pub(crate) fn new(src: &'a str) -> Self {
         Scanner { src, pos: 0 }
     }
 }
@@ -476,7 +456,7 @@ fn tag_end(rest: &str) -> usize {
     bytes.len()
 }
 
-fn decode_entities(text: &str) -> Cow<'_, str> {
+pub(crate) fn decode_entities(text: &str) -> Cow<'_, str> {
     if !text.contains('&') {
         return Cow::Borrowed(text);
     }
@@ -555,9 +535,8 @@ const LATIN1_ENTITIES: [&str; 96] = [
     "uuml", "yacute", "thorn", "yuml",
 ];
 
-/// The rest of HTML 4's named references. HTML 5 defines some two thousand
-/// more; books use these. An unrecognised name is left as literal text, which
-/// is what a browser shows too.
+/// The rest of HTML 4's named references. An unrecognised name is left as
+/// literal text, which is what a browser shows too.
 const NAMED_ENTITIES: &[(&str, char)] = &[
     ("Alpha", '\u{391}'),
     ("Beta", '\u{392}'),
@@ -856,10 +835,9 @@ mod tests {
         assert_eq!(text_of("<p>AT&T</p>"), "AT&T");
     }
 
-    /// A reference missing its semicolon is a legacy reference, and a browser
-    /// resolves the longest name it can find inside it. Cleaning settles that
-    /// question — it runs a real HTML parser — and text_of reads its output, so
-    /// the two agree on the visible text without text_of knowing the rule.
+    /// A browser resolves a semicolon-less reference to the longest name it can
+    /// find inside it. Cleaning runs a real HTML parser and settles that, so
+    /// `text_of` agrees without implementing the rule itself.
     #[test]
     fn legacy_references_are_settled_by_cleaning() {
         for input in [

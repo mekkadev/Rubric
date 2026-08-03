@@ -1,10 +1,6 @@
-//! Errors that reach the interface.
-//!
-//! Every message is written to be shown to a reader as-is: lowercase, specific,
-//! no jargon, no error codes. If a message would make someone open a search
-//! engine, it is the wrong message.
+//! Errors that reach the interface. Every message is shown to a reader as-is:
+//! keep them lowercase, specific, and free of jargon and error codes.
 
-/// Result alias used throughout the crate.
 pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, thiserror::Error)]

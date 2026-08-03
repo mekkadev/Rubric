@@ -1,17 +1,6 @@
-/* The sheet TRANSLATE opens.
- *
- * The passage as it stands, a hairline, what another language makes of it, and
- * a line naming who made it. Nothing else: a translation is a short piece of
- * reading, and it is set as reading — the reading face, the reading measure,
- * the same paper.
- *
- * A sheet by DESIGN §6: opaque, square, one hairline at its edge, no shadow,
- * no blur, no translucency. The page it came from stays where it is beside it.
- *
- * The engine rejects with a plain sentence when no service is configured. That
- * sentence is what the sheet shows, with a line saying where the key goes. An
- * empty result is treated the same way: a blank half-sheet under a passage
- * tells the reader nothing about why. */
+/* The sheet TRANSLATE opens. The engine rejects with a plain sentence when no
+ * service is configured, and that sentence is what the sheet shows, with a line
+ * saying where the key goes. An empty result is treated the same way. */
 
 import { useEffect, useRef, useState } from "react";
 import { useShell } from "../App";
@@ -21,10 +10,8 @@ import type { Translation as Translated } from "../types";
 import { Button } from "./ui";
 import "../styles/selection.css";
 
-/* Three sentences of ours live in the catalogue: where a key goes
- * (`translation.keyLocation`), what is said when the service answers with
- * nothing (`translation.nothing`), and what is said when a rejection carries no
- * sentence of its own (`translation.refused`). The engine's own refusals are
+/* Ours live in the catalogue: `translation.keyLocation`,
+ * `translation.nothing`, `translation.refused`. The engine's own refusals are
  * shown as they came. */
 
 type Failure = { key: string } | { engine: string };
@@ -70,17 +57,14 @@ export function Translation({ text, onClose }: TranslationProps) {
     };
   }, [text, to]);
 
-  // The keyboard comes into the sheet when it opens, so Escape and the tab key
-  // are about the sheet and not about the page underneath it.
+  // So Escape and the tab key are about the sheet, not the page underneath.
   useEffect(() => {
     sheetRef.current?.focus();
   }, []);
 
   /* Tell the page underneath that a sheet is down, so it gives up that width
-   * and re-sets itself into the paper still showing. Without it the sheet lands
-   * halfway across a page and leaves a column of clipped line ends against its
-   * edge. The width belongs to selection.css, where the sheet's own width is
-   * declared; this says only which sheet is down. */
+   * and re-sets itself into the paper still showing. The width belongs to
+   * selection.css; this says only which sheet is down. */
   useEffect(() => {
     const root = document.documentElement;
     root.dataset.sheet = "translation";
@@ -101,9 +85,8 @@ export function Translation({ text, onClose }: TranslationProps) {
   }, [onClose]);
 
   return (
-    /* What falls outside the sheet paints nothing — no tint, no scrim; the page
-     * is simply still there. It exists so a click beside the sheet puts it down
-     * and reaches nothing behind it. */
+    /* Paints nothing. It exists so a click beside the sheet puts it down and
+     * reaches nothing behind it. */
     <div
       className="translation"
       onPointerUp={(event) => event.stopPropagation()}
@@ -122,9 +105,6 @@ export function Translation({ text, onClose }: TranslationProps) {
           <span className="translation__title furniture">
             {t("translation.into", { language: into })}
           </span>
-          {/* The way off the sheet, and the only thing on it that can be
-            * pressed. A word with nothing round it was not enough to say so.
-            * DESIGN §6b. */}
           <Button tone="quiet" onClick={onClose}>
             {t("action.close")}
           </Button>
@@ -162,9 +142,8 @@ export function Translation({ text, onClose }: TranslationProps) {
   );
 }
 
-/** Who translated it, said plainly, and where it was translated from when the
- * service reported that too. Two shapes, two whole keys: a language name at the
- * head of a clause is not a language name in the middle of one. */
+/** Who translated it, and where from when the service reported that too. Two
+ * whole keys: a language name heading a clause is not one inside it. */
 function serviceLine(w: Words, result: Translated): string {
   const from = result.from ? nameOfLanguage(w, result.from) : null;
   return from
@@ -172,8 +151,7 @@ function serviceLine(w: Words, result: Translated): string {
     : w.t("translation.byService", { service: result.service });
 }
 
-/** The engine's own sentence. It is written to be read, so it is shown as it
- * came; anything else that reaches here is not, and is replaced. */
+/** The engine's own sentence, shown as it came; anything else is replaced. */
 function sentenceOf(error: unknown): Failure {
   const raw =
     error instanceof Error ? error.message : typeof error === "string" ? error : "";

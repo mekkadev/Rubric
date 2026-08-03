@@ -1,8 +1,4 @@
-/* Every mark in the open book, set as a page of extracts.
- *
- * The passage keeps the wash it carries in the text, since it is the same
- * trace of the same reader; the note sits under it in muted ink and the folio
- * line names the chapter and how far in it falls. */
+/* Every mark in the open book, set as a page of extracts. */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLang } from "../hooks/useLang";
@@ -23,9 +19,8 @@ interface Props {
   chapters: readonly QuotationChapter[];
   onOpen: (highlight: Highlight) => void;
   onClose: () => void;
-  /** Where leaving this page goes, which is where it was opened from: over the
-   * reading page it is the book, and as a room beside the rail it is the
-   * library. The word on the control has to say which, in every language. */
+  /** Where leaving this page goes, which is where it was opened from. The word
+   * on the control has to say which. */
   back?: "book" | "library";
 }
 
@@ -144,9 +139,6 @@ export function Quotations({ bookId, chapters, onOpen, onClose, back = "book" }:
                   onSelect={() => onOpen(mark)}
                   title={
                     <span className="quotation__text">
-                      {/* The passage wears the wash it wears in the text: it is
-                        * the same trace of the same reader, and the wash belongs
-                        * to the words and not to the control around them. */}
                       <span className="quotation__mark">{mark.text}</span>
                     </span>
                   }

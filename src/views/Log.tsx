@@ -1,13 +1,4 @@
-/* The reading log, set as a page of the book's own apparatus.
- *
- * Not a dashboard. A sentence of prose says what the figures are, and under it
- * the days are a bar chart made of type: one line per week, Monday to Sunday,
- * each day a rule as long as the minutes read that day, sitting on the baseline
- * grid. The rules are ink, because the minutes are a record; today's rule is
- * vermilion, because today is where the reader is — DESIGN §3 keeps the accent
- * for the reader's own position and marks, and this is one of them.
- *
- * Days with no reading are absent from the engine's list rather than zero, so
+/* Days with no reading are absent from the engine's list rather than zero, so
  * the weeks are filled in here and a day with nothing draws nothing. */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -28,19 +19,13 @@ const MIN_LENGTH = 10;
 
 /* The engine keeps the log in Unix days — whole days counted in UTC — so every
  * date here is formatted in UTC too. Formatting in the local zone would move a
- * day's reading onto the day before it for anyone west of Greenwich.
- *
- * lib/i18n.ts's `date` and `month` are the helpers for a moment in time; these
- * four are the same idea pinned to UTC and cut short — a weekday's abbreviation,
- * a day without its year — which that file does not offer and which a chart
- * ruled in weeks needs. They are built against the tag the interface is
- * speaking, so they change with the language like everything else. */
+ * day's reading onto the day before for anyone west of Greenwich. These are
+ * lib/i18n.ts's `date` and `month` pinned to UTC and cut short. */
 interface Dates {
   short: Intl.DateTimeFormat;
   full: Intl.DateTimeFormat;
   dayAndMonth: Intl.DateTimeFormat;
-  /** A day, its month and its year. The month standing alone is this with the
-   * day struck out; see `withoutDay`. */
+  /** A day, its month and its year. See `withoutDay`. */
   dayMonthAndYear: Intl.DateTimeFormat;
   /** Monday to Sunday, named as the week's own column heads. */
   weekdays: string[];
@@ -82,21 +67,16 @@ const weekStart = (day: number) => day - weekdayOf(day);
 const spoken = (w: Words, minutes: number) => w.duration(minutes * 60);
 
 /**
- * A date with its day struck out, so that what is left is the month in the form
- * a date puts it in.
+ * A date with its day struck out, leaving the month in the case a date puts it
+ * in — not the case a month asked for on its own comes back in.
  *
- * This exists for one word in one sentence. The log's opening says "since
- * {when}", and in Russian «с» governs the genitive: «с 12 марта 2026 г.» is
- * what Intl gives for a whole date and is right, but a month asked for on its
- * own comes back nominative — «март 2026 г.» — and «с март 2026 г.» is the kind
- * of mistake that tells a reader the application was written in another
- * language. Asking for the whole date and dropping the day leaves «марта
- * 2026 г.», which is the form the preposition wants. English and German spell
- * the month the same either way, so nothing changes for them.
+ * The log's opening says "since {when}", and Russian «с» governs the genitive.
+ * Intl gives «с 12 марта 2026 г.» for a whole date, but «март 2026 г.» for a
+ * bare month, and «с март 2026 г.» is wrong. Dropping the day from the whole
+ * date leaves «марта 2026 г.», which is the form the preposition wants.
  *
- * The day's own separator goes with it — the space in "1 August", the ". " in
- * "1. August" — and whatever punctuation is left standing at either end is
- * trimmed. Russian's trailing "г." is not punctuation and stays.
+ * The day's own separator goes with it, and punctuation left standing at either
+ * end is trimmed. Russian's trailing "г." is not punctuation and stays.
  */
 function withoutDay(format: Intl.DateTimeFormat, when: Date): string {
   const parts = format.formatToParts(when);
@@ -159,9 +139,8 @@ function chartOf(days: LogSummary["days"], today: number): Chart | null {
   const latest = recorded[recorded.length - 1];
   if (earliest === undefined || latest === undefined) return null;
 
-  // The chart ends with the current week, so the reader's own position is on
-  // it. But a log that stopped a year ago would then be followed by fifty
-  // blank weeks and no reading at all: when the window that ends today holds
+  // The chart ends with the current week, but a log that stopped a year ago
+  // would then be fifty blank weeks: when the window ending today holds
   // nothing, end at the last day that has something instead.
   let end = weekStart(Math.max(latest, today));
   let start = Math.max(weekStart(earliest), end - 7 * (MAX_WEEKS - 1));
@@ -194,13 +173,8 @@ function chartOf(days: LogSummary["days"], today: number): Chart | null {
   };
 }
 
-/* What the reader has done.
- *
- * Two sentences rather than one built from clauses. English can hang "across
- * four books, and finished one of them" off a comma; German puts the verb where
- * German puts it and Russian declines the noun after the numeral, and neither
- * survives being assembled here. Each shape the sentence takes is a whole key
- * in the catalogue and chooses its own plural. */
+/* Each shape the sentence takes is a whole key in the catalogue and chooses its
+ * own plural: these three languages do not survive clauses assembled here. */
 function opening(w: Words, dates: Dates, log: LogSummary, earliest: number, today: number): string {
   const said = w.t("log.since", { when: since(dates, earliest, today) });
   const duration = spoken(w, log.total_minutes);
@@ -230,7 +204,6 @@ export interface LogProps {
 
 export function Log({ bookId = null, onClose }: LogProps) {
   const { go, settings } = useShell();
-  /* The interface's language, settled by the page in front. See Index.tsx. */
   useLangSetting(settings.lang);
   const w = useLang();
   const { t } = w;
@@ -272,9 +245,8 @@ export function Log({ bookId = null, onClose }: LogProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [leave]);
 
-  // Fixed when the page opens. Nothing is being logged while it is on screen —
-  // reading is counted with a book open — so re-reading the clock would only
-  // move the mark under a reader who left the log open across midnight.
+  // Fixed when the page opens: nothing is logged while it is on screen, so
+  // re-reading the clock would only move the mark across midnight.
   const today = useMemo(() => Math.floor(Date.now() / DAY_MS), []);
   const chart = useMemo(() => (log ? chartOf(log.days, today) : null), [log, today]);
 
@@ -301,8 +273,6 @@ export function Log({ bookId = null, onClose }: LogProps) {
 
   return (
     <main className="log">
-      {/* Nothing on this page can be pressed except the way out, so the way
-        * out is the one control, and it names where it leads. */}
       <div className="log__head">
         <h1 className="furniture log__title">{t("log.title")}</h1>
         <Button tone="secondary" onClick={leave}>

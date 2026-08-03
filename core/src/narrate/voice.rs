@@ -1,26 +1,12 @@
-//! The voices, and what they all have in common.
+//! The voices, and what the three engines have in common: a [`Voice`] the
+//! reader chooses from and a [`Pcm`] that comes back.
 //!
-//! Three engines can speak, and they are three different kinds of thing: the
-//! system voice belongs to the machine, a neural voice is a file on disk that
-//! this crate runs, a cloud voice is somebody else's computer at the end of a
-//! POST. What they share is small enough to write down here — a [`Voice`] the
-//! reader chooses from and a [`Pcm`] that comes back — and that is the whole of
-//! the [`Engine`] trait.
+//! Nothing here decides *what* is said; an [`Utterance`] arrives already
+//! speakable, in one language, carrying the silence that should follow it.
 //!
-//! Nothing in this module decides *what* is said. That was settled by
-//! [`crate::narrate::score`] and [`crate::narrate::speakable`] before any voice
-//! was asked, which is the point of the whole arrangement: a synthesiser reads
-//! the string it is handed, so the string is where the work is. An
-//! [`Utterance`] arrives here already speakable, already in one language,
-//! already carrying the silence that should follow it.
-//!
-//! # Sample format
-//!
-//! One format crosses this boundary: signed 16-bit mono, at whatever rate the
-//! voice produced. Mono because a narrator has one mouth; 16-bit because that
-//! is what every container this product writes wants and what every engine here
-//! can be asked for directly. Resampling, mixing and the silence between
-//! utterances belong to whoever assembles a chapter, not here.
+//! One sample format crosses this boundary: signed 16-bit mono, at whatever
+//! rate the voice produced. Resampling, mixing and the silence between
+//! utterances belong to whoever assembles a chapter.
 
 use std::io::Cursor;
 
@@ -28,35 +14,28 @@ use serde::{Deserialize, Serialize};
 
 use crate::narrate::score::Utterance;
 
-/* ---- What the reader chooses from --------------------------------------- */
-
-/// Where a voice comes from, which is also what it costs. Mirrors `VoiceKind`
-/// in `src/types.ts`.
+/// Mirrors `VoiceKind` in `src/types.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VoiceKind {
-    /// Spoken by macOS, through the interface. Free, offline, and the one every
-    /// reader already has.
+    /// Spoken by macOS, through the interface.
     System,
     /// Run here, from a model file on disk. Free and offline once fetched.
     Neural,
-    /// Somebody else's service, with the reader's own key. The best voices are
-    /// here and so is the bill.
+    /// Somebody else's service, with the reader's own key.
     Cloud,
 }
 
-/// What a voice must be fetched before it can speak. Mirrors the `download`
-/// field of `Voice` in `src/types.ts`.
+/// Mirrors the `download` field of `Voice` in `src/types.ts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fetch {
-    /// Size of the model file, so the reader is asked with a number in front of
-    /// them rather than after the fact.
+    /// Size of the model file, so the reader is asked with a number in front
+    /// of them.
     pub bytes: u64,
     pub installed: bool,
 }
 
-/// One voice, as the reader is offered it. Mirrors `Voice` in `src/types.ts`
-/// field for field.
+/// Mirrors `Voice` in `src/types.ts` field for field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Voice {
     /// Unique across every engine, because the reader's setting is one string.
@@ -64,25 +43,19 @@ pub struct Voice {
     pub id: String,
     pub name: String,
     /// BCP-47 tags it speaks well. A voice is never offered for a language it
-    /// cannot hold — an English voice reading Russian is the worst thing this
-    /// feature can do.
+    /// cannot hold.
     pub languages: Vec<String>,
     pub kind: VoiceKind,
-    /// Stated plainly to the reader: "on this Mac", "60 MB to download",
-    /// "needs an OpenAI key".
+    /// Shown to the reader: "on this Mac", "60 MB to download".
     pub note: String,
     /// Set for a voice that must be fetched before it can speak.
     pub download: Option<Fetch>,
 }
 
 impl Voice {
-    /// Whether this voice should be offered for a passage in `lang`.
-    ///
-    /// Matching is on the primary subtag and nothing else: a voice tagged
-    /// `en-GB` reads an `en-US` passage — an accent is not a wrong language —
-    /// and a voice tagged `ru-RU` does not go near one. An empty or unknown
-    /// `lang` matches nothing, because guessing here is how a Russian chapter
-    /// ends up read in English.
+    /// Matches on the primary subtag only, so `en-GB` reads an `en-US`
+    /// passage. An empty or unknown `lang` matches nothing: guessing here is
+    /// how a Russian chapter ends up read in English.
     pub fn speaks(&self, lang: &str) -> bool {
         let wanted = primary(lang);
         !wanted.is_empty()
@@ -92,8 +65,8 @@ impl Voice {
                 .any(|held| primary(held) == wanted && !held.is_empty())
     }
 
-    /// How well this voice fits `lang`, larger being better: an exact tag beats
-    /// the same language in another region, which beats no match at all.
+    /// Larger is better: an exact tag beats the same language in another
+    /// region, which beats no match.
     fn fit(&self, lang: &str) -> u8 {
         let wanted = lang.trim().replace('_', "-").to_lowercase();
         if self
@@ -110,8 +83,7 @@ impl Voice {
     }
 }
 
-/// The primary subtag of a BCP-47 tag, lowercased: `ru-RU` and `ru_RU` and `RU`
-/// all give `ru`.
+/// `ru-RU`, `ru_RU` and `RU` all give `ru`.
 pub fn primary(tag: &str) -> String {
     tag.trim()
         .split(['-', '_'])
@@ -120,14 +92,9 @@ pub fn primary(tag: &str) -> String {
         .to_lowercase()
 }
 
-/// The best voice among `voices` for a passage in `lang`, which is what the
-/// reader gets when they have chosen no voice at all.
-///
-/// The order is the order the reader would choose in if they were asked: a
-/// voice that speaks exactly this tag before one that speaks the language in
-/// another region, then a voice that needs nothing fetched or paid for before
-/// one that does, and ties broken by the order the engines offered them so the
-/// answer does not move about between calls.
+/// Ordered by exactness of the tag, then by needing nothing fetched or paid
+/// for, with ties broken by the order the engines offered them so the answer
+/// does not move between calls.
 pub fn best_for<'a>(voices: &'a [Voice], lang: &str) -> Option<&'a Voice> {
     voices
         .iter()
@@ -146,46 +113,27 @@ pub fn best_for<'a>(voices: &'a [Voice], lang: &str) -> Option<&'a Voice> {
         .map(|(_, voice)| voice)
 }
 
-/* ---- The voice a reader gets without choosing one ------------------------ */
-
-/// A voice, and why it was the one chosen.
-///
-/// The reason is a whole sentence because it is shown to the reader as one: a
-/// default that cannot say why it is the default is indistinguishable from an
-/// arbitrary one, and the reader's next question is always *why this voice*.
+/// A voice, and why it was the one chosen. The reason is a whole sentence
+/// because it is shown to the reader as one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Chosen {
     pub voice: Voice,
-    /// Plain, specific, and true: "Svetlana reads Russian, and you have already
-    /// given ElevenLabs a key."
     pub reason: String,
 }
 
-/// The voice a book is narrated in when the reader has chosen none.
+/// The voice a book is narrated in when the reader has chosen none, in order:
 ///
-/// The order is the order of quality a reader would find for themselves, and
-/// each step is a fact about this machine rather than a preference:
+/// 1. a cloud voice, if any is on offer — [`crate::narrate::cloud`] lists a
+///    service's voices only once its key has been pasted, so a cloud voice
+///    being here *is* the key being here;
+/// 2. a neural voice already downloaded;
+/// 3. the best voice this Mac already has;
+/// 4. failing all of those, a neural voice that would have to be downloaded.
 ///
-/// 1. **a cloud voice**, if one is on offer at all — [`crate::narrate::cloud`]
-///    lists a service's voices only when its key has been pasted, so a cloud
-///    voice being here *is* the key being here. These are the best readings
-///    this product can produce.
-/// 2. **a neural voice already downloaded**, which is free, offline, and very
-///    nearly as good.
-/// 3. **the best voice this Mac already has**, which every reader has and which
-///    needs nothing.
-/// 4. and, only if none of those exist for the language, **a neural voice that
-///    would have to be downloaded** — said plainly, because a voice that needs
-///    sixty megabytes is still a better answer than a reader being told the
-///    machine cannot read their book when it can.
-///
-/// Every step draws from voices that hold the book's language and no others.
-/// That filter is [`Voice::speaks`], it is applied to the candidates before any
-/// of the ordering above is considered, and it is applied again to the answer:
-/// **an English voice reading a Russian book is the worst thing this feature
-/// can do, and there is no path through this function that produces one.**
-/// A book with no language on it gets no voice, for the same reason — guessing
-/// is how a Russian chapter ends up read in English.
+/// [`Voice::speaks`] filters the candidates before any of that ordering is
+/// considered, and the answer is checked against it again: no path through this
+/// function may produce an English voice for a Russian book. A book with no
+/// language on it gets no voice, for the same reason.
 pub fn default_for(voices: &[Voice], lang: &str) -> Option<Chosen> {
     let language = language_name(lang);
     let speaking: Vec<Voice> = voices
@@ -232,9 +180,8 @@ pub fn default_for(voices: &[Voice], lang: &str) -> Option<Chosen> {
         let Some(voice) = best_for(&candidates, lang) else {
             continue;
         };
-        // The filter above already settled this. It is checked again because
-        // the cost of being wrong is a book read in the wrong language, and the
-        // cost of checking is one comparison.
+        // Already settled above; checked again because the cost of being wrong
+        // is a book read in the wrong language.
         if !voice.speaks(lang) {
             continue;
         }
@@ -250,11 +197,8 @@ pub fn default_for(voices: &[Voice], lang: &str) -> Option<Chosen> {
     None
 }
 
-/// What to call a language in a sentence a reader reads.
-///
-/// The two this product is built around, and the handful its voices otherwise
-/// cover. Anything else is named by its tag, which is honest and is better than
-/// a wrong name.
+/// Anything not listed is named by its tag, which is better than a wrong
+/// name.
 fn language_name(tag: &str) -> String {
     match primary(tag).as_str() {
         "en" => "English".to_string(),
@@ -269,8 +213,6 @@ fn language_name(tag: &str) -> String {
     }
 }
 
-/* ---- What comes back ---------------------------------------------------- */
-
 /// Signed 16-bit mono audio, at the rate the voice produced it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Pcm {
@@ -279,8 +221,7 @@ pub struct Pcm {
 }
 
 impl Pcm {
-    /// How long this is, in seconds. Zero when the rate is unknown rather than
-    /// a division by zero.
+    /// Zero when the rate is unknown, rather than a division by zero.
     pub fn seconds(&self) -> f64 {
         if self.rate == 0 {
             return 0.0;
@@ -292,8 +233,7 @@ impl Pcm {
         self.samples.is_empty()
     }
 
-    /// Silence of `ms` milliseconds. This is what a pause is made of, and the
-    /// pauses are most of the difference between a robot and a reader.
+    /// Silence of `ms` milliseconds.
     pub fn silence(ms: u32, rate: u32) -> Pcm {
         let count = (u64::from(rate) * u64::from(ms) / 1_000) as usize;
         Pcm {
@@ -302,9 +242,8 @@ impl Pcm {
         }
     }
 
-    /// Append `other`, which must already be at this rate. A mismatch is
-    /// refused rather than resampled: silently changing pitch is worse than
-    /// saying so.
+    /// `other` must already be at this rate; a mismatch is refused rather than
+    /// resampled.
     pub fn append(&mut self, other: &Pcm) -> Result<()> {
         if self.samples.is_empty() && self.rate == 0 {
             self.rate = other.rate;
@@ -319,9 +258,8 @@ impl Pcm {
         Ok(())
     }
 
-    /// Take a model's `f32` waveform, in the −1..1 the VITS family produces,
-    /// and clamp it into 16-bit. Clamping rather than wrapping: a sample past
-    /// full scale should be loud, not inverted.
+    /// From the −1..1 `f32` waveform the VITS family produces. Clamped rather
+    /// than wrapped: a sample past full scale should be loud, not inverted.
     pub fn from_f32(samples: &[f32], rate: u32) -> Pcm {
         Pcm {
             samples: samples
@@ -339,9 +277,8 @@ impl Pcm {
         }
     }
 
-    /// Take raw little-endian signed 16-bit samples, which is what the cloud
-    /// services hand back when asked for a container-free stream. An odd
-    /// trailing byte is a truncated response, not a sample.
+    /// Raw little-endian signed 16-bit, as the cloud services hand back for a
+    /// container-free stream. An odd trailing byte is a truncated response.
     pub fn from_s16le(bytes: &[u8], rate: u32) -> Result<Pcm> {
         if !bytes.len().is_multiple_of(2) {
             return Err(SpeechError::Undecodable {
@@ -357,12 +294,8 @@ impl Pcm {
         })
     }
 
-    /// Read a WAV container. Every service here is asked for one where it
-    /// offers one, so this is the only decoder the product needs and there is
-    /// no codec anywhere in the crate.
-    ///
-    /// Anything with more than one channel is folded down to mono by averaging,
-    /// because a narrator has one mouth and the rest of the pipeline is mono.
+    /// The only decoder in the crate: every service is asked for WAV where it
+    /// offers it. More than one channel is folded to mono by averaging.
     pub fn from_wav(bytes: &[u8]) -> Result<Pcm> {
         let undecodable = |detail: String| SpeechError::Undecodable { detail };
         let reader = hound::WavReader::new(Cursor::new(bytes))
@@ -420,8 +353,7 @@ impl Pcm {
     }
 }
 
-/// Interleaved frames down to mono. Averaging in a wider type so two loud
-/// channels do not wrap round to silence.
+/// Averages in a wider type, so two loud channels do not wrap to silence.
 fn fold<T>(samples: &[T], channels: usize) -> Vec<T>
 where
     T: Copy + Into<f64> + Bounded,
@@ -438,8 +370,7 @@ where
         .collect()
 }
 
-/// The narrow bit of arithmetic [`fold`] needs and the standard library does
-/// not offer: back from the wide average to the sample type, saturating.
+/// Back from [`fold`]'s wide average to the sample type, saturating.
 trait Bounded {
     fn from_f64(value: f64) -> Self;
 }
@@ -458,19 +389,13 @@ impl Bounded for f32 {
     }
 }
 
-/* ---- What can go wrong -------------------------------------------------- */
-
-/// Why a voice did not speak.
-///
-/// Narration has its own vocabulary of refusals and none of them belong in
-/// [`crate::Error`], which is about books and files. Every message here is
-/// written to be shown to a reader unchanged: lowercase, specific, and it says
-/// what they can do about it where there is anything to do.
+/// Why a voice did not speak. Separate from [`crate::Error`], which is about
+/// books and files. Every message is shown to a reader unchanged: keep them
+/// lowercase and specific.
 #[derive(Debug, thiserror::Error)]
 pub enum SpeechError {
-    /// The system voices are spoken by `speechSynthesis` in the interface. This
-    /// engine describes them; it has never had a way to render them and does
-    /// not pretend to.
+    /// System voices are spoken by `speechSynthesis` in the interface; this
+    /// engine only describes them.
     #[error("this voice is spoken by the interface, not by the engine")]
     SpokenByTheInterface,
 
@@ -486,9 +411,8 @@ pub enum SpeechError {
     #[error("{name} cannot read {language}")]
     WrongLanguage { name: String, language: String },
 
-    /// The one honest answer when a model wants espeak-ng phonemes and we have
-    /// no way to make them. See [`crate::narrate::neural`] for exactly which
-    /// languages this covers and which it does not.
+    /// A model wants espeak-ng phonemes and there is no way to make them; see
+    /// [`crate::narrate::neural`] for which languages that covers.
     #[error("nothing here can turn {language} into the sounds this voice was trained on")]
     NoPhonemes { language: String },
 
@@ -520,27 +444,17 @@ pub enum SpeechError {
 /// Result alias for everything a voice does.
 pub type Result<T> = std::result::Result<T, SpeechError>;
 
-/* ---- The trait ---------------------------------------------------------- */
-
-/// One source of voices.
-///
-/// `voices` is asked often — every time the settings sheet opens — so it must
-/// be cheap and must never reach the network. It also answers the question the
-/// reader actually has, which is *what can this machine do right now*: an
-/// engine that cannot speak offers nothing rather than offering something that
-/// fails when it is finally asked.
+/// One source of voices. `voices` is asked every time the settings sheet opens,
+/// so it must be cheap and must never reach the network; an engine that cannot
+/// speak offers nothing rather than something that fails when asked.
 pub trait Engine {
     fn voices(&self) -> Vec<Voice>;
 
-    /// Say one utterance in one voice.
-    ///
-    /// The silence in [`Utterance::pause_after_ms`] is *not* rendered here.
-    /// Whoever assembles a chapter appends it with [`Pcm::silence`], because
-    /// only they know the rate everything is being joined at.
+    /// The silence in [`Utterance::pause_after_ms`] is *not* rendered here:
+    /// whoever assembles a chapter appends it with [`Pcm::silence`], since only
+    /// they know the rate everything is joined at.
     fn speak(&self, utterance: &Utterance, voice: &str) -> Result<Pcm>;
 }
-
-/* ---- The system voices -------------------------------------------------- */
 
 /// Prefix on every id this engine owns.
 pub const SYSTEM_PREFIX: &str = "system:";
@@ -555,32 +469,23 @@ pub struct Reported {
     /// `SpeechSynthesisVoice.lang`, a BCP-47 tag.
     pub lang: String,
     /// `SpeechSynthesisVoice.localService`. A remote one is Apple's server
-    /// voice: it is not offered, because a book read aloud must work with the
-    /// network off.
+    /// voice and is not offered: narration must work with the network off.
     pub local: bool,
 }
 
-/// The macOS voices, described.
-///
-/// **This engine does not synthesise.** WKWebView's `speechSynthesis` does,
-/// inside the interface, and there is no route from Rust to it. What this is
-/// for is the one thing the engine can honestly do: put the system voices in
-/// the same list as the neural and cloud ones, so the reader chooses from a
-/// list rather than from three lists, and hand the chosen id straight back to
-/// the interface to speak. [`Engine::speak`] therefore always refuses, and says
-/// why.
+/// Describes the macOS voices; it does not synthesise. WKWebView's
+/// `speechSynthesis` does, inside the interface, and there is no route to it
+/// from Rust — so this exists to put system voices in the same list as the
+/// neural and cloud ones, and [`Engine::speak`] always refuses.
 #[derive(Debug, Clone, Default)]
 pub struct System {
     voices: Vec<Voice>,
 }
 
 impl System {
-    /// The voices the interface actually found, which is the only accurate
-    /// answer: what a Mac has installed depends on what its owner downloaded in
-    /// System Settings, and nothing in Rust can see that list.
-    ///
-    /// Voices that are not local are dropped — Apple's server voices need the
-    /// network, and an audiobook does not.
+    /// The voices the interface found, which is the only accurate answer:
+    /// nothing in Rust can see what its owner downloaded in System Settings.
+    /// Non-local voices are dropped.
     pub fn from_shell(reported: &[Reported]) -> System {
         System {
             voices: reported
@@ -598,11 +503,8 @@ impl System {
         }
     }
 
-    /// The voices a Mac has before its owner downloads any, used when the
-    /// interface has not reported yet — the first settings sheet, a test, the
-    /// engine asked from a command line. It is a description of a stock system
-    /// and is stated as one; [`System::from_shell`] replaces it the moment the
-    /// interface knows better.
+    /// A stock system's voices, used until the interface reports;
+    /// [`System::from_shell`] replaces this the moment it knows better.
     pub fn stock() -> System {
         System {
             voices: STOCK
@@ -625,9 +527,8 @@ impl System {
     }
 }
 
-/// Voices macOS installs itself, in the two languages this product is built
-/// around. Every one is `com.apple.voice.compact.*`, which is the set that is
-/// present without the reader downloading anything.
+/// Every one is `com.apple.voice.compact.*`, the set present without the reader
+/// downloading anything.
 const STOCK: &[(&str, &str, &str)] = &[
     (
         "com.apple.voice.compact.en-US.Samantha",
@@ -829,8 +730,7 @@ mod tests {
         }
     }
 
-    /// A machine with one of everything, in the order the settings sheet builds
-    /// it: system, then neural, then cloud.
+    /// One of everything, in the order the settings sheet builds it.
     fn everything() -> Vec<Voice> {
         vec![
             kinded("system:Samantha", VoiceKind::System, &["en-US"], None),
@@ -897,8 +797,8 @@ mod tests {
         assert!(last.reason.contains("downloaded first"), "{}", last.reason);
     }
 
-    /// The one thing this function must never do, checked the way it would
-    /// actually fail: a machine full of English voices and a Russian book.
+    /// The failure this must never produce: a machine full of English voices
+    /// and a Russian book.
     #[test]
     fn the_default_for_a_russian_book_is_never_an_english_voice() {
         let mostly_english = vec![
@@ -943,9 +843,8 @@ mod tests {
         assert!(default_for(&[], "ru").is_none());
     }
 
-    /// Whatever the machine holds, the answer speaks the book's language. The
-    /// shapes below are every combination of kind, region and installed state
-    /// that [`default_for`] can be handed.
+    /// Every combination of kind, region and installed state [`default_for`]
+    /// can be handed; the answer always speaks the book's language.
     #[test]
     fn no_arrangement_of_voices_produces_one_that_cannot_read_the_book() {
         let pool = [
@@ -1072,8 +971,7 @@ mod tests {
         ));
     }
 
-    /// Written with hound so the fixture cannot disagree with the decoder about
-    /// what a WAV file is.
+    /// Written with hound, so the fixture cannot disagree with the decoder.
     fn wav(spec: hound::WavSpec, samples: &[i16]) -> Vec<u8> {
         let mut out = Cursor::new(Vec::new());
         {

@@ -1,18 +1,6 @@
-/* The command surface: one field at the head of the page and what it found
- * under it.
- *
- * Not a dialogue and not a panel — the page beneath stays where it is and
- * simply recedes. What is typed is matched in the order a reader would look:
- * the chapters of the book in hand, then the words inside it, then the rest of
- * the library, then the few things the application itself can do.
- *
- * Both halves are the control vocabulary now. The line typed into is a Field —
- * it was a line of type with a rule under it, which is what a heading looks
- * like — and every match is a Row, so a whole line fills under the pointer and
- * is plainly one target rather than a title with a word beside it. DESIGN
- * §6b. The keys are unchanged: the arrows walk the matches without moving the
- * focus off the field, Return follows the one in hand, Escape puts the line
- * down. */
+/* The command surface. What is typed is matched in the order a reader would
+ * look: the chapters of the book in hand, then the words inside it, then the
+ * rest of the library, then what the application itself can do. */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { onCommand, useShell } from "../App";
@@ -110,8 +98,8 @@ export function Palette() {
     setOpen(true);
   }, []);
 
-  // Cmd-K is taken in the capture phase: the reading page also answers to a
-  // bare "k" and must not turn a page on the way past.
+  // Taken in the capture phase: the reading page also answers a bare "k" and
+  // must not turn a page on the way past.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
@@ -127,10 +115,8 @@ export function Palette() {
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   }, []);
 
-  /* The words at the foot of the reading page, and the menu items that mirror
-   * them. Contents and Marks are not searches — they are two places in the
-   * book — but they land in the same line of type, because a reader who has
-   * opened it can then type. */
+  /* Contents and Marks are places rather than searches, but they open the same
+   * line, because a reader who has opened it can then type. */
   useEffect(
     () =>
       onCommand((command) => {
@@ -171,8 +157,7 @@ export function Palette() {
     };
   }, [wanted, bookId]);
 
-  // Places kept in the book in hand. A bookmark is not a mark and does not
-  // belong with the quotations; it belongs here, where it can be walked to.
+  // Places kept in the book in hand.
   useEffect(() => {
     if (!open || !bookId) {
       setKept([]);
@@ -214,10 +199,10 @@ export function Palette() {
     setScope("all");
   }, []);
 
-  // The engine keeps the reader's place, so a jump is written there first and
-  // the page is asked for afterwards — which is what carries a book that is
-  // not open yet. A book already open is told directly, since asking for a
-  // view it is already showing changes nothing.
+  // The jump is written to the engine's stored place first and the page asked
+  // for afterwards, which is what carries a book that is not open yet. A book
+  // already open is told directly: asking for the view it is showing does
+  // nothing.
   const goToPlace = useCallback(
     (id: string, chapter: number, offset: number) => {
       dismiss();
@@ -339,11 +324,9 @@ export function Palette() {
         go({ kind: "index" });
       });
     }
-    /* Every paper by name, so a reader who knows the one they want does not
-     * have to walk the settings screen to reach it. The names stand as the
-     * catalogue sets them rather than being lowercased into the run of
-     * commands: a language that capitalises its nouns does not stop doing so
-     * because a list around it is set in lower case. */
+    /* The names stand as the catalogue sets them rather than being lowercased
+     * into the run of commands: a language that capitalises its nouns does not
+     * stop because the list around them is lower case. */
     for (const stock of STOCKS) {
       command(
         t(`stock.${stock.key}`),
@@ -466,8 +449,6 @@ export function Palette() {
               selected={index === active}
               label={row.words}
               title={row.words}
-              /* An index names a kind once and lets the run stand under it.
-               * Repeating CHAPTER down eleven rows is noise. */
               value={
                 row.aside.length > 0 && row.aside !== rows[index - 1]?.aside ? (
                   <span className="furniture">{row.aside}</span>
@@ -480,8 +461,8 @@ export function Palette() {
               }
               onSelect={row.run}
               onMouseEnter={() => setAt(index)}
-              /* The keyboard stays in the field: a match is pressed with the
-               * pointer without the field losing what was typed into it. */
+              /* Keeps the keyboard in the field, so a pointer press does not
+               * lose what was typed. */
               onPointerDown={(event) => event.preventDefault()}
             />
           ))}

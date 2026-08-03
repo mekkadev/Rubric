@@ -1,10 +1,5 @@
-//! PDF parsing.
-//!
-//! Text extraction only — Rubric reflows prose, it does not render fixed
-//! pages. Scanned PDFs with no text layer must fail clearly rather than
-//! producing an empty book.
-//!
-//! See the contract in [`super`] — it is binding, not advisory.
+//! PDF parsing: text extraction only. A scanned PDF with no text layer must
+//! fail clearly rather than produce an empty book.
 
 use std::collections::HashMap;
 
@@ -14,8 +9,8 @@ use crate::{Error, Result};
 
 const FORMAT: &str = "PDF";
 
-/// Characters of text per page below which the file is a photograph of a book
-/// rather than a book: a scan carries a few stray marks of OCR noise at most.
+/// Characters per page below which the file is a photograph of a book rather
+/// than a book: a scan carries a few stray marks of OCR noise at most.
 const SCAN_THRESHOLD: usize = 24;
 
 /// Longest paragraph that can be a heading.
@@ -24,19 +19,14 @@ const HEADING_WIDTH: usize = 70;
 /// How far into a page a running head or foot can sit.
 const EDGE_LINES: usize = 2;
 
-/// Parse a PDF file into the normalised model.
-///
-/// `source_name` is the original filename or the last path segment of the URL;
-/// use it only as a fallback title.
 pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     assemble(&extract(bytes)?, source_name)
 }
 
 /// pdf-extract indexes into its own tables while decoding fonts and content
-/// streams, and a damaged file can walk it off the end of one. A book is not
-/// worth the process, so the unwind stops here and becomes an error like any
-/// other. The panic itself still reaches stderr; the default hook is global
-/// state and not a library's to replace.
+/// streams, and a damaged file can walk it off the end of one, so the unwind is
+/// caught here. The panic still reaches stderr: the hook is global state and
+/// not a library's to replace.
 fn extract(bytes: &[u8]) -> Result<Vec<String>> {
     match std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem_by_pages(bytes)) {
         Ok(Ok(pages)) => Ok(pages),
@@ -139,12 +129,12 @@ fn escape(text: &str) -> String {
     out
 }
 
-/// Running heads, running feet and folios: the lines a printer put at the edge
-/// of every page, which a reflowed text must not repeat.
+/// Running heads, running feet and folios, which a reflowed text must not
+/// repeat.
 fn drop_furniture(pages: &mut [Vec<String>]) {
     let count = pages.len();
-    // Furniture is set narrower than the measure. Without this a book whose
-    // pages happen to open alike, or a short one, loses its prose instead.
+    // Furniture is set narrower than the measure. Without this a short book, or
+    // one whose pages happen to open alike, loses its prose instead.
     let widest = measure(pages) * 3 / 4;
     let candidate =
         |line: &String| !line.trim().is_empty() && line.trim().chars().count() <= widest;
@@ -235,11 +225,9 @@ fn is_folio(line: &str) -> bool {
     bare.chars().all(|c| c.is_ascii_digit()) || super::txt::heading_tier(bare) == Some(2)
 }
 
-/// Put the lines of every page back into paragraphs.
-///
-/// A line ending mid-sentence continues on the next one, across a page break
-/// as readily as within a page; a blank line always ends a paragraph, and so
-/// does a line that finishes a sentence short of the measure.
+/// A line ending mid-sentence continues on the next one, across a page break as
+/// readily as within a page; a blank line ends a paragraph, and so does a line
+/// that finishes a sentence short of the measure.
 fn paragraphs(pages: &[Vec<String>]) -> Vec<String> {
     let measure = measure(pages);
     let mut out: Vec<String> = Vec::new();
@@ -305,11 +293,9 @@ fn join(previous: &mut String, next: &str) {
     }
 }
 
-/// Paragraph indices that read as chapter openings.
-///
-/// Only the two strongest kinds count. An upper-case line in a PDF is as often
-/// a caption or a piece of furniture that survived the trim as it is a title,
-/// and splitting a book on those is worse than not splitting it at all.
+/// Paragraph indices that read as chapter openings. Only the two strongest
+/// kinds count: an upper-case line in a PDF is as often a caption or surviving
+/// furniture as it is a title.
 fn headings(paragraphs: &[String]) -> Vec<usize> {
     let candidates: Vec<(usize, u8)> = paragraphs
         .iter()
@@ -338,9 +324,8 @@ mod tests {
         pages.iter().map(|p| (*p).to_string()).collect()
     }
 
-    /// A PDF holding one uncompressed content stream per page, each drawing
-    /// its lines with a base-14 font. Enough of the format for pdf-extract to
-    /// find text in, and no more.
+    /// One uncompressed content stream per page, each drawing its lines with a
+    /// base-14 font: enough of the format for pdf-extract to find text in.
     fn document(pages: &[&[&str]]) -> Vec<u8> {
         let mut objects: Vec<String> = Vec::new();
         let first_page = 4;

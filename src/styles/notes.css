@@ -1,14 +1,3 @@
-/* Footnotes and the bookmark ribbon.
- *
- * The margin itself is set in reader.css; this file only tells the two voices
- * apart, and draws the two things that file has no antecedent for: a note at
- * the foot of a narrow page, and the ribbon at its head. */
-
-/* ---- The two voices ---------------------------------------------------- */
-
-/* A footnote is the author's, set in ink. The reader's note keeps the muted
- * ink of the page furniture and the one vermilion anchor on the page — they are
- * never in the same colour. */
 .marginalia__note[data-kind="footnote"] {
   color: var(--ink);
 }
@@ -22,8 +11,6 @@
   color: var(--ink);
 }
 
-/* A call for a note is already a superscript in the book's own setting; an
- * underline would be a second announcement of the same thing. */
 .reader__flow a[href^="res:"],
 .reader__flow a[href^="#"] {
   color: inherit;
@@ -31,11 +18,6 @@
   cursor: default;
 }
 
-/* ---- A note at the foot of a narrow page -------------------------------- */
-
-/* No outer margin left to set it in. It becomes what a printed page does: a
- * band of type above the folio, ruled off from the text. Paper, not a card —
- * one hairline, no shadow, no corner radius. */
 .footnote {
   position: absolute;
   z-index: 2;
@@ -57,7 +39,6 @@
 
 .footnote__text {
   margin: 0;
-  /* A long note is set to the depth a page can hold and no further. */
   max-height: calc(var(--baseline) * 8);
   overflow-y: auto;
   text-wrap: pretty;
@@ -67,19 +48,13 @@
   margin-inline-end: calc(var(--baseline) * 0.5);
 }
 
-/* The band's type sits on a baseline; the control beside it is a box two and a
- * half baselines deep, so it is lifted onto the note's first line rather than
- * hung from the grid line above it. */
 .footnote__close {
   align-self: start;
   margin-block-start: calc(var(--baseline) * -0.75);
 }
 
-/* ---- The ribbon --------------------------------------------------------- */
-
-/* It hangs over the head of the page in the outer margin, clear of the running
- * head and of the traffic lights on the other side. It sits above the strip
- * that drags the window, or it could not be clicked. */
+/* z-index must stay above .titlebar-drag (base.css, 10) or the drag strip
+ * swallows the click. */
 .ribbon {
   position: absolute;
   z-index: 11;
@@ -90,13 +65,9 @@
   -webkit-app-region: no-drag;
 }
 
-/* On a spread the page is not the window. The leaf is centred in the paper with
- * a trim margin of its own on either side, and a ribbon left at the window's
- * edge hangs a hand's breadth clear of the book, over nothing. It is brought in
- * to the trim, where the running head beneath it also ends, so it hangs over the
- * head of the recto as a sewn ribbon does. `--leaf-width` is published onto this
- * same element by the paginator; the offsets of an absolutely placed element
- * are per cent of it, so half the paper the leaf does not use is the trim. */
+/* --leaf-width is published onto this element by the paginator, and the
+ * percentage offset resolves against the same box, so half the unused paper is
+ * the trim margin. */
 .reader:has(> .reader__frame[data-spread="true"]) .ribbon {
   right: calc((100% - var(--leaf-width)) / 2);
 }
@@ -105,8 +76,6 @@
   display: block;
   width: 100%;
   height: 100%;
-  /* A real ribbon is cut at an angle: the tail is a swallowtail, not a square
-   * end. One baseline deep, like everything else. */
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - var(--baseline)), 0 100%);
   background: var(--ink-faint);
 }
@@ -115,23 +84,15 @@
   background: var(--ink-muted);
 }
 
-/* Pressed, like every other control in the product: one pixel down. The band
- * is a drawn object rather than a boxed word, so the four states are shown on
- * the band itself; the focus ring comes from base.css and is drawn in ink. */
 .ribbon:active .ribbon__band {
   transform: translateY(1px);
 }
 
-/* Kept: the reader put it there, so it is the one place a band of vermilion
- * belongs. */
 .ribbon[data-kept="true"] .ribbon__band,
 .ribbon[data-kept="true"]:hover .ribbon__band {
   background: var(--rubric);
 }
 
-/* The socket withdraws with the rest of the furniture while a hand is still.
- * A ribbon that has been placed stays: it is the reader's own trace, like the
- * folio it is not chrome. */
 .reader[data-reading="true"] .ribbon[data-kept="false"] {
   opacity: 0;
   pointer-events: none;

@@ -1,23 +1,14 @@
-//! One module per input format.
+//! One module per input format. Contract every `parse` must honour:
 //!
-//! Every parser has the same shape:
-//!
-//! ```ignore
-//! pub fn parse(bytes: &[u8], source_name: &str) -> Result<ParsedBook>
-//! ```
-//!
-//! Contract every parser must honour:
-//!
-//! * Return HTML that has already been through [`crate::sanitize`]. Nothing
-//!   downstream sanitises again.
+//! * Return HTML already run through [`crate::sanitize`]; nothing downstream
+//!   sanitises again.
 //! * Reference images as `res:<name>`, matching a [`Resource`] in the result.
 //!   Never emit `http://`, `https://`, or `file://` references.
-//! * Never invent metadata. An unknown author is an empty vector, not
-//!   "Unknown Author".
-//! * Fall back to `source_name` (minus extension) for a missing title, since a
-//!   book with no title at all cannot be found again in the index.
-//! * Prefer producing something readable over failing. A book with a broken
-//!   table of contents is still a book; return it with an empty `toc`.
+//! * Never invent metadata: an unknown author is an empty vector.
+//! * Fall back to `source_name` minus extension for a missing title; a titleless
+//!   book cannot be found again in the index.
+//! * Prefer a readable result over an error — e.g. a broken table of contents
+//!   returns as an empty `toc`.
 
 use crate::model::{Format, ParsedBook};
 use crate::Result;
@@ -31,7 +22,6 @@ pub mod mobi;
 pub mod pdf;
 pub mod txt;
 
-/// Dispatch to the parser for an already-detected format.
 pub fn parse(format: Format, bytes: &[u8], source_name: &str) -> Result<ParsedBook> {
     match format {
         Format::Cbz => cbz::parse(bytes, source_name),
@@ -46,7 +36,7 @@ pub fn parse(format: Format, bytes: &[u8], source_name: &str) -> Result<ParsedBo
     }
 }
 
-/// Strip a file extension and tidy separators, for use as a fallback title.
+/// Strips the extension and turns `_` and `+` into spaces; never empty.
 pub fn title_from_filename(source_name: &str) -> String {
     let stem = source_name
         .rsplit('/')

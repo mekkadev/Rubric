@@ -1,24 +1,3 @@
-/* Listening to a book that has been rendered: the wash on the sentence being
- * spoken, and the line of directions at the foot of the page.
- *
- * The line sits in the notes row of the reading page, above the folio, and is
- * drawn only while a reading is under way. It does not withdraw with the rest
- * of the furniture when a hand goes still: a listener's hand is always still,
- * and this is the only way to stop.
- *
- * It is the same line the live voice draws, with three more words on it, so it
- * is set to the same measures — every vertical dimension a multiple of
- * --baseline, every colour a token, nothing rounded, nothing raised, no rule
- * but the hairline that separates it from the text. */
-
-/* The sentence at the left, the directions at the right, and on a window too
- * narrow to hold both the sentence gives up its line and the directions keep
- * theirs. The row wraps by a whole baseline, so what falls to the second line
- * still sits on the grid.
- *
- * The directions are controls from components/ui.tsx now, so they are set on
- * their middles rather than on a baseline a boxed word does not share, and the
- * sentence is set with them. */
 .listening {
   grid-area: notes;
   display: flex;
@@ -27,30 +6,21 @@
   justify-content: space-between;
   gap: calc(var(--baseline) * 1.5) calc(var(--baseline) * 2);
   margin-top: calc(var(--baseline) * 2);
-  /* A baseline and a half of paper over a control two and a half deep, less the
-   * hairline that opens the block: the line stands four baselines high, which
-   * is two lines of the book it is at the foot of. */
+  /* -1px for the border above, so the block stands a whole four baselines. */
   padding-top: calc(var(--baseline) * 1.5 - 1px);
   border-top: 1px solid var(--rule);
   font-family: var(--family);
   user-select: none;
 }
 
-/* A spread holds everything on the page to the width of the open leaf, so the
- * line ends where the trim margins begin rather than running across the whole
- * sheet. reader.css does this for the rest of the page; this line is set out
- * the same way. */
 .reader:has(> .reader__frame[data-spread="true"]) > .listening {
   width: 100%;
   max-width: var(--leaf-width);
 }
 
-/* The sentence being spoken, in the book's own words rather than in
- * furniture's uppercase — it is a piece of the book, not a label. One line;
- * what will not fit trails off. */
 .listening__line {
-  /* Twenty characters is the least this is worth setting at all: below that it
-   * takes the whole line for itself and the words go under it. */
+  /* 20ch basis: any narrower and the sentence claims the whole line, pushing
+   * the directions below it. */
   flex: 1 1 20ch;
   min-width: 0;
   margin: 0;
@@ -62,13 +32,6 @@
   color: var(--ink-muted);
 }
 
-/* The directions. Narrower than they need, they wrap among themselves — never
- * off the page: Stop is the only way to end a reading, and a listener who
- * cannot see it has no way out at all.
- *
- * The gap across is the space between two words and the gap down is a whole
- * baseline, so a line that wraps still lands on the grid. Nothing here draws a
- * boundary, a hover, a press or a focus ring: the controls bring their own. */
 .listening__actions {
   flex: 0 1 auto;
   display: flex;
@@ -78,21 +41,13 @@
   gap: calc(var(--baseline) * 1.5) calc(var(--baseline) * 0.75);
 }
 
-/* The speed and the sleep are a Stepper and a Choice, which are blocks with a
- * name over them rather than words in a row. They keep their own width and
- * stand on the same bottom edge as the buttons beside them. */
 .listening__speed,
 .listening__sleep {
   flex: 0 0 auto;
 }
 
-/* The sentence the voice is on, washed in ink at the strength of a thumb held
- * over the line. Never a marker ink and never the vermilion: those are the
- * reader's own hand, and a machine reading aloud made no mark. DESIGN §3.
- *
- * The same registry entry the live voice's wash uses, declared here as well so
- * this surface carries its own: the two readings never run at once, so one
- * wash is all the page can ever want. */
+/* Same highlight registry entry as speech.css; the two readings never run at
+ * once, so the duplicate declaration is safe. */
 ::highlight(rubric-speech) {
   background-color: var(--ink-faint);
 }

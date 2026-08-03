@@ -1,10 +1,6 @@
-/* The import affordance: a field that takes any address, files dropped
- * anywhere on the window, and the native file panel.
- *
- * Everything goes through api(). A book that is still arriving is held here as
- * a pending row so the index can set it in the list straight away; when the
- * engine refuses one, the refusal is kept word for word, beside the address it
- * was refused on, and the row can be run again without retyping anything. */
+/* A field that takes any address, files dropped anywhere on the window, and the
+ * native file panel. A book still arriving is held as a pending row; a refused
+ * one keeps the refusal word for word and can be run again. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../lib/ipc";
@@ -17,15 +13,9 @@ import type { BookSummary } from "../types";
  * again after a failure. */
 export type ImportVia = "url" | "path";
 
-/* A line the desk shows, held as what it means rather than as the words it
- * came out as.
- *
- * Two kinds reach the page and they are not the same kind of thing. Ours is a
- * message in the catalogue, named by key, and it is turned into words at the
- * moment it is set — so a reader who changes the language sees the line change
- * with the rest of the interface rather than keeping the one it was written in.
- * The engine's is a sentence that arrives already written, in whatever language
- * the engine wrote it, and translating it is not this round's work. */
+/* Held as what it means rather than as words. Ours is a catalogue key, turned
+ * into words when it is set, so it follows a change of language; the engine's
+ * arrives already written and is shown as it came. */
 export type Said = { key: string; params?: Params } | { engine: string };
 
 /** A line, in the language the interface is speaking. */
@@ -37,8 +27,7 @@ export interface PendingImport {
   key: string;
   /** The address or filename — what the reader handed over. */
   title: string;
-  /** What was handed over, unabridged: the row names it when the engine
-   * refuses it, and a retry repeats exactly this. */
+  /** What was handed over, unabridged: a retry repeats exactly this. */
   source: string;
   via: ImportVia;
   words: Said;
@@ -57,8 +46,8 @@ export interface ImportDesk {
   dismiss: (key: string) => void;
 }
 
-/** What the engine said, shown to the reader unchanged. Empty where the
- * refusal carries no sentence of its own — `saidFrom` is what falls back. */
+/** What the engine said, unchanged, or empty where the refusal carries no
+ * sentence of its own; `saidFrom` is the fallback. */
 export function messageFrom(reason: unknown): string {
   if (typeof reason === "string") return reason;
   if (reason instanceof Error) return reason.message;
@@ -107,8 +96,8 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
   const [panelWords, setPanelWords] = useState<Said | null>(null);
   const counter = useRef(0);
   const arrived = useRef(onImported);
-  // Retry has to read the row it is repeating without taking the pending list
-  // as a dependency, or every arrival would rebuild every handler beneath it.
+  // Retry reads the row it is repeating without taking the pending list as a
+  // dependency, or every arrival would rebuild every handler beneath it.
   const held = useRef<PendingImport[]>([]);
 
   useEffect(() => {
@@ -258,16 +247,9 @@ export function useImport(onImported: (book: BookSummary) => void): ImportDesk {
   );
 }
 
-/* The three ways a book gets in, on one line: an address that is typed or
- * pasted, the file panel, and — said in the line under them, because it cannot
- * be pressed — the whole window, which takes anything dropped on it.
- *
- * The address is a Search rather than a Field because Return is what a reader
- * presses after pasting an address, and Search is the field that answers it.
- * Beside it stands the one primary control in the library: adding a book is
- * what this screen exists for. It is disabled while there is nothing to add,
- * and keeps its boundary while it is (DESIGN §6b) — a control that goes away
- * when it cannot be used is a control the reader will look for and not find. */
+/* The three ways a book gets in: a typed address, the file panel, and a drop
+ * anywhere on the window. A Search rather than a Field, because Search is what
+ * answers the Return a reader presses after pasting an address. */
 export function Import({ desk }: { desk: ImportDesk }) {
   const { t } = useLang();
   const [address, setAddress] = useState("");

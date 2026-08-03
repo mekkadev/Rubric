@@ -1,11 +1,5 @@
-/* The ляссе: a ribbon sewn into the head of the book, hanging over the top edge
- * of the page.
- *
- * A bookmark is not a mark. A mark is a passage the reader lit up in the text;
- * a bookmark is a place kept, and the whole of it is this band. It is vermilion
- * because the reader put it there. The empty socket is a ghost of the same
- * shape in ink, so the way in is visible before anything has been kept — there
- * is no keyboard shortcut to know. */
+/* The ribbon sewn into the head of the book: a place kept, as distinct from a
+ * passage marked. */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLang } from "../hooks/useLang";
@@ -68,7 +62,6 @@ export function Ribbon({ bookId, chapter, offset, extent, label, onChange }: Pro
         publish([...kept, made]);
       }
     } catch {
-      // The engine refused. The page is unchanged, which is the honest report.
     } finally {
       setBusy(false);
     }

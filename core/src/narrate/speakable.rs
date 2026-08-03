@@ -1,38 +1,22 @@
-//! Written text in, speakable text out.
+//! Written text in, speakable text out: `§ 4` to "section four", `2 книги` to
+//! `две книги`.
 //!
-//! Everything here exists because a reader's eye resolves something silently
-//! that a voice cannot. `§ 4` is "section four" to the eye and "paragraph sign
-//! four" to a synthesiser. `Л. Н. Толстой` is a name to the eye and a sentence
-//! boundary with two abbreviations in it to a synthesiser. `2 книги` is read
-//! `две книги` by any Russian speaker and `два книги` by any naive expander,
-//! and that single wrong vowel is the most audible mistake this module can
-//! make.
-//!
-//! # What this is not
-//!
-//! It is not a normaliser of the text the reader sees. Chapter offsets are
-//! defined by [`crate::sanitize::text_of`] and nothing here may change them:
-//! this produces a *separate* string, handed to the voice, and the mapping back
-//! to offsets is kept by the stage that segments it. Call it on visible text,
-//! never on markup.
-//!
-//! # Language
+//! This produces a *separate* string for the voice and must never change the
+//! text the reader sees — chapter offsets are defined by
+//! [`crate::sanitize::text_of`]. The mapping back to offsets is kept by the
+//! stage that segments this output. Call it on visible text, never on markup.
 //!
 //! `lang` is a BCP-47 tag; only the primary subtag is read, and only `ru` and
-//! `en` are known. Anything else is returned with the language-neutral work
-//! done (symbols, ellipsis, dashes) and no word expansion, which is the right
-//! failure: a French passage read with English number words is worse than a
-//! French passage with digits in it, because the voice will at least say the
-//! digits in French.
+//! `en` are known. Anything else gets the language-neutral work (symbols,
+//! ellipsis, dashes) and no word expansion, which is the right failure: a
+//! French passage read with English number words is worse than one with digits
+//! in it.
 //!
-//! # Grammatical agreement
-//!
-//! Russian numerals govern the case of the noun they count, and decline
-//! themselves. The noun in the book is already correct — the author wrote
-//! `2 книги`, not `2 книга` — so the noun is the evidence, and the job is to
-//! make the numeral agree with it rather than the other way round. See
-//! `ru_gender_of_counted` and `ru_case_after` for exactly how much is inferred
-//! and where the module gives up and takes the nominative.
+//! Russian numerals govern the case of the noun they count and decline
+//! themselves. The noun in the book is already correct, so the noun is the
+//! evidence and the numeral is made to agree with it. See `ru_gender_of_counted`
+//! and `ru_case_after` for how much is inferred and where this gives up and
+//! takes the nominative.
 
 /// Russian case. `Acc` is only ever used for inanimate readings, which is what
 /// a numeral in running text needs.
@@ -59,8 +43,7 @@ impl Case {
     }
 }
 
-/// Grammatical gender, for the numerals that have one (`один`, `два`) and for
-/// every ordinal.
+/// Only `один`, `два` and the ordinals have one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gender {
     Masc,
@@ -68,7 +51,6 @@ pub enum Gender {
     Neut,
 }
 
-/// The languages this module actually knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Lang {
     En,
@@ -92,11 +74,8 @@ impl Lang {
     }
 }
 
-/// Turn written text into text that can be spoken.
-///
-/// Idempotent in the sense that matters: running it twice produces the same
-/// string as running it once, because everything it emits is words and plain
-/// punctuation with no digits, roman numerals or abbreviation points left in it.
+/// Idempotent: everything emitted is words and plain punctuation, with no
+/// digits, roman numerals or abbreviation points left to expand again.
 pub fn speakable(text: &str, lang: &str) -> String {
     let lang = Lang::of(lang);
     let tokens = scan(text);
@@ -104,19 +83,14 @@ pub fn speakable(text: &str, lang: &str) -> String {
     join(&expanded)
 }
 
-/* ---- Scanning ----------------------------------------------------------- */
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
-    /// A run of letters, possibly with an internal apostrophe or hyphen.
     Word(String),
     /// A run of digits, with an internal decimal separator when one is present
     /// between digits. Group separators are not joined: `1 000` is two numbers
     /// and stays that way, because in a book it is as likely to be a column.
     Num(String),
-    /// Whitespace, kept verbatim so paragraph structure survives.
     Space(String),
-    /// One punctuation or symbol character.
     Punct(char),
 }
 
@@ -244,8 +218,6 @@ fn collapse_spaces(text: &str) -> String {
     out.trim_matches(' ').to_string()
 }
 
-/* ---- The driver --------------------------------------------------------- */
-
 fn expand(tokens: &[Tok], lang: Lang) -> Vec<Tok> {
     let mut out = Vec::with_capacity(tokens.len());
     let mut i = 0;
@@ -291,10 +263,8 @@ fn match_at(tokens: &[Tok], i: usize, lang: Lang) -> Option<(usize, String)> {
     }
 }
 
-/* ---- Looking around a token --------------------------------------------- */
-
-/// Punctuation that stands between a word and the number it governs without
-/// breaking the relation: an opening bracket or quotation mark.
+/// Punctuation that does not break the relation between a word and the number
+/// it governs.
 fn is_transparent(ch: char) -> bool {
     matches!(
         ch,
@@ -307,7 +277,6 @@ fn word_before(tokens: &[Tok], i: usize) -> Option<&str> {
     word_before_at(tokens, i).map(|(_, word)| word)
 }
 
-/// The token before position `i` that is not whitespace.
 fn token_before(tokens: &[Tok], i: usize) -> Option<&Tok> {
     let mut j = i;
     while j > 0 {
@@ -319,7 +288,6 @@ fn token_before(tokens: &[Tok], i: usize) -> Option<&Tok> {
     None
 }
 
-/// Index of the next token that is not whitespace.
 fn next_index(tokens: &[Tok], i: usize) -> Option<usize> {
     let mut j = i + 1;
     while j < tokens.len() && tokens[j].is_space() {
@@ -352,8 +320,6 @@ fn match_capitalisation(original: &str, said: &str) -> String {
     }
 }
 
-/* ---- Reading a number off the page -------------------------------------- */
-
 /// A number as written: an integer, or an integer with a fractional tail kept
 /// as the digits the author wrote, because `3,10` is "ten hundredths" and
 /// `3,1` is "one tenth" and the trailing zero is not noise.
@@ -379,12 +345,9 @@ fn decimal_mark(lang: Lang) -> char {
     }
 }
 
-/// Which of `.` and `,` was a decimal point and which grouped thousands.
-///
 /// Both conventions appear in both languages' books, so the shape of the digits
-/// decides where the language does not: a separator followed by exactly three
-/// digits, in a number whose every group is three digits, is a thousands mark
-/// whichever character it is.
+/// decides rather than the language: a separator followed by exactly three
+/// digits, in a number whose every group is three, is a thousands mark.
 fn parse_number(text: &str, lang: Lang) -> Option<Value> {
     if !text.contains(['.', ',']) {
         return text.parse::<u64>().ok().map(Value::Int);
@@ -424,7 +387,6 @@ fn grouped(text: &str, sep: char) -> bool {
             .all(|part| part.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// Say a number with no further context: the plain reading in the language.
 fn say_value(value: &Value, lang: Lang, case: Case, gender: Gender) -> String {
     match value {
         Value::Int(n) => match lang {
@@ -438,20 +400,12 @@ fn say_value(value: &Value, lang: Lang, case: Case, gender: Gender) -> String {
     }
 }
 
-/* ---- Russian agreement -------------------------------------------------- */
-
-/// Case a numeral takes, read off the preposition that governs it and checked
-/// against the ending of the noun it counts.
-///
-/// Two pieces of evidence are needed because neither alone is enough. `в` is
-/// prepositional in `в 5 книгах` and accusative in `в 5 часов`; the noun tells
-/// them apart. The noun alone cannot, because `5 книг` is genitive plural after
-/// the numeral whatever case the phrase as a whole is in.
-///
-/// Where the two do not agree, or where there is no preposition, this returns
-/// the nominative. That is the honest answer: a nominative numeral in an
-/// oblique phrase is how a great many Russian speakers read aloud anyway, and
-/// it is never the wrong *word*, only the wrong ending.
+/// Read off the governing preposition and checked against the noun's ending.
+/// Both are needed: `в` is prepositional in `в 5 книгах` and accusative in
+/// `в 5 часов` and only the noun tells them apart, while the noun alone cannot,
+/// since `5 книг` is genitive plural after the numeral whatever case the phrase
+/// is in. Where they disagree, or there is no preposition, the nominative is
+/// returned — never the wrong word, only possibly the wrong ending.
 fn ru_case_after(prep: Option<&str>, noun: Option<&str>) -> Case {
     let Some(prep) = prep.map(lower) else {
         return Case::Nom;
@@ -480,23 +434,17 @@ fn ru_case_after(prep: Option<&str>, noun: Option<&str>) -> Case {
     }
 }
 
-/// Gender the numeral must take, read off the form of the noun the author
-/// already wrote.
+/// Read off the form of the noun the author already wrote. Gender is visible
+/// only in `один` and `два`, and those govern different noun forms:
 ///
-/// The numeral's gender is only visible in `один` and `два`, and those two
-/// govern different forms of the noun, which is what makes the inference work:
+/// * `…1` counts a nominative singular: `книга` feminine, `окно` neuter, `день`
+///   masculine.
+/// * `…2`, `…3`, `…4` count a genitive singular, where the feminine ends in
+///   `-ы`/`-и` (`две книги`) and the masculine and neuter in `-а`/`-я`
+///   (`два часа`, `два окна`).
+/// * Everything else counts a genitive plural, where the numeral has no gender.
 ///
-/// * `…1` counts a nominative singular, so `книга` is feminine, `окно` neuter,
-///   `день` masculine.
-/// * `…2`, `…3`, `…4` count a genitive singular, and there the feminine ends in
-///   `-ы`/`-и` (`две книги`, `две ночи`) while the masculine and neuter end in
-///   `-а`/`-я` (`два часа`, `два дня`, `два окна`).
-/// * Everything else counts a genitive plural, where the numeral has no gender
-///   at all and none of this matters.
-///
-/// The known miss is a masculine noun in `-а` — `два мужчины` would be read
-/// `две мужчины`. It is rare after a numeral and it is the price of not
-/// carrying a dictionary.
+/// Known miss: a masculine noun in `-а`, so `два мужчины` reads `две мужчины`.
 fn ru_gender_of_counted(n: u64, noun: Option<&str>) -> Gender {
     let teen = (11..=14).contains(&(n % 100));
     let digit = n % 10;
@@ -542,8 +490,7 @@ const RU_FUNCTION_WORDS: &[&str] = &[
     "было", "были",
 ];
 
-/// Feminine nouns in `-ь`, where the ending alone says nothing. The list is the
-/// ones a book counts: hours of the night, doors, parts, lives.
+/// Feminine nouns in `-ь`, where the ending alone says nothing.
 const RU_SOFT_FEMININE: &[&str] = &[
     "ночь",
     "дверь",
@@ -581,7 +528,6 @@ const RU_SOFT_FEMININE: &[&str] = &[
     "треть",
 ];
 
-/// A Russian noun in the forms a counted phrase needs.
 struct Noun {
     /// Nominative, genitive, dative, instrumental, prepositional singular.
     sg: [&'static str; 5],
@@ -683,8 +629,6 @@ const YEAR: Noun = Noun {
     sg: ["год", "года", "году", "годом", "году"],
     pl: ["лет", "годам", "годами", "годах"],
 };
-
-/* ---- Russian numerals --------------------------------------------------- */
 
 /// Nominative, genitive, dative, accusative, instrumental, prepositional.
 type Forms = [&'static str; 6];
@@ -975,11 +919,8 @@ fn ru_group(n: u64, case: Case, gender: Gender) -> String {
     parts.join(" ")
 }
 
-/// A Russian cardinal, declined, with the gender applied to `один` and `два`.
-///
-/// `1000` is `тысяча`, not `одна тысяча`: Russian drops the numeral before a
-/// bare thousand, and a voice that says `одна тысяча девятьсот пятый год`
-/// sounds like a bank statement.
+/// Declined, with the gender applied to `один` and `два`. `1000` is `тысяча`,
+/// not `одна тысяча`: Russian drops the numeral before a bare thousand.
 pub fn ru_cardinal(n: u64, case: Case, gender: Gender) -> String {
     if n == 0 {
         return RU_SMALL[0][case.index()].to_string();
@@ -1084,11 +1025,8 @@ fn ru_ordinal_tail(n: u64) -> Option<(&'static str, u64)> {
     None
 }
 
-/// A Russian ordinal, declined and gendered.
-///
-/// Only the last component is an ordinal — `тысяча девятьсот пятый`, not
-/// `тысячный девятисотый пятый` — which is why the prefix is a cardinal in the
-/// nominative however the phrase as a whole is declined.
+/// Only the last component is an ordinal — `тысяча девятьсот пятый` — which is
+/// why the prefix stays a nominative cardinal however the phrase is declined.
 pub fn ru_ordinal(n: u64, case: Case, gender: Gender) -> String {
     match ru_ordinal_tail(n) {
         Some((tail, value)) => {
@@ -1260,8 +1198,6 @@ fn ru_digit_name(digit: char) -> &'static str {
     }
 }
 
-/* ---- English numerals --------------------------------------------------- */
-
 const EN_ONES: [&str; 20] = [
     "zero",
     "one",
@@ -1307,11 +1243,8 @@ fn en_under_hundred(n: u64) -> String {
     }
 }
 
-/// An English cardinal.
-///
-/// `and` before the last part is kept — `one hundred and five`, not `one
-/// hundred five`. It is what a British book says and what an American one says
-/// out loud, and without it long numbers run together in the ear.
+/// `and` before the last part is kept — `one hundred and five` — without which
+/// long numbers run together in the ear.
 pub fn en_cardinal(n: u64) -> String {
     if n < 100 {
         return en_under_hundred(n);
@@ -1431,12 +1364,9 @@ fn en_decimal(whole: u64, frac: &str) -> String {
     format!("{} point {}", en_cardinal(whole), digits.join(" "))
 }
 
-/* ---- Roman numerals ----------------------------------------------------- */
-
-/// The value of a roman numeral, or `None` if the string is not one in the
-/// canonical form. The round trip is the check: `MIX` is 1009 and reads back as
-/// `MIX`, `DID` is not a numeral at all and reads back as something else, and
-/// no lowercase form is accepted, because `mix` and `did` are English words.
+/// `None` unless the string is a canonical roman numeral. The round trip is the
+/// check — `MIX` reads back as `MIX`, `DID` does not — and lowercase is never
+/// accepted, because `mix` and `did` are English words.
 pub fn roman_value(text: &str) -> Option<u64> {
     if text.is_empty() || !text.chars().all(|c| "IVXLCDM".contains(c)) {
         return None;
@@ -1490,16 +1420,11 @@ fn roman_of(mut n: u64) -> String {
     out
 }
 
-/* ---- Initials ----------------------------------------------------------- */
-
-/// `Л. Н. Толстой`, `H. G. Wells`. The defect is not that a voice cannot say a
-/// letter — it is that `Л.` ends a sentence and `H. G.` is offered to the
-/// engine as a word. Spelling the letters removes both: the points go, and what
-/// is left is what a person says out loud.
-///
-/// A Cyrillic letter takes its Russian name and a Latin letter its English one,
-/// whatever the language of the passage, because that is how a reader says a
-/// foreign initial.
+/// `Л. Н. Толстой`, `H. G. Wells`. Spelling the letters removes both defects:
+/// `Л.` reading as a sentence end, and `H. G.` reaching the engine as a word.
+/// A Cyrillic letter takes its Russian name and a Latin letter its English one
+/// whatever the passage's language, because that is how a reader says a foreign
+/// initial.
 fn match_initials(tokens: &[Tok], i: usize, lang: Lang) -> Option<(usize, String)> {
     if lang == Lang::Other {
         return None;
@@ -1616,9 +1541,7 @@ fn letter_name(letter: char) -> Option<&'static str> {
         .map(|(_, name)| *name)
 }
 
-/* ---- Roman numerals in a chapter position ------------------------------- */
-
-/// English words that put a roman numeral in a position where it is a number.
+/// Words after which a roman numeral is a number.
 const EN_POSITIONS: &[&str] = &[
     "chapter", "chap", "ch", "part", "pt", "book", "bk", "volume", "vol", "act", "scene", "canto",
     "section", "sec", "appendix", "article", "psalm",
@@ -1649,9 +1572,8 @@ const CENTURY: Noun = Noun {
     pl: ["веков", "векам", "веками", "веках"],
 };
 
-/// `Глава XIV`, `Chapter XIV`, `Part IV`, `XIX в.` — and never the English word
-/// `I`, which is why a position word is required and why nothing is expanded on
-/// the strength of the letters alone.
+/// `Глава XIV`, `Chapter XIV`, `XIX в.` — never the English word `I`, which is
+/// why a position word is required and nothing expands on the letters alone.
 fn match_roman(tokens: &[Tok], i: usize, lang: Lang, word: &str) -> Option<(usize, String)> {
     let value = roman_value(word)?;
 
@@ -1710,7 +1632,7 @@ fn ru_century(tokens: &[Tok], i: usize, value: u64) -> Option<(usize, String)> {
     ))
 }
 
-/// Prepositions that take the genitive and only the genitive.
+/// Prepositions that take the genitive and nothing else.
 const RU_GENITIVE_PREPS: &[&str] = &[
     "без",
     "для",
@@ -1737,10 +1659,8 @@ const RU_GENITIVE_PREPS: &[&str] = &[
     "начиная",
 ];
 
-/// Case from the preposition alone, for the phrases where there is no noun to
-/// check it against — an abbreviated year or century. `с` is read as the
-/// temporal `from`, which takes the genitive, because that is what it is doing
-/// in front of a date.
+/// For phrases with no noun to check against — an abbreviated year or century.
+/// `с` is read as the temporal `from`, which takes the genitive.
 fn ru_case_from_prep(prep: Option<&str>) -> Case {
     let Some(prep) = prep.map(lower) else {
         return Case::Nom;
@@ -1784,8 +1704,6 @@ fn word_before_at(tokens: &[Tok], i: usize) -> Option<(usize, &str)> {
     }
     None
 }
-
-/* ---- Abbreviations ------------------------------------------------------ */
 
 struct Abbrev {
     /// The parts, lowercased, as they are written: `["т", "д"]`.
@@ -2032,8 +1950,6 @@ fn abbrev_reading(entry: &Abbrev, tokens: &[Tok], next: Option<usize>) -> String
     .to_string()
 }
 
-/* ---- Symbols ------------------------------------------------------------ */
-
 fn match_symbol(tokens: &[Tok], i: usize, lang: Lang, ch: char) -> Option<(usize, String)> {
     let word = |en: &'static str, ru: &'static str| match lang {
         Lang::En => Some(en.to_string()),
@@ -2081,8 +1997,6 @@ fn ellipsis_mark(tokens: &[Tok], from: usize) -> String {
         None => ".".to_string(),
     }
 }
-
-/* ---- Numbers in context ------------------------------------------------- */
 
 /// The noun a numeral counts, looking past a genitive-plural adjective so that
 /// `2 больших книги` is read off `книги` and not off `больших`.
@@ -2268,8 +2182,6 @@ fn match_percent(tokens: &[Tok], i: usize, lang: Lang) -> Option<(usize, String)
     Some((used, said))
 }
 
-/* ---- Currency ----------------------------------------------------------- */
-
 struct Currency {
     en: (&'static str, &'static str),
     en_sub: (&'static str, &'static str),
@@ -2341,9 +2253,8 @@ fn currency_word(word: &str) -> Option<(&'static Currency, bool)> {
     }
 }
 
-/// Say an amount. English puts the unit after the number and so does Russian;
-/// what differs is where the *symbol* is written, which is what the two
-/// matchers are for.
+/// Both languages say the unit after the number; only where the *symbol* is
+/// written differs, which is what the two matchers are for.
 fn say_money(value: &Value, currency: &Currency, sub: bool, lang: Lang, case: Case) -> String {
     let (unit_sg, unit_pl) = if sub { currency.en_sub } else { currency.en };
     let noun = if sub { currency.ru_sub } else { currency.ru };
@@ -2427,8 +2338,6 @@ fn match_currency_after(tokens: &[Tok], i: usize, lang: Lang) -> Option<(usize, 
     let case = ru_case_after(word_before(tokens, i), None);
     Some((used, say_money(&value, currency, sub, lang, case)))
 }
-
-/* ---- Ranges, years, times, dates ---------------------------------------- */
 
 fn is_dash(token: &Tok) -> bool {
     matches!(token, Tok::Punct('-' | '\u{2013}' | '\u{2014}'))
@@ -2747,9 +2656,8 @@ fn match_month_first_date(tokens: &[Tok], i: usize, lang: Lang) -> Option<(usize
     }
 }
 
-/// `1927-03-03`: unambiguous, so it can be read as a date. A slashed date
-/// cannot — `03/04/1927` is two different days in the two conventions — and is
-/// left alone rather than guessed at.
+/// `1927-03-03` is unambiguous. A slashed date is not — `03/04/1927` is two
+/// different days in the two conventions — and is left alone.
 fn match_iso_date(tokens: &[Tok], i: usize, lang: Lang) -> Option<(usize, String)> {
     if lang == Lang::Other {
         return None;
@@ -2793,8 +2701,7 @@ fn match_iso_date(tokens: &[Tok], i: usize, lang: Lang) -> Option<(usize, String
 mod tests {
     use super::*;
 
-    /// Every table below is a list of pairs, read as a proof: on the left what
-    /// a book prints, on the right what a voice must say.
+    /// Pairs of what a book prints and what a voice must say.
     fn check(pairs: &[(&str, &str)], lang: &str) {
         for (written, spoken) in pairs {
             assert_eq!(
@@ -2805,8 +2712,6 @@ mod tests {
             );
         }
     }
-
-    /* ---- Russian: the numeral agrees with the noun the author wrote ---- */
 
     #[test]
     fn russian_numerals_take_the_gender_of_what_they_count() {
@@ -2881,8 +2786,6 @@ mod tests {
             "ru",
         );
     }
-
-    /* ---- Years, dates, times ---- */
 
     #[test]
     fn a_russian_year_is_an_ordinal_and_declines() {
@@ -2999,8 +2902,6 @@ mod tests {
         );
     }
 
-    /* ---- Decimals, percentages, money ---- */
-
     #[test]
     fn decimals_are_read_in_the_language_of_the_passage() {
         check(
@@ -3068,8 +2969,6 @@ mod tests {
         );
     }
 
-    /* ---- Roman numerals ---- */
-
     #[test]
     fn a_roman_numeral_in_a_chapter_position_is_a_number() {
         check(
@@ -3097,8 +2996,8 @@ mod tests {
         );
     }
 
-    /// The trap. `I` is the English first person far more often than it is a
-    /// number, and nothing outside a chapter position is expanded.
+    /// `I` is the English first person far more often than a number, so nothing
+    /// outside a chapter position is expanded.
     #[test]
     fn the_english_word_i_is_never_a_roman_numeral() {
         check(
@@ -3125,8 +3024,6 @@ mod tests {
         assert_eq!(roman_value(""), None);
         assert_eq!(roman_value("MMMM"), None);
     }
-
-    /* ---- Abbreviations ---- */
 
     #[test]
     fn russian_abbreviations_are_expanded_in_russian() {
@@ -3200,8 +3097,6 @@ mod tests {
         );
     }
 
-    /* ---- Initials ---- */
-
     #[test]
     fn initials_are_read_as_letters() {
         check(
@@ -3221,8 +3116,6 @@ mod tests {
             "en",
         );
     }
-
-    /* ---- Symbols ---- */
 
     #[test]
     fn symbols_in_running_text_become_words() {
@@ -3245,9 +3138,9 @@ mod tests {
         );
     }
 
-    /// A dash and an ellipsis are pauses on the page. A comma is the only mark
-    /// every engine breathes for, so that is what they become — except at the
-    /// end of a sentence, where the ellipsis is a stop.
+    /// A comma is the only mark every engine breathes for, so dashes and
+    /// ellipses become one — except at a sentence end, where the ellipsis is a
+    /// stop.
     #[test]
     fn dashes_and_ellipses_become_pauses() {
         check(
@@ -3262,8 +3155,6 @@ mod tests {
         );
         check(&[("он сказал — да", "он сказал, да")], "ru");
     }
-
-    /* ---- The plain numbers themselves ---- */
 
     #[test]
     fn russian_cardinals_decline() {
@@ -3336,8 +3227,6 @@ mod tests {
             "ru",
         );
     }
-
-    /* ---- What must not happen ---- */
 
     #[test]
     fn an_unknown_language_keeps_its_words() {
@@ -3441,8 +3330,6 @@ mod tests {
         assert_eq!(speakable("Chapter IV", "en-GB"), "Chapter four");
         assert_eq!(speakable("Chapter IV", "en_US"), "Chapter four");
     }
-
-    /* ---- A page of each language, end to end ---- */
 
     #[test]
     fn a_russian_page_reads_as_prose() {

@@ -1426,13 +1426,13 @@ mod tests {
         assert_eq!(held.leading, 1.63);
         assert!(held.hyphenate);
         // Written before there was a spread, a contents or a second ink. The
-        // reader gets this round's defaults for those and keeps the rest.
+        // reader gets the current defaults for those and keeps the rest.
         assert!(held.spread);
         assert!(held.contents);
         assert!(matches!(held.ink, Ink::Rubric));
         assert_eq!(held.translate_to, "en");
-        // Written before there was a narration at all: the three silences are
-        // this round's defaults, which are the ones `src/types.ts` declares.
+        // Written before there was a narration at all: the three silences fall
+        // back to the defaults `src/types.ts` declares.
         assert!(held.voice.is_none());
         assert_eq!(held.pause_sentence, 250.0);
         assert_eq!(held.pause_paragraph, 600.0);

@@ -1,41 +1,9 @@
-/* The shell around the library: the rail, the hero and the shelves.
- *
- * This is the furniture of the application, not of a book. The reading page,
- * the paper stocks, the marker inks and the control vocabulary are untouched by
- * anything in this file — a book still opens on whatever stock the reader set,
- * and every control on these surfaces is still the one from ui.css.
- *
- * ---- The ground -----------------------------------------------------------
- *
- * The shell carries its own stock. It is not written here: the values are read
- * out of tokens.css at runtime (see stockTokens in src/components/Shelf.tsx)
- * and set on this element as custom properties, so `--paper`, `--ink` and the
- * rest mean the shell's stock for everything inside it. Slate is what the shell
- * takes when the reader has not chosen a stock; when they have chosen one, the
- * shell inherits it from the document like every other surface does.
- *
- * The six derived values below are the ones tokens.css computes on `:root`.
- * A computed custom property inherits its value, not its formula, so a stock
- * scoped to a subtree has to recompute them — the formulas are copied, the
- * colours are not. If tokens.css ever declares each stock's derived values
- * beside the stock itself, these six lines go away.
- *
- * ---- What is not in tokens.css --------------------------------------------
- *
- * Six measurements below have no token yet, and each is written as a multiple
- * of --baseline, which is the product's one vertical unit: the inset the shell
- * floats its panels inside, the two radii a panel and a card take, the width of
- * the rail, the size of a rail button and its mark, and the width of a card.
- * They are named at the top of .shell so that adding them to tokens.css later
- * is a move, not a rewrite. */
-
-/* ---- The frame ---------------------------------------------------------- */
+/* The shell overrides --paper, --ink and the rest with its own stock: the
+ * values are read out of tokens.css at runtime by stockTokens() in
+ * src/components/Shelf.tsx and set on this element inline. */
 
 .shell {
-  /* The margin the panels float inside, rather than touching the window. */
   --shell-inset: calc(var(--baseline) * 0.75);
-  /* A panel is a surface, not a control, so it does not take the control's
-   * three pixels; it takes a radius you can see at arm's length. */
   --panel-radius: calc(var(--baseline) * 0.8);
   --card-radius: calc(var(--baseline) * 0.5);
   --rail-width: calc(var(--baseline) * 4);
@@ -43,18 +11,17 @@
   --rail-icon: calc(var(--baseline) * 1.45);
   --card-width: calc(var(--baseline) * 10);
 
-  /* A ground a shade deeper than the stock, for the panel the rail sits on.
-   * Every stock has a lighter surface (--surface) and none has a deeper one;
-   * this is the stock's own paper taken down, not a colour of its own. */
   --recess: color-mix(in oklab, var(--paper) 88%, #000);
-  /* A board casts a shadow, and a shadow is black on any stock — on a dark
-   * stock the ink is nearly white, so ink-derived shadows glow. */
+  /* Shadows are literal black, not var(--ink): on a dark stock the ink is
+   * nearly white and an ink-derived shadow glows. */
   --board-shadow: 0 1px 2px rgb(0 0 0 / 0.28),
     0 calc(var(--baseline) * 0.4) calc(var(--baseline) * 1.1) rgb(0 0 0 / 0.3);
   --board-lifted: 0 1px 2px rgb(0 0 0 / 0.3),
     0 calc(var(--baseline) * 0.7) calc(var(--baseline) * 1.8) rgb(0 0 0 / 0.38);
 
-  /* Recomputed against the shell's own stock. See the note above. */
+  /* These six repeat the formulas tokens.css computes on :root. A custom
+   * property inherits its computed value, not its formula, so a stock scoped to
+   * a subtree has to recompute them against its own --paper and --ink. */
   --ink-rubric: var(--rubric);
   --ink-faint: color-mix(in oklab, var(--ink) 12%, transparent);
   --rubric-wash: color-mix(in oklab, var(--rubric) 14%, transparent);
@@ -65,15 +32,14 @@
   height: 100%;
   display: flex;
   gap: var(--shell-inset);
-  /* The top strip of the window is what drags it, so nothing pressable starts
-   * above the title bar's height. */
+  /* Top padding clears .titlebar-drag (base.css), which owns that strip; a
+   * control under it cannot be clicked. */
   padding: var(--titlebar-height) var(--shell-inset) var(--shell-inset);
   background: var(--paper);
   color: var(--ink);
   overflow: hidden;
 }
 
-/* Every mark in the set takes the size of the box it is put in. */
 .icon {
   display: block;
   flex: none;
@@ -81,15 +47,8 @@
   height: var(--rail-icon, 1.4em);
 }
 
-/* ---- A room beside the rail --------------------------------------------- */
-
-/* The quotations were written as a page laid over the reading page — fixed to
- * the window, above the ribbon and everything else — and that is still what
- * they are when the Palette opens them over a book. Opened from the rail they
- * are a room like the reading log and the catalogues, and a room stands beside
- * the rail rather than over it: covering the rail takes away the one piece of
- * navigation that is always drawn. Only the copy inside the shell is brought
- * back into the flow; the one over a book is untouched. */
+/* Undoes the fixed overlay .quotations takes in colophon.css: inside the shell
+ * it is an ordinary pane beside the rail. */
 .shell > .quotations {
   position: relative;
   inset: auto;
@@ -98,8 +57,6 @@
   min-width: 0;
   height: 100%;
 }
-
-/* ---- The rail ----------------------------------------------------------- */
 
 .rail {
   position: relative;
@@ -114,8 +71,6 @@
   border-radius: var(--panel-radius);
 }
 
-/* The application's own mark, in full ink and slightly larger than the buttons
- * under it. It is not a control: it goes nowhere and is not pressable. */
 .rail__mark {
   display: grid;
   place-items: center;
@@ -137,7 +92,6 @@
   gap: calc(var(--baseline) * 0.4);
 }
 
-/* What separates the places from the errands: space, not a rule. */
 .rail__space {
   flex: 1 1 auto;
   min-height: calc(var(--baseline) * 2);
@@ -167,14 +121,11 @@
   transform: translateY(1px);
 }
 
-/* The one you are on: a filled ground, and full ink. */
 .rail__button[aria-current] {
   background: var(--ink-faint);
   color: var(--ink);
 }
 
-/* The name of the mark, a moment after the pointer arrives, and whenever the
- * button is focused from the keyboard. */
 .rail__tip {
   position: absolute;
   inset-inline-start: calc(100% + var(--baseline) * 0.5);
@@ -200,8 +151,6 @@
   opacity: 1;
 }
 
-/* ---- The hero ----------------------------------------------------------- */
-
 .hero {
   margin-top: calc(var(--baseline) * 1.5);
 }
@@ -215,14 +164,6 @@
   border-radius: var(--panel-radius);
 }
 
-/* The cover art on a wide board.
- *
- * A book jacket is portrait and this board is landscape, so filling it crops
- * the jacket to a band across its middle — which is what happened, and it read
- * as a mistake rather than as art. The board now shows the jacket whole and
- * stands it on a blurred, enlarged copy of itself, which is how a jacket is
- * lit rather than cut. Landscape art still fills the board edge to edge,
- * because for that shape there is nothing to crop. */
 .hero__art {
   position: relative;
   align-self: start;
@@ -237,8 +178,6 @@
   place-items: center;
 }
 
-/* The lit ground: the same jacket, enlarged past the board and thrown out of
- * focus, so the board is never a rectangle of flat paper beside the art. */
 .hero__art::before {
   content: "";
   position: absolute;
@@ -250,20 +189,15 @@
   opacity: 0.55;
 }
 
-/* The jacket itself, whole, standing on that ground. */
 .hero__art .plate,
 .hero__art img {
   position: relative;
-  /* Bounded rather than stretched: the jacket keeps its own proportions and
-   * simply stops at the edges of the board. `height: 100%` was losing to the
-   * cover's own intrinsic height, which is how it went on being cropped. */
   height: auto;
   width: auto;
-  /* A length rather than a percentage. The board takes its height from an
-   * aspect ratio, and a percentage against that is indefinite in WebKit, which
-   * is why `max-height: 100%` left the jacket at its intrinsic 900px and the
-   * board went on cropping it. Two baselines less than the board's own cap, so
-   * the jacket stands on the blurred ground rather than covering it. */
+  /* A length, not a percentage: the board's height comes from aspect-ratio,
+   * and WebKit treats a percentage against that as indefinite, so
+   * `max-height: 100%` leaves the image at its intrinsic size. Keep this two
+   * baselines under the board's own max-height. */
   max-height: calc(var(--baseline) * 20);
   max-width: 100%;
   object-fit: contain;
@@ -271,7 +205,6 @@
   box-shadow: var(--board-lifted);
 }
 
-/* The title over the art, on a scrim mixed from the stock's own paper. */
 .hero__over {
   display: none;
   position: absolute;
@@ -318,9 +251,6 @@
   color: var(--ink-muted);
 }
 
-/* Chips that say what the book is. They carry a quiet ground rather than a
- * boundary: in this application a boundary means a thing you can press, and
- * none of these can be. */
 .hero__chips {
   display: flex;
   flex-wrap: wrap;
@@ -340,8 +270,6 @@
   white-space: nowrap;
 }
 
-/* The publisher's own words, cut to four lines: this is a hint at the book, not
- * the jacket copy entire. */
 .hero__description {
   display: -webkit-box;
   -webkit-line-clamp: 4;
@@ -362,9 +290,6 @@
   margin-top: calc(var(--baseline) * 1.25);
 }
 
-/* The other books in progress. A dot changes the hero; it does not open a
- * book, which is why it may be as small as it looks — the target around it is
- * not. */
 .hero__dots {
   display: flex;
   justify-content: center;
@@ -399,9 +324,6 @@
   background: var(--ink);
 }
 
-/* Too narrow to set the art and the words abreast. The question is how much
- * room the page has, not how wide the window is: the settings sheet takes a
- * third of the page away without the window changing at all. */
 @container page (max-width: 54rem) {
   .hero__panel {
     grid-template-columns: minmax(0, 1fr);
@@ -412,8 +334,6 @@
   }
 }
 
-/* ---- The shelves -------------------------------------------------------- */
-
 .shelf {
   margin-top: calc(var(--baseline) * 2);
 }
@@ -422,8 +342,6 @@
   margin: 0 0 calc(var(--baseline) * 0.75);
 }
 
-/* A row that overflows scrolls sideways. It never wraps: a wrapped shelf is a
- * grid, and a grid is what the index is for. */
 .shelf__row {
   display: flex;
   gap: var(--baseline);
@@ -490,10 +408,6 @@
   text-overflow: ellipsis;
 }
 
-/* ---- A book with no cover ----------------------------------------------- */
-
-/* Not a grey rectangle. A title page, set in type on a real paper stock, which
- * the card carries as its own custom properties. */
 .plate {
   position: relative;
   display: flex;
@@ -544,7 +458,6 @@
   bottom: calc(var(--baseline) * 0.5);
 }
 
-/* A plate filling the hero's board has room to be set at the hero's size. */
 .hero__art .plate {
   gap: calc(var(--baseline) * 0.75);
   padding: calc(var(--baseline) * 2);

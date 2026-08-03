@@ -5,19 +5,15 @@ use crate::store::Library;
 use crate::{Error, Result};
 use std::path::PathBuf;
 
-/// Where a book is coming from.
 #[derive(Debug, Clone)]
 pub enum Source {
-    /// A pasted address. Resolved by [`crate::fetch`].
     Url(String),
-    /// A file on disk, from the open panel or a drop onto the window.
     Path(PathBuf),
-    /// Bytes already in hand, with a name to detect against.
     Bytes { name: String, data: Vec<u8> },
 }
 
 impl Source {
-    /// What the library records as the book's origin, shown in the colophon.
+    /// What the library records as the book's origin.
     pub fn label(&self) -> String {
         match self {
             Source::Url(url) => url.clone(),
@@ -30,12 +26,9 @@ impl Source {
     }
 }
 
-/// Fetch or read, detect, parse, and store.
-///
-/// Rejects a parse that yields no readable text rather than adding an empty
-/// book to the library, and returns the existing entry unchanged if the same
-/// content is already present — importing the same book twice is a no-op, not
-/// a duplicate.
+/// Fetch or read, detect, parse, and store. Rejects a parse with no readable
+/// text, and returns the existing entry unchanged if the same content is
+/// already in the library.
 pub fn import(library: &mut Library, source: Source) -> Result<BookSummary> {
     let loaded = load(&source)?;
     let book = parse_loaded(&loaded)?;
@@ -43,23 +36,18 @@ pub fn import(library: &mut Library, source: Source) -> Result<BookSummary> {
     library.summary(&id)
 }
 
-/// Everything up to but not including storage. Split out so it can be tested
-/// without a database, and so a future preview-before-adding step has
-/// something to call.
+/// Everything up to but not including storage.
 pub fn parse_source(source: &Source) -> Result<crate::ParsedBook> {
     parse_loaded(&load(source)?)
 }
 
-/// Bytes in hand, with the two names that matter: one to detect against, one
-/// to record.
 struct Loaded {
     bytes: Vec<u8>,
     /// Filename or URL segment, passed to detection and to the parser as the
     /// fallback title.
     name: String,
-    /// What the library stores as the book's source. For an address this is
-    /// the URL that actually served the file, which is not always the one the
-    /// reader pasted.
+    /// For an address this is the URL that actually served the file, which is
+    /// not always the one the reader pasted.
     origin: String,
 }
 
@@ -74,8 +62,8 @@ fn load(source: &Source) -> Result<Loaded> {
             })
         }
         Source::Path(path) => {
-            // Checked before reading: a mislabelled disc image should not be
-            // pulled into memory to find out how big it is.
+            // Checked before reading, so a mislabelled disc image is not pulled
+            // into memory just to find out how big it is.
             if std::fs::metadata(path)?.len() > crate::MAX_BOOK_BYTES {
                 return Err(too_large());
             }
@@ -104,10 +92,13 @@ fn parse_loaded(loaded: &Loaded) -> Result<crate::ParsedBook> {
     if format == Format::Unknown {
         return Err(Error::Unrecognised);
     }
-    let book = crate::formats::parse(format, &loaded.bytes, &loaded.name)?;
+    let mut book = crate::formats::parse(format, &loaded.bytes, &loaded.name)?;
     if book.is_empty() {
         return Err(Error::Unrecognised);
     }
+    // After sanitising, before storage: the stored text is the typeset text, so
+    // the offsets marks and timings are kept against are offsets into it.
+    crate::typeset::book(&mut book);
     Ok(book)
 }
 
@@ -211,8 +202,8 @@ mod tests {
         ));
     }
 
-    /// The cap itself cannot be exercised without allocating half a gigabyte,
-    /// so this pins the message a reader would see when it fires.
+    /// The cap cannot be exercised without allocating half a gigabyte, so this
+    /// pins the message instead.
     #[test]
     fn the_size_limit_is_stated_in_megabytes() {
         assert_eq!(too_large().to_string(), "the file is larger than 512 MB");

@@ -1,148 +1,48 @@
-/* The next chapter, ready before the reader asks for it.
+/* The chapter in hand and its two neighbours, prepared before the reader asks
+ * for them, in three separately expensive steps: fetch the engine's sanitised
+ * HTML, parse the visible text and the two coordinate tables out of it, and lay
+ * the chapter out offscreen at exactly the measure the page is set at.
  *
- * A chapter boundary used to be the one place in the book where the reader
- * waited. Everywhere else a turn is a transform: the leaf is already set, the
- * type is already measured, and the page moves on the compositor. At the end of
- * a chapter the same gesture asked the engine for prose that had not been
- * fetched, parsed the two coordinate tables out of it, put it in the flow and
- * measured it — all of it in the task that was supposed to be moving the paper.
- *
- * So it is done early, and it is done when nothing else is happening.
- *
- * WHAT IS PREPARED, AND WHEN
- *
- * Three things, in this order of urgency: the chapter in hand, the one after
- * it, the one before it. For each of them, in three steps that can be taken
- * separately because each is expensive on its own:
- *
- *   fetch    the engine's sanitised HTML for the chapter
- *   parse    the visible text, and the table that translates between the
- *            surface's character offsets and the engine's — a walk of every
- *            character in the chapter, which is the most expensive thing the
- *            reading page does that is not layout
- *   lay out  the chapter set offscreen at exactly the measure the page is set
- *            at, so that how many leaves it runs to, and the first character of
- *            each, are known before the reader arrives
- *
- * Every step but the first fetch of the chapter in hand happens in an idle
- * callback — `requestIdleCallback` where the engine has it, a timer where it
- * does not — and none of them happens while a hand is on the page. The reading
- * page calls `hold()` from every gesture it has; a fetch then waits QUIET and
- * the two steps that cost main thread wait REST, for the reasons written over
- * those two figures. A prefetch that lands in the middle of a flick is worse
- * than no prefetch, and it was measurably worse.
- *
- * One idle callback does one step. A quiet page hands out fifty millisecond
- * deadlines and taking them is how a prefetch becomes a stall.
- *
- * THE FIRST CHAPTER IS ITS OWN CASE
- *
- * It is the one the reader always waits for, and nothing can be prefetched
- * before it. So it is asked for the moment the book is chosen — this hook is
- * given the book's id by the reading page as soon as that page exists, ahead of
- * the manifest, and the fetch for the opening chapter is the one fetch here
- * that does not wait for an idle moment. When the manifest arrives and says the
- * reader left off somewhere else, that chapter is fetched the same way, and the
- * opening one falls out of the cache by the rule below.
- *
- * THE OFFSCREEN SETTING
- *
- * One container, hung inside the reading page so that it inherits the page's
- * own typography to the pixel, holding one chapter at a time:
- *
- *   position: absolute   out of the page's grid, so it places nothing
- *   visibility: hidden   laid out, never painted
- *   contain: layout      its layout is its own: measuring inside it does not
- *     paint style        invalidate the page, and the page does not invalidate
- *                        it — which is what makes a probe here cost a fraction
- *                        of a probe on the live strip
- *   content-visibility   `visible` for the one pass that measures it, `hidden`
- *                        for the whole of the rest of its life, which drops its
- *                        style, layout and paint from every frame after that
- *
- * It is measured once, in slices bounded by PROBES, and then left alone.
- *
- * WHAT IS KEPT
- *
- * Three chapters — the one in hand and its two neighbours — keyed by the book,
- * the chapter, and the revision the paginator itself measures against: the
- * face, the size, the measure and the leading, together with the column
- * geometry those resolve to. A reader who changes any of them has invalidated
- * every break offset in the cache, and the cache says so rather than serving
- * numbers from the old setting. Prose survives that; only the setting is thrown
- * away. Three is the bound because a book is not three chapters long: a
- * thousand-chapter Bible with every chapter parsed and laid out is a library
- * held in memory to save a fetch nobody asked for.
- */
+ * Every step but the first fetch of the chapter in hand runs in an idle
+ * callback, one step per callback, and none runs while a hand is on the page —
+ * the reading page calls `hold()` from every gesture it has. A prefetch landing
+ * mid-flick is worse than no prefetch. */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { applyMarks, buildMap, rectFor, type TextMap } from "../components/Paginator";
 import { api } from "../lib/ipc";
 import type { Highlight } from "../types";
 
-/** Chapters kept at once: the one in hand and its two neighbours. */
 const KEEP = 3;
-/* A hand on the page stops the work, and the two kinds of work here are not
- * owed the same pause.
- *
- * A fetch is a promise: the engine answers off this thread, and what lands on
- * it is a string being put into a map. It needs only to be out of the way of
- * the gesture that asked for it, so it waits for the turn's own ending — the
- * pause the reading page and the turn engine both read as the end of a
- * two-finger gesture, with the spring's settle after it.
- *
- * A parse and an offscreen setting are milliseconds of main thread each. A
- * reader flicking through a chapter twice a second is not idle between the
- * flicks, whatever requestIdleCallback says: work laid in those gaps is work
- * laid between the hand and the glass, and measured as dropped frames in
- * exactly that scenario. Those wait for a rest rather than a pause. A reader who
- * never rests never has a chapter prepared and pays at the boundary what they
- * pay today, which is the right way round: the preparation is a gift of the
- * quiet, and there was no quiet. */
+/* Two pauses, because the two kinds of work are not owed the same one. A fetch
+ * only has to be out of the way of the gesture that asked for it, so it waits
+ * QUIET. A parse or an offscreen setting is milliseconds of main thread, and a
+ * reader flicking twice a second is not idle between the flicks whatever
+ * requestIdleCallback says, so those wait REST. */
 const QUIET = 400;
 const REST = 700;
-/** An idle callback that never comes is not an excuse: ask for one, and take it
- * by timeout if the machine stays busy. */
+/** An idle callback may never come; take one by timeout if the machine stays
+ * busy. */
 const IDLE_TIMEOUT = 1_500;
-/** Where there is no requestIdleCallback, a plain timer stands in. Long enough
- * that it lands after the frames a turn is made of. */
+/** Stands in where there is no requestIdleCallback. Long enough to land after
+ * the frames a turn is made of. */
 const IDLE_DELAY = 300;
-/** Milliseconds of an idle slice this will use before yielding, when the engine
- * tells us how much there is. */
+/** Milliseconds of an idle slice to use before yielding. */
 const SLICE = 6;
-/** Probes one slice of the offscreen measurement may make. Each is one range
- * box inside a contained, hidden subtree whose layout is already clean — forty
- * of them measured 0.6ms on the machine this was built on, against 6.7ms for
- * the first one, which is the chapter's layout itself — so the budget is about
- * yielding often, not about the cost of a probe. */
+/** Probes one slice of the offscreen measurement may make. Forty measured 0.6ms
+ * against 6.7ms for the first, which is the chapter's layout itself, so the
+ * budget is about yielding often rather than the cost of a probe. */
 const PROBES = 16;
 /** Steps of a leaf's search between two forced bisections; mirrors the constant
  * of the same name in components/Paginator.tsx. */
 const BISECT_EVERY = 3;
 
-/* ---- The two coordinates -------------------------------------------------
- *
- * A position in a chapter is a character offset, and the product counts those
- * characters two ways.
- *
- * The reading surfaces — and therefore the anchor, every mark, every place kept
- * and every selection — count the chapter's text nodes as they stand,
- * whitespace and all: `Paginator.buildMap` concatenates them and measures
- * against that string. The engine counts by `core/src/sanitize.rs::text_of`,
- * which collapses every run of ASCII whitespace to one space and treats a block
- * boundary as whitespace; the narration's timings, and so the sentence the
- * rendered voice is speaking, are written in that one.
- *
- * The two agree at the start of a chapter and drift apart by one character for
- * every whitespace character the collapse threw away — which in a chapter set
- * with indented markup is hundreds, so a position handed across untranslated
- * lands paragraphs from where it was meant to. This is the translation, built
- * by walking the chapter's own markup the way each of them walks it.
- *
- * It is built here rather than on the reading page because it is the second
- * most expensive thing a chapter costs — a pass over every character of it,
- * twice into arrays as long as the chapter — and the whole point of this file
- * is that a chapter's costs are paid before the reader arrives at it. */
+/* The reading surfaces count a chapter's text nodes as they stand, whitespace
+ * and all. The engine counts by core/src/sanitize.rs::text_of, which collapses
+ * every run of ASCII whitespace to one space and treats a block boundary as
+ * whitespace; the narration's timings are written in that one. The two agree at
+ * the start of a chapter and drift by one character per collapsed character
+ * after, which in indented markup is hundreds. */
 export interface Offsets {
   /** For each surface offset, the engine offset at the same place. */
   spoken: number[];
@@ -153,7 +53,6 @@ export interface Offsets {
 /** What the offscreen setting found. Only ever read when its `stamp` is the
  * setting the page is at now. */
 export interface Laid {
-  /** The revision and the column geometry this was measured at. */
   stamp: string;
   /** Pages set on one leaf: two on a spread, one otherwise. */
   leaves: number;
@@ -165,14 +64,11 @@ export interface Laid {
   bounds: number[];
 }
 
-/** Everything known about one chapter. */
 export interface Ready {
   chapter: number;
   /** The chapter's prose, or "" until the engine has answered. */
   html: string;
-  /** The engine has answered, one way or the other. */
   done: boolean;
-  /** It refused, or there was nothing there. */
   failed: boolean;
   /** The chapter's visible text, in the surfaces' own coordinate. */
   text: string;
@@ -186,32 +82,31 @@ export interface Ahead {
   /** Everything known about a chapter now, without waiting for anything. Null
    * where the chapter has not been asked for at all. */
   peek(chapter: number): Ready | null;
-  /** A hand is on the page. Nothing is fetched, parsed or measured until it has
-   * been still for QUIET. Called from every gesture the reading page has. */
+  /** A hand is on the page: nothing is prepared until it has been still. Call
+   * from every gesture. */
   hold(): void;
-  /** The book's marks, so that the offscreen setting breaks its lines where the
-   * real one will — a reference number in the text moves them. */
+  /** The book's marks, so the offscreen setting breaks its lines where the real
+   * one will — a reference number in the text moves them. */
   remember(marks: readonly Highlight[]): void;
 }
 
 export interface AheadOptions {
   /** The book, from the moment it is chosen — not from the manifest. */
   bookId: string | null;
-  /** The chapter the reader is on. */
   chapter: number;
   /** How many the book has; 1 until the manifest says otherwise. */
   chapters: number;
   /** The paginator's own revision: face, size, measure, leading. */
   revision: string;
-  /** A fixed-layout book — a scanned PDF, a comic — has no prose to prepare,
-   * and its chapters are whole pictures that must not be fetched on a guess. */
+  /** A fixed-layout book has no prose to prepare, and its chapters are whole
+   * pictures that must not be fetched on a guess. */
   fixed: boolean;
   /** The book's language, so the offscreen setting hyphenates as the page does. */
   lang: string | null;
   /** Marks carry a reference number in the text, which moves a line break. */
   numbered: boolean;
-  /** The reading page, which the offscreen container hangs inside so that it
-   * inherits the face, the size and the leading rather than guessing them. */
+  /** The offscreen container hangs inside this, so it inherits the page's own
+   * typography rather than guessing it. */
   host: RefObject<HTMLElement | null>;
 }
 
@@ -224,8 +119,7 @@ interface Entry extends Ready {
 }
 
 /** The column geometry the page is set at, read off the paginator's own inline
- * styles — which are values it has already computed and written, so reading
- * them costs no layout. */
+ * styles, so reading it costs no layout. */
 interface Setting {
   width: number;
   height: number;
@@ -245,7 +139,6 @@ interface Pass {
   columns: number;
   pages: number;
   bounds: number[];
-  /** The next leaf to resolve. */
   leaf: number;
   previous: number;
   stride: number;
@@ -308,8 +201,6 @@ export function useAhead(options: AheadOptions): Ahead {
   store.lang = lang;
   store.numbered = numbered;
 
-  /* What the reader is on, and what the page is set at. Everything this hook
-   * does afterwards is decided from these three. */
   useEffect(() => {
     // A development double-mount tears this down and sets it up again against
     // the same store; a hook that stayed disposed would prepare nothing.
@@ -325,8 +216,7 @@ export function useAhead(options: AheadOptions): Ahead {
       forget(store);
       return;
     }
-    /* A change of face, size, measure or leading is a change of every break
-     * offset in the cache. The prose stands; the setting does not. */
+    // A change of revision invalidates every break offset. Prose survives it.
     if (store.stamp !== revision) {
       store.stamp = revision;
       for (const entry of store.entries.values()) {
@@ -335,10 +225,7 @@ export function useAhead(options: AheadOptions): Ahead {
       }
     }
     trim(store);
-    /* The chapter in hand is the one the reader is waiting for, and it is the
-     * only fetch here that does not wait for an idle moment. On the first
-     * render of a book this is the opening chapter, asked for before the
-     * manifest has been anywhere near the page. */
+    // The one fetch here that does not wait for an idle moment.
     want(store, store.chapter, true);
     pump(store);
   }, [store, bookId, chapter, chapters, revision, fixed]);
@@ -358,14 +245,10 @@ export function useAhead(options: AheadOptions): Ahead {
     (at: number): Ready | null => {
       const entry = store.entries.get(at);
       if (!entry) return null;
-      /* The parse is done ahead for a chapter the reader has not reached. For
-       * the one they are on — the first of a book, or one they jumped to — it
-       * is done here, once, which is no worse than the page doing it itself and
-       * is what makes this a cache rather than a gamble. */
+      // Not yet parsed ahead — the first chapter of a book, or one jumped to.
       if (!entry.parsed && entry.done && entry.html) parse(entry);
-      /* A window resized under a setting that was measured before it is not a
-       * setting: the offsets in it are the old column's. Reading the paginator's
-       * own inline styles to check costs no layout. */
+      // A setting measured before the window changed holds the old column's
+      // offsets. The check costs no layout.
       if (entry.laid) {
         const setting = settingOf(store);
         if (setting && setting.stamp !== entry.laid.stamp) {
@@ -389,8 +272,8 @@ export function useAhead(options: AheadOptions): Ahead {
     (marks: readonly Highlight[]) => {
       if (store.marks === marks) return;
       store.marks = marks;
-      /* A mark changes where a line breaks — it carries a reference number into
-       * the text — so a setting measured without it is not this page's. */
+      // A mark carries a reference number into the text, which moves a line
+      // break, so a setting measured without it is not this page's.
       for (const entry of store.entries.values()) {
         entry.laid = null;
         entry.pass = null;
@@ -400,13 +283,8 @@ export function useAhead(options: AheadOptions): Ahead {
     [store],
   );
 
-  /* One handle for the life of the hook: the reading page holds it in a ref and
-   * hands it to effects, and a new object every render would be a new
-   * dependency every render. */
   return useMemo(() => ({ peek, hold, remember }), [peek, hold, remember]);
 }
-
-/* ---- The queue ----------------------------------------------------------- */
 
 /** The chapters worth keeping: the one in hand and its two neighbours. */
 function windowOf(store: Store): number[] {
@@ -478,17 +356,16 @@ function fetch(store: Store, entry: Entry): void {
  * that is owed a longer quiet than the page has had. */
 type Step = "done" | "worked" | "waiting";
 
-/** One step of the next thing worth doing, in the order the reader will need
- * it. `rested` says whether the page has been still long enough for the work
- * that costs main thread, as against the work that only starts a promise. */
+/** One step of the next thing worth doing. `rested` says whether the page has
+ * been still long enough for the work that costs main thread, as against the
+ * work that only starts a promise. */
 function step(store: Store, rested: boolean): Step {
   if (!store.bookId || store.fixed) return "done";
   const wanted = windowOf(store);
   let waiting = false;
 
-  // Prose first, for all three, before anything is parsed or measured: the
-  // reader can be handed a chapter that has not been laid out, and cannot be
-  // handed one that has not arrived.
+  // Prose first, for all three: the reader can be handed a chapter that has not
+  // been laid out, and cannot be handed one that has not arrived.
   for (const at of wanted) {
     const entry = want(store, at, false);
     if (!entry.done) {
@@ -505,10 +382,8 @@ function step(store: Store, rested: boolean): Step {
     }
   }
 
-  // Then the setting, for the chapter the reader is walking towards. One
-  // chapter is laid out offscreen at a time, and it is always the next one:
-  // the one in hand is already set on the page, and the one behind is a step
-  // the reader takes far less often than the step forward.
+  // Then the setting, for one chapter only: the next one. The one in hand is
+  // already set on the page, and the one behind is a rarer step.
   const next = store.chapter + 1;
   if (next < store.chapters) {
     const entry = store.entries.get(next);
@@ -520,9 +395,6 @@ function step(store: Store, rested: boolean): Step {
   return waiting ? "waiting" : "done";
 }
 
-/* ---- Idle, and only idle -------------------------------------------------- */
-
-/** Wait this long, then look again. Used for both pauses. */
 function later(store: Store, wait: number): void {
   store.timer = window.setTimeout(() => {
     store.timer = 0;
@@ -546,14 +418,10 @@ function pump(store: Store): void {
       pump(store);
       return;
     }
-    /* One step, and one only.
-     *
-     * An idle callback on a quiet page is handed as much as fifty milliseconds,
-     * and taking it is the mistake: the work then arrives as one fifty
-     * millisecond task, which is a long animation frame and a frame the reader
-     * did not get, whatever the browser said about being idle. Every step here
-     * is sized to cost single-figure milliseconds on its own, so a slice is a
-     * step and the rest waits for the next callback. */
+    /* One step per callback, and one only. A quiet page hands out deadlines as
+     * long as fifty milliseconds; taking one means the work arrives as a single
+     * fifty-millisecond task, which is a frame the reader did not get whatever
+     * the browser said about being idle. */
     if (!deadline.didTimeout && deadline.timeRemaining() < SLICE) {
       pump(store);
       return;
@@ -594,19 +462,15 @@ function forget(store: Store): void {
   store.holding = null;
 }
 
-/* ---- The parse ------------------------------------------------------------ */
-
 function parse(entry: Entry): void {
   entry.text = textOf(entry.html);
   entry.offsets = offsetsOf(entry.html);
   entry.parsed = true;
 }
 
-/* ---- The offscreen setting ------------------------------------------------ */
-
-/** The column geometry the page is set at. Every value here was computed and
- * written by the paginator's own measurement; reading an inline style, or a
- * data attribute, asks the engine for nothing. */
+/** The column geometry the page is set at. Every value was computed and written
+ * by the paginator's own measurement, so reading these inline styles and data
+ * attributes asks the engine for nothing. */
 function settingOf(store: Store): Setting | null {
   const host = store.host.current;
   const frame = host?.querySelector<HTMLElement>(".reader__frame") ?? null;
@@ -635,10 +499,9 @@ function container(store: Store): HTMLDivElement | null {
   const box = document.createElement("div");
   box.className = "reader__ahead";
   box.setAttribute("aria-hidden", "true");
-  /* Out of the page's grid, laid out, never painted, and contained: a probe
-   * inside it neither reads nor dirties anything the reader can see. It is
-   * appended last so that the page's own `.reader__flow` is still the first one
-   * a document-order query finds. */
+  /* Contained, so a probe inside neither reads nor dirties anything the reader
+   * can see. Appended last, so the page's own `.reader__flow` is still the
+   * first one a document-order query finds. */
   box.style.cssText =
     "position:absolute;top:0;left:0;overflow:hidden;z-index:-1;" +
     "visibility:hidden;pointer-events:none;contain:layout paint style;";
@@ -659,13 +522,12 @@ function lay(store: Store, entry: Entry): boolean {
   const box = store.box;
   if (!flow || !box) return false;
 
-  /* One container holds one chapter, so a pass is only resumable while the
-   * chapter it belongs to is the one still standing in it. A reader who moved
-   * on mid-pass left a text map pointing at nodes that are no longer there. */
+  /* One container holds one chapter, so a pass is resumable only while its own
+   * chapter is still standing in it: a reader who moved on mid-pass left a text
+   * map pointing at nodes that are gone. */
   if (!entry.pass || entry.pass.stamp !== setting.stamp || store.holding !== entry.chapter) {
-    /* Setting the chapter is a slice of its own: the innerHTML, the marks and
-     * the text map are together as expensive as the measurement that follows,
-     * and doing both in one idle callback is how a prefetch becomes a stall. */
+    // Setting the chapter is a slice of its own: the innerHTML, the marks and
+    // the text map together cost as much as the measurement that follows.
     store.holding = entry.chapter;
     box.style.contentVisibility = "visible";
     flow.lang = store.lang ?? "";
@@ -695,8 +557,8 @@ function lay(store: Store, entry: Entry): boolean {
 
   const pass = entry.pass;
   pass.probes = 0;
-  /* One read of the strip's own box serves the whole slice: the strip does not
-   * move under it, and everything below is a difference against this origin. */
+  // One read serves the whole slice: the strip does not move under it, and
+  // everything below is a difference against this origin.
   pass.origin = flow.getBoundingClientRect().left;
 
   if (pass.columns < 0) {
@@ -733,8 +595,8 @@ function lay(store: Store, entry: Entry): boolean {
     bounds: pass.bounds,
   };
   entry.pass = null;
-  /* Measured once, and now left alone: with its contents skipped, the container
-   * costs nothing in style, layout or paint for the rest of its life. */
+  // Measured once; with its contents skipped the container costs nothing in
+  // style, layout or paint for the rest of its life.
   box.style.contentVisibility = "hidden";
   return false;
 }
@@ -750,18 +612,8 @@ function columnOf(pass: Pass, offset: number): number {
   return Math.max(0, Math.min(column, ceiling));
 }
 
-/**
- * The first character of one leaf.
- *
- * This mirrors `boundsFor` in components/Paginator.tsx, which is the file that
- * owns the search — it is not this round's to change, and it exports the
- * surface's handle rather than its search. The shape is the same, deliberately:
- * the
- * column a character sits in never decreases, and rises very nearly in step
- * with the character, so each leaf is looked for where the leaf before it says
- * it should be — one guess, then a bracket closed by interpolation with a
- * bisection every third step so that an unusual page cannot degrade it.
- */
+/** The first character of one leaf. Mirrors `boundsFor` in
+ * components/Paginator.tsx, which owns the search; keep the two in step. */
 function leafStart(pass: Pass, leaf: number): number {
   const target = leaf * pass.setting.leaves;
   const last = pass.total - 1;
@@ -808,8 +660,6 @@ function leafStart(pass: Pass, leaf: number): number {
 function marksIn(marks: readonly Highlight[], chapter: number): Highlight[] {
   return marks.filter((m) => m.chapter === chapter).sort((a, b) => a.start - b.start);
 }
-
-/* ---- Reading a chapter without showing it -------------------------------- */
 
 /** The chapter's visible text: its text nodes joined in document order, which
  * is the same string the surfaces build their offsets against. Parsed into an

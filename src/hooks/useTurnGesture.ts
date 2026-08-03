@@ -1,63 +1,21 @@
-/* The gesture that turns a page: the hand, then the spring.
+/* The gesture that turns a page: the hand, then the spring. A new gesture that
+ * arrives mid-spring takes the page over where it is and at the speed it has.
  *
- * A turn is one continuous motion with two owners. While the reader's finger or
- * the trackpad is moving, the page is theirs — it goes exactly as far as they
- * take it, at their speed, one pixel of page for one pixel of hand. The moment
- * they let go the page is the spring's, carrying the speed the hand gave it,
- * and it either finishes the turn or comes back. There is no third state, no
- * cancelled animation, and no snap: if a new gesture begins while the spring is
- * running it takes the page over exactly where it is and at exactly the speed
- * it had, because that is what happens when you catch a moving object.
+ * The frame contract, which the whole design rests on: this file hands one
+ * number to `write` per frame and does nothing else there. It never reads a
+ * box, a width, a style or a scroll position — the width comes in as a number
+ * the caller already knows — and it never touches React state while a gesture
+ * is live, since a render during a turn lands between the hand and the glass.
+ * The caller must put the offset into a transform and write nothing else.
  *
- * WHAT THIS FILE MAY DO IN A FRAME
+ * `offset` is the surface's own translation in pixels: negative towards the
+ * next page, positive back. A turn commits at ±one width and the caller is told
+ * then, not when the animation ends; the caller re-anchors and this file shifts
+ * its own coordinate by the same width in the same task, so the glass does not
+ * change.
  *
- * One thing: hand a number to `write`, once, from a `requestAnimationFrame`
- * callback. It never reads a box, a width, a style or a scroll position — the
- * page width comes in as a number the caller already knows (or, failing that,
- * from a ResizeObserver, which reports a size layout has already computed
- * rather than asking for one). It never touches React state while a gesture is
- * live: `onTurn` fires from a pointer-up, a wheel event or a timer, all of them
- * outside the frame path, and everything else the hook knows lives in one
- * mutable object behind a ref. A render during a turn is not merely slow, it is
- * a different turn, because React's work lands between the hand and the glass.
- *
- * The caller writes the transform. It is handed an offset in pixels and must
- * put it into `translate3d(...)` — or into a `translate` — and write nothing
- * else. That is the contract that keeps the turn on the compositor.
- *
- * THE COORDINATE
- *
- * `offset` is the surface's own translation, in pixels, relative to wherever
- * the page it is showing normally sits. Negative is the direction of the next
- * page, because the paper moves left as you go forward; positive is the way
- * back. A turn commits at ±one width, and the caller is told at that moment,
- * not at the end of the animation: it re-anchors the surface on the new page,
- * the hook shifts its own coordinate by the same width in the same frame, and
- * the spring carries on from where it was towards zero. Nothing on screen
- * moves at the changeover, which is the point — the page slides once, and the
- * turn is committed early enough that the reader's next gesture is already
- * about the new page.
- *
- * THE TRACKPAD IS THE SAME PATH
- *
- * Two fingers arrive as a stream of wheel deltas with no beginning and no end,
- * so the beginning is the first delta and the end is a pause: 140ms without an
- * event is a hand that has stopped. Speed is read across the last 80ms of
- * samples and measured at the last event, not at the pause — otherwise every
- * flick would be judged as a hand that had come to a standstill, and no flick
- * would ever turn a page. A real wheel is a different animal in the same
- * clothing: a few large, discrete, vertical deltas. Those are counted rather
- * than followed, one notch to one page, and the spring runs the whole turn.
- *
- * WHAT THE CALLER HAS TO SUPPLY
- *
- * `width`, one leaf of travel in pixels, which it has already measured for its
- * own layout; `canTurn`, whether there is anywhere to go that way — false at
- * the two ends of the book, and the pull rubber-bands instead; `onTurn`, which
- * actually moves the page; and `write`. On touch the surface needs
- * `touch-action: pan-y` in CSS, or the browser will claim the horizontal pan
- * before this ever sees it.
- */
+ * On touch the surface needs `touch-action: pan-y` in CSS, or the browser
+ * claims the horizontal pan before any of this sees it. */
 
 import { useEffect, useRef } from "react";
 import {
@@ -84,58 +42,49 @@ export type TurnPhase = "hand" | "spring";
 export interface TurnGestureOptions {
   /** The element gestures are read from. Read once, when the hook attaches. */
   surface: { current: HTMLElement | null };
-  /** One leaf of travel in pixels — a page and the gap after it, both pages on
-   * a spread. The caller has this from its own layout; the hook must never go
-   * and measure it. Left out, the surface's own width is observed instead,
-   * which is a fallback and not as good. */
+  /** One leaf of travel in pixels. The caller has this from its own layout; the
+   * hook must never go and measure it. Left out, the surface's own width is
+   * observed instead, which is a poorer fallback. */
   width?: number;
-  /** Put this offset on the surface, as a transform and as nothing else.
-   * Called at most once a frame, always from a frame callback. */
+  /** Put this offset on the surface, as a transform and nothing else. Called at
+   * most once a frame, always from a frame callback. */
   write: (offset: number, phase: TurnPhase) => void;
-  /** The turn is committed: move the page. Called from the event that ended
-   * the gesture, never from a frame callback, so React state belongs here. */
+  /** The turn is committed: move the page. Called from the event that ended the
+   * gesture, never from a frame callback, so React state belongs here. */
   onTurn: (direction: TurnDirection) => void;
-  /** Whether there is anywhere to go that way. A chapter that ends is still
-   * somewhere to go; the front of the first chapter and the back of the last
-   * are not, and a pull that way is rubber-banded instead. */
+  /** Whether there is anywhere to go that way. False at the two ends of the
+   * book, where a pull is rubber-banded instead. */
   canTurn?: (direction: TurnDirection) => boolean;
-  /** The page has come to rest. Somewhere to drop a compositor hint — and the
+  /** The page has come to rest. Somewhere to drop a compositor hint, and the
    * only thing that should be done there. */
   onRest?: () => void;
   /** Whether a pointer begins a turn. The default takes touch and pen and
    * leaves the mouse alone, because a left-drag across prose is how a reader
-   * selects a passage to keep, and a page that turned instead would take that
-   * away. A caller that knows the drag began somewhere unselectable — the
-   * margin, a fixed page — says so here. */
+   * selects a passage. */
   claim?: (event: PointerEvent) => boolean;
   enabled?: boolean;
-  /** Overrides for the two springs, for a caller that would rather derive them
-   * from the token that names the turn's duration. */
   spring?: SpringParams;
   edgeSpring?: SpringParams;
 }
 
 export interface TurnGesture {
-  /** Turn without a gesture — an arrow key, a click in the margin, a wheel
-   * notch — under the same spring. False if there is nowhere to go, or if a
-   * hand is on the page, in which case nothing happened. */
+  /** Turn without a gesture — a key, a click, a wheel notch — under the same
+   * spring. False, and nothing happened, if there is nowhere to go or a hand is
+   * on the page. */
   turn: (direction: TurnDirection) => boolean;
-  /** Whether the hand or the spring currently owns the offset. A caller about
-   * to re-lay the page out should look at this first. */
+  /** Whether the hand or the spring owns the offset. Check before re-laying the
+   * page out. */
   busy: () => boolean;
   /** Where the page is, in the caller's own coordinate. */
   offset: () => number;
-  /** Stop everything and put the page back at zero, in one write. For a
-   * re-measure, a chapter change, or anything else that makes the offset mean
-   * something different than it did. */
+  /** Stop everything and put the page back at zero, in one write. For anything
+   * that makes the offset mean something different than it did. */
   reset: () => void;
 }
 
-/** The gesture with the wiring it needs to a real element. `attach` returns its
- * own undo, as an effect wants. */
+/** The gesture plus its wiring to a real element; `attach` returns its own
+ * undo. */
 export type TurnEngine = TurnGesture & { attach: (element: HTMLElement) => () => void };
-
-/* ---- The constants of the gesture ---------------------------------------- */
 
 /** A pointer that has not gone this far across is a tap, not a turn. Absorbed
  * rather than added, so claiming the gesture does not jump the page. */
@@ -216,13 +165,8 @@ function blank(): State {
   };
 }
 
-/**
- * The gesture, without React.
- *
- * `read` gives it the current options — a hook hands it a ref, so the engine is
- * built once and never has to be rebuilt when a caller re-renders with a new
- * closure. Everything below this line runs on events and on frames.
- */
+/** The gesture, without React. `read` returns the current options — a hook
+ * hands it a ref — so the engine is built once and survives re-renders. */
 export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
   const s = blank();
   let reduced: MediaQueryList | null = null;
@@ -243,8 +187,6 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
     s.written = offset;
     read().write(offset, phase);
   };
-
-  /* ---- Speed ------------------------------------------------------------- */
 
   const sample = (at: number, place: number): void => {
     const i = s.count % SAMPLES;
@@ -278,8 +220,6 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
     if (span < SPEED_SPAN) return s.carry;
     return ((xNew - xOld) / span) * 1000;
   };
-
-  /* ---- The frame --------------------------------------------------------- */
 
   const pump = (): void => {
     if (s.frame === 0) s.frame = requestAnimationFrame(frame);
@@ -335,8 +275,6 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
     pump();
   };
 
-  /* ---- Taking the page over ---------------------------------------------- */
-
   /** Catch whatever is moving. Position and speed carry into the new gesture,
    * so a page caught mid-flight keeps going at the speed it had. */
   const grab = (at: number): void => {
@@ -389,11 +327,9 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
     s.motion.velocity = velocity;
     retarget(s.motion, 0);
 
-    /* Judged on what this gesture did, not on where the page happens to be:
-     * a second flick that arrives while the first turn is still sliding in
-     * started from a page part way home, and it is still a whole flick. Where
-     * the page is decides how far it now has to travel, which is `commit`'s
-     * arithmetic and not this one's. */
+    /* Judged on what this gesture did — hence `- s.origin` — not on where the
+     * page happens to be: a second flick arriving while the first turn is still
+     * sliding in started part way home, and it is still a whole flick. */
     const committed = band !== 0 ? 0 : decide(s.motion.position - s.origin, velocity, width);
     if (committed !== 0) {
       commit(committed < 0 ? 1 : -1, width);
@@ -416,14 +352,12 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
     s.travel = s.motion.position;
     s.band = 0;
     read().onTurn(direction);
-    /* The caller has just re-anchored the surface on the new page. Write the
-     * offset that keeps the same pixels on the glass before this task ends,
-     * or the reader sees one frame of the page without it. */
+    /* The caller has just re-anchored the surface. Write the offset that keeps
+     * the same pixels on the glass before this task ends, or the reader sees
+     * one frame of the page without it. */
     put(s.motion.position, "spring");
     settle(read().spring ?? TURN_SPRING, -Infinity, Infinity);
   };
-
-  /* ---- The events -------------------------------------------------------- */
 
   const live = (): boolean => read().enabled !== false;
 
@@ -454,12 +388,10 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
       s.hand = "pointer";
       grab(now);
       s.base = s.travel;
-      /* The slop is subtracted from the gesture, not from this move: the page
-       * starts six pixels behind the hand and then keeps up with it exactly.
-       * Taking the whole first move instead would be silent for a slow hand
-       * and would leave a fast one — where the first move can be fifty pixels
-       * — dragging the page a hand's length behind it for the rest of the
-       * gesture. */
+      /* The slop is subtracted from the gesture, not from this move, so the
+       * page starts SLOP behind the hand and then keeps up exactly. Absorbing
+       * the whole first move instead leaves a fast hand — where that move can
+       * be fifty pixels — dragging the page behind it all gesture. */
       s.fromX += dx < 0 ? -SLOP : SLOP;
       element?.setPointerCapture(event.pointerId);
     }
@@ -510,8 +442,6 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
     }, GESTURE_END);
   };
 
-  /* ---- The public part --------------------------------------------------- */
-
   function turn(direction: TurnDirection): boolean {
     if (s.hand === "pointer") return false;
     const width = widthOf();
@@ -556,10 +486,9 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
     target.addEventListener("pointercancel", onUp);
     target.addEventListener("wheel", onWheel, { passive: false });
 
-    /* Only a fallback, and only ever the element's own width. A ResizeObserver
-     * reports a size the engine has already computed — it does not ask for
-     * one — so this costs no layout, but a caller that knows its step should
-     * hand it over. */
+    /* Fallback only. A ResizeObserver reports a size the engine has already
+     * computed rather than asking for one, so this costs no layout — but a
+     * caller that knows its own step should hand it over. */
     let sizes: ResizeObserver | null = null;
     if (read().width === undefined && typeof ResizeObserver !== "undefined") {
       sizes = new ResizeObserver((entries) => {
@@ -593,16 +522,10 @@ export function createTurnEngine(read: () => TurnGestureOptions): TurnEngine {
   };
 }
 
-/**
- * The hook.
- *
- * It builds the engine once and hands it the current options through a ref, so
- * a re-render costs nothing and cannot restart a gesture. The listeners are
- * attached to `surface.current` when the hook mounts, which is after React has
- * set the ref; a surface that is swapped for another element without
- * remounting the hook would need a fresh mount, exactly as the observers
- * elsewhere in this application do.
- */
+/** Builds the engine once and hands it the current options through a ref, so a
+ * re-render cannot restart a gesture. Listeners attach to `surface.current` at
+ * mount; swapping the surface element without remounting the hook is not
+ * supported. */
 export function useTurnGesture(options: TurnGestureOptions): TurnGesture {
   const latest = useRef(options);
   latest.current = options;

@@ -1,8 +1,5 @@
-/* Springs, sampled into CSS `linear()` easings.
- *
- * DESIGN.md permits three animations and specifies each as a spring. Rather
- * than run a physics loop on the main thread for every page turn, we sample
- * the spring once and hand the browser an easing curve it can composite. */
+/* Springs, sampled once into CSS `linear()` easings, so the browser can
+ * composite the curve instead of a physics loop running on the main thread. */
 
 export interface Spring {
   stiffness: number;
@@ -10,14 +7,12 @@ export interface Spring {
   mass?: number;
 }
 
-/** DESIGN.md §7. These are the only springs in the product. */
+/** The only springs in the product. */
 export const TURN: Spring = { stiffness: 320, damping: 34 };
 export const OPEN: Spring = { stiffness: 210, damping: 30 };
 
-/**
- * Sample a spring's normalised position over its settling time and format it
- * as a `linear()` easing function.
- */
+/** Sample a spring's normalised position over its settling time and format it
+ * as a `linear()` easing function. */
 export function springEasing(spring: Spring, samples = 40): string {
   const { stiffness, damping, mass = 1 } = spring;
   const duration = springDuration(spring);
