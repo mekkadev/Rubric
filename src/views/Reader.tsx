@@ -31,9 +31,16 @@
  * offset into the chapter's text nodes as the reading surfaces concatenate
  * them. The engine's timings are offsets into the same chapter by
  * core/src/sanitize.rs::text_of, which collapses runs of whitespace, so the two
- * drift apart by the number of collapsed characters before a position. `offsets`
- * below translates in both directions; nothing hands a position from one voice
- * to the other without going through it. */
+ * drift apart by the number of collapsed characters before a position. The
+ * table that translates between them is built with the rest of the chapter, in
+ * hooks/useAhead.ts, and read here through `toSpoken` and `toPage`; nothing
+ * hands a position from one voice to the other without going through it.
+ *
+ * The chapter itself arrives the same way. hooks/useAhead.ts keeps the chapter
+ * in hand and its two neighbours fetched, parsed and — for the one the reader
+ * is walking towards — already set offscreen, on idle and never under a hand,
+ * so that a chapter boundary is a lookup and not a wait. Every gesture on this
+ * page tells it so, which is what the `hold()` calls below are. */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { onCommand, useShell } from "../App";
@@ -66,6 +73,7 @@ import { Ribbon } from "../components/Ribbon";
 import { RunningHead } from "../components/RunningHead";
 import { Scroller } from "../components/Scroller";
 import { Selection } from "../components/Selection";
+import { useAhead, type Offsets } from "../hooks/useAhead";
 import { useChapter } from "../hooks/useChapter";
 import { useLang, useLangSetting } from "../hooks/useLang";
 import {
@@ -186,14 +194,48 @@ export function Reader({ bookId }: { bookId: string }) {
 
   const format = manifest?.format ?? null;
   const fixed = format !== null && FIXED.includes(format);
-  /* A comic's chapters are its pages and each one is a whole image; asking the
-   * engine for one before the format is known would fetch a megabyte of
-   * artwork to throw away. Prose waits for the manifest too — it needs the
-   * remembered place from it in any case. */
-  const { html, marks, loading, failed, mark, annotate } = useChapter(
-    manifest && !fixed ? bookId : null,
+  const chapters = manifest ? Math.max(1, manifest.chapter_lengths.length) : 1;
+  /** Everything that changes where a line breaks, and so what the cache of
+   * prepared chapters is keyed by. */
+  const revision = revisionOf(settings);
+  /** The reader asked for their notes in the text, or the window has no outer
+   * margin left to set them in. Either way the margin is not used. */
+  const inMargin = settings.notes === "margin" && !collapsed;
+
+  /* The chapter in hand, the one after it and the one before it: fetched,
+   * parsed and — for the one the reader is walking towards — set offscreen,
+   * on idle and never during a gesture. The book's id goes in here from the
+   * moment the book is chosen rather than from the manifest, because the
+   * chapter it opens at is the one chapter nothing can be ahead of.
+   *
+   * A comic's chapters are its pages and each one is a whole image, which is
+   * why prose used to wait for the manifest here. It no longer does, and the
+   * price is exactly one chapter of a fixed-layout book fetched on a guess and
+   * thrown away: `fixed` empties this the moment the format is known, and
+   * nothing is parsed, set or measured in the meantime. The opening chapter of
+   * every reflowed book in the library is worth that. */
+  const ahead = useAhead({
+    bookId,
     chapter,
+    chapters,
+    revision,
+    fixed,
+    lang: manifest?.meta.language ?? null,
+    numbered: !inMargin,
+    host: rootRef,
+  });
+  const aheadRef = useRef(ahead);
+  aheadRef.current = ahead;
+
+  const { html, text, offsets, marks, all, loading, failed, mark, annotate } = useChapter(
+    bookId,
+    chapter,
+    ahead,
   );
+
+  /* The offscreen setting breaks its lines where the real one will, which means
+   * it needs the marks: one carries a reference number into the text. */
+  useEffect(() => ahead.remember(all), [ahead, all]);
 
   /* The board, fetched once by the page and handed to the contents. It is the
    * first thing on a contents page as it is the first thing on a book. */
@@ -232,7 +274,14 @@ export function Reader({ bookId }: { bookId: string }) {
     };
   }, [bookId]);
 
+  /* Every leaf the reader lands on, however they reached it: a key, a flick the
+   * surface answered by itself, a jump, a voice carrying the page along. It is
+   * the one place every turn passes through, which makes it the place to say
+   * that the page is in use — a surface that can answer a gesture stops the
+   * event before this page ever sees it, so a flick inside a chapter is heard
+   * here and nowhere else. */
   const goToPage = useCallback((target: number) => {
+    aheadRef.current.hold();
     pageRef.current = target;
     setPage(target);
   }, []);
@@ -244,6 +293,26 @@ export function Reader({ bookId }: { bookId: string }) {
    * the page would take itself away from the voice on the first sentence. */
   const byHand = useCallback(() => narrationRef.current?.unfollow(), []);
 
+  /* A turn the surface ran by itself: a flick across the trackpad, a finger on
+   * the glass, a click in the margin. The paginator calls `onPage` only at the
+   * moment a gesture commits, and never for a turn the `page` prop asked for,
+   * so it is always the reader's own hand — and a hand on the page is them
+   * asking it to stop following the voice.
+   *
+   * It has to be said here because a surface that can answer a gesture stops
+   * the event before this page's own handlers ever see it, so a flick inside a
+   * chapter never reaches `turn()`, which is where `byHand` used to be said.
+   * The scroller keeps plain `goToPage`: its `onPage` is a scroll event and
+   * says nothing about whose hand caused the scroll, and a rendered voice
+   * carrying the page along would otherwise stop following itself. */
+  const byHandToPage = useCallback(
+    (target: number) => {
+      byHand();
+      goToPage(target);
+    },
+    [byHand, goToPage],
+  );
+
   const stepChapter = useCallback((delta: number) => {
     const next = chapterRef.current + delta;
     if (next < 0 || next >= chaptersRef.current) return;
@@ -251,12 +320,31 @@ export function Reader({ bookId }: { bookId: string }) {
     // clamped to the end of that chapter once it has been laid out.
     anchorRef.current = delta > 0 ? 0 : Number.MAX_SAFE_INTEGER;
     chapterRef.current = next;
+    /* Where the chapter has already been set offscreen, the leaf the reader is
+     * arriving on is known before they arrive: how many leaves it runs to, and
+     * the first character of each. The folio, the strip at the foot and — on a
+     * backward step, which lands at the far end of the chapter — the leaf
+     * itself are therefore right in the commit that changes the chapter,
+     * instead of a frame later when the surface reports its measurement. */
+    const laid = aheadRef.current.peek(next)?.laid ?? null;
+    if (laid) {
+      const leaf = delta > 0 ? 0 : laid.pages - 1;
+      pagesRef.current = laid.pages;
+      setPages(laid.pages);
+      anchorRef.current = laid.bounds[leaf] ?? anchorRef.current;
+      pageRef.current = leaf;
+      setPage(leaf);
+    }
     setChapter(next);
   }, []);
 
   const turn = useCallback(
     (delta: number) => {
       byHand();
+      /* A hand is on the page: nothing is fetched, parsed or measured ahead
+       * until it has been still. The preparation is worth having only if it
+       * never lands in the middle of the turn it was meant to make free. */
+      aheadRef.current.hold();
       const next = pageRef.current + delta;
       if (next < 0) return stepChapter(-1);
       if (next >= pagesRef.current) return stepChapter(1);
@@ -278,6 +366,17 @@ export function Reader({ bookId }: { bookId: string }) {
         anchorRef.current = jump.offset;
         if (target !== chapterRef.current) {
           chapterRef.current = target;
+          /* A jump into a chapter that has already been set offscreen knows
+           * which leaf the offset falls on, because the first character of
+           * every leaf of it is written down. */
+          const laid = aheadRef.current.peek(target)?.laid ?? null;
+          if (laid) {
+            pagesRef.current = laid.pages;
+            setPages(laid.pages);
+            const leaf = leafFor(laid.bounds, jump.offset);
+            pageRef.current = leaf;
+            setPage(leaf);
+          }
           setChapter(target);
           return;
         }
@@ -404,9 +503,9 @@ export function Reader({ bookId }: { bookId: string }) {
   const speechRef = useRef(speech);
   speechRef.current = speech;
 
-  /* The two coordinates this page has to hold at once. Rebuilt with the
-   * chapter, and read through a ref by the handlers the rendered voice calls. */
-  const offsets = useMemo(() => offsetsOf(loading ? "" : html), [html, loading]);
+  /* The two coordinates this page has to hold at once. Built with the rest of
+   * the chapter, ahead of the reader arriving at it, and read through a ref by
+   * the handlers the rendered voice calls. */
   const offsetsRef = useRef<Offsets | null>(offsets);
   offsetsRef.current = offsets;
 
@@ -582,6 +681,10 @@ export function Reader({ bookId }: { bookId: string }) {
       const delta = horizontal ? event.deltaX : event.deltaY;
       if (delta === 0) return;
       event.preventDefault();
+      /* Every event of the gesture, not only the one that commits a turn: the
+       * travel before the threshold is as much the reader's hand as the turn
+       * is, and nothing may be prepared underneath it. */
+      aheadRef.current.hold();
 
       // A wheel notch is a page. `deltaMode` of 0 with a large jump is a real
       // wheel; a trackpad's pixel deltas arrive small and continuous.
@@ -707,7 +810,15 @@ export function Reader({ bookId }: { bookId: string }) {
     let from: { x: number; y: number } | null = null;
 
     const onPointerDown = (event: PointerEvent) => {
+      aheadRef.current.hold();
       from = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+    };
+
+    /* A hand still on the page — dragging across a passage, carrying a turn —
+     * is a gesture for as long as it lasts, which is longer than the pause a
+     * press starts. A pointer merely moving over the page is not. */
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.buttons !== 0) aheadRef.current.hold();
     };
 
     const onPointerUp = (event: PointerEvent) => {
@@ -753,9 +864,11 @@ export function Reader({ bookId }: { bookId: string }) {
     };
 
     document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("pointerup", onPointerUp);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerup", onPointerUp);
     };
   }, [turn, fixed, settings.clickToTurn]);
@@ -772,10 +885,6 @@ export function Reader({ bookId }: { bookId: string }) {
     check();
     return () => observer.disconnect();
   }, []);
-
-  /** The reader asked for their notes in the text, or the window has no outer
-   * margin left to set them in. Either way the margin is not used. */
-  const inMargin = settings.notes === "margin" && !collapsed;
 
   const marginalia = useMemo<Note[]>(() => {
     const numbers = new Map(marks.map((m, i) => [m.id, i + 1]));
@@ -810,10 +919,6 @@ export function Reader({ bookId }: { bookId: string }) {
     }
     return list.sort((a, b) => a.top - b.top);
   }, [boxes, marks, page, footnote, inMargin]);
-
-  /** The chapter's visible text, in the same coordinate the surfaces and the
-   * marks use, so a kept place can be named by the words it starts with. */
-  const plain = useMemo(() => textOf(loading ? "" : html), [html, loading]);
 
   /** One rule for every mark not made in the vermilion; see `washes`. */
   const inks = useMemo(() => washes(marks), [marks]);
@@ -873,7 +978,7 @@ export function Reader({ bookId }: { bookId: string }) {
           chapter={chapter}
           offset={anchor}
           extent={extent}
-          label={nameOf(plain, anchor)}
+          label={nameOf(loading ? "" : text, anchor)}
           onChange={setKept}
         />
 
@@ -890,7 +995,7 @@ export function Reader({ bookId }: { bookId: string }) {
             revision={revisionOf(settings)}
             spread={settings.spread}
             onLayout={onLayout}
-            onPage={goToPage}
+            onPage={settings.flow === "scroll" ? goToPage : byHandToPage}
           />
         )}
 
@@ -1030,6 +1135,22 @@ function revisionOf(settings: {
   ].join(":");
 }
 
+/** The last leaf that begins at or before this character, over a table of leaf
+ * beginnings the chapter was measured into offscreen. The surface answers the
+ * same question over its own table once it has the chapter; this is the same
+ * answer, one commit earlier. */
+function leafFor(bounds: readonly number[], offset: number): number {
+  let lo = 0;
+  let hi = bounds.length - 1;
+  if (hi <= 0) return 0;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((bounds[mid] ?? 0) <= offset) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
+}
+
 /** How far through the whole book a position is, 0–1. */
 function share(
   manifest: BookManifest,
@@ -1064,154 +1185,15 @@ function write(
     .catch(() => undefined);
 }
 
-/** The chapter's visible text: its text nodes joined in document order, which
- * is the same string the surfaces build their offsets against. Parsed into an
- * inert document, so nothing in it loads or runs. */
-function textOf(html: string): string {
-  if (!html) return "";
-  try {
-    const doc = document.implementation.createHTMLDocument("");
-    doc.body.innerHTML = html;
-    return doc.body.textContent ?? "";
-  } catch {
-    return "";
-  }
-}
-
-/* ---- The two coordinates ------------------------------------------------- */
-
-/* A position in a chapter is a character offset, and the product counts those
- * characters two ways.
+/* ---- The two coordinates -------------------------------------------------
  *
- * The reading surfaces — and therefore the anchor, every mark, every place kept
- * and every selection — count the chapter's text nodes as they stand, whitespace
- * and all: `Paginator.buildMap` concatenates them and measures against that
- * string. The engine counts by `core/src/sanitize.rs::text_of`, which collapses
- * every run of ASCII whitespace to one space and treats a block boundary as
- * whitespace; the narration's timings, and so the sentence the rendered voice
- * is speaking, are written in that one.
- *
- * The two agree at the start of a chapter and drift apart by one character for
- * every whitespace character the collapse threw away — which in a chapter set
- * with indented markup is hundreds, so a position handed across untranslated
- * lands paragraphs from where it was meant to. This is the translation, built
- * once per chapter by walking the chapter's own markup the way each of them
- * walks it.
- *
- * It is done here, on the page that holds both voices, because this is the only
- * place a position crosses between them. Neither counting is wrong and neither
- * is going to change: the surfaces need node offsets to put a range on the
- * screen, and the engine needs a coordinate that does not depend on how the
- * publisher indented their HTML. */
-interface Offsets {
-  /** For each surface offset, the engine offset at the same place. */
-  spoken: number[];
-  /** For each engine offset, the surface offset at the same place. */
-  page: number[];
-}
-
-/** Elements whose contents `text_of` does not count as the book's text. Mirrors
- * the list in core/src/sanitize.rs, as src/hooks/useNarration.ts mirrors it. */
-const UNSPOKEN = new Set([
-  "SCRIPT", "STYLE", "HEAD", "TITLE", "TEMPLATE", "NOSCRIPT", "SVG", "MATH", "CANVAS",
-  "SELECT", "TEXTAREA", "BUTTON",
-]);
-
-/** The block elements whose edges count as whitespace. Same list, same source. */
-const BLOCKS = new Set([
-  "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "BR", "CAPTION", "COL", "COLGROUP", "DD",
-  "DETAILS", "DIV", "DL", "DT", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3",
-  "H4", "H5", "H6", "HEADER", "HR", "LI", "MAIN", "NAV", "OL", "P", "PRE", "SECTION",
-  "SUMMARY", "TABLE", "TBODY", "TD", "TFOOT", "TH", "THEAD", "TR",
-]);
-
-/** ASCII whitespace, which is what the collapse eats. U+00A0 is a character and
- * survives, so this is an explicit set rather than \s. */
-const ASCII_SPACE = new Set([" ", "\t", "\n", "\r", "\f"]);
-
-interface Walked {
-  spoken: number[];
-  page: number[];
-  /** Characters emitted in the engine's coordinate so far. */
-  out: number;
-  /** A collapsed run of whitespace is owed a single space before the next
-   * character, exactly as `text_of` owes it. */
-  pending: boolean;
-}
-
-/** The translation for a chapter, or null where there is no chapter yet. */
-function offsetsOf(html: string): Offsets | null {
-  if (!html || typeof document === "undefined") return null;
-  try {
-    const inert = document.implementation.createHTMLDocument("");
-    inert.body.innerHTML = html;
-    const walked: Walked = { spoken: [], page: [], out: 0, pending: false };
-    walkOffsets(inert.body, walked);
-    // One past the end of each, so an offset at the very end of a chapter — a
-    // page anchor clamped there by a backward step — still translates.
-    walked.spoken.push(walked.out);
-    walked.page.push(walked.spoken.length - 1);
-    return { spoken: walked.spoken, page: walked.page };
-  } catch {
-    return null;
-  }
-}
-
-function walkOffsets(node: Node, walked: Walked): void {
-  for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType === Node.TEXT_NODE) {
-      const data = (child as Text).data;
-      for (let i = 0; i < data.length; i++) {
-        const character = data[i] ?? "";
-        if (ASCII_SPACE.has(character)) {
-          // Thrown away by the collapse: it stands at whatever the engine has
-          // reached, so a position on it reads as the next spoken character.
-          walked.spoken.push(walked.out);
-          if (walked.out > 0) walked.pending = true;
-          continue;
-        }
-        if (walked.pending && walked.out > 0) {
-          // The one space the collapse puts back belongs to no character of the
-          // markup; it is answered by the character that follows it.
-          walked.page.push(walked.spoken.length);
-          walked.out += 1;
-        }
-        walked.pending = false;
-        walked.page.push(walked.spoken.length);
-        walked.spoken.push(walked.out);
-        walked.out += 1;
-      }
-      continue;
-    }
-    if (child.nodeType !== Node.ELEMENT_NODE) continue;
-    const element = child as Element;
-    const tag = element.tagName.toUpperCase();
-    if (UNSPOKEN.has(tag)) {
-      // Not the book's text to the engine, but still characters the surfaces
-      // count, so the walk goes on and every one of them maps to this point.
-      countSkipped(element, walked);
-      walked.pending = true;
-      continue;
-    }
-    if (BLOCKS.has(tag)) walked.pending = true;
-    walkOffsets(element, walked);
-    if (BLOCKS.has(tag)) walked.pending = true;
-  }
-}
-
-/** Characters inside an element the engine does not read. They exist in the
- * surface's coordinate, so they take a place in the table; they all answer to
- * the engine position the element stands at. */
-function countSkipped(node: Node, walked: Walked): void {
-  for (let child = node.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType === Node.TEXT_NODE) {
-      const length = (child as Text).data.length;
-      for (let i = 0; i < length; i++) walked.spoken.push(walked.out);
-      continue;
-    }
-    if (child.nodeType === Node.ELEMENT_NODE) countSkipped(child, walked);
-  }
-}
+ * A position in a chapter is a character offset, and the product counts those
+ * characters two ways: the reading surfaces count the chapter's text nodes as
+ * they stand, whitespace and all, and the engine counts them collapsed. The
+ * table that translates between the two is built with the rest of the chapter,
+ * before the reader arrives at it, in hooks/useAhead.ts — which is where the
+ * whole of that reasoning is written out. These two are its readings, and they
+ * are lookups. */
 
 /** A surface offset in the engine's coordinate. */
 function toSpoken(offsets: Offsets | null, offset: number): number {

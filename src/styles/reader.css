@@ -150,12 +150,17 @@
 
 /* ---- Text column ------------------------------------------------------- */
 
+/* The frame is where the turn is read from: the pointer, the trackpad and the
+ * wheel all arrive here. `pan-y` gives the horizontal pan to the gesture and
+ * leaves the vertical one to the platform — without it the browser claims the
+ * pan on touch and the page never sees it. */
 .reader__frame {
   grid-area: text;
   position: relative;
   min-height: 0;
   overflow: hidden;
   overscroll-behavior: none;
+  touch-action: pan-y;
   contain: layout paint style;
 }
 
@@ -166,8 +171,22 @@
  * cost of a turn stops depending on the length of the chapter. Width, height
  * and offset come from the paginator's measurement.
  *
+ * The strip inside it does not move while the deck does. Sliding the strip
+ * changes what the deck has to paint — three leaves of type, at whatever the
+ * display rasterises at — and that repaint is the most expensive thing a turn
+ * can be asked for. A turn goes into a leaf the deck already holds, and the
+ * strip is put back under it once the page has stopped.
+ *
+ * There is no transition here and there is not one set on it either. The turn
+ * is a gesture with a spring behind it, so the offset arrives a frame at a
+ * time from the engine in hooks/useTurnGesture.ts — one `translate3d`, written
+ * from a frame callback, and nothing else. A transition would be a second
+ * owner of the same number and would have to be cancelled the instant a hand
+ * touched the page.
+ *
  * `will-change` is set only while it moves — a layer held permanently costs
- * memory on every chapter nobody is turning. */
+ * memory on every chapter nobody is turning — and it is set and dropped from
+ * events, never from the frame that writes the transform. */
 .reader__deck {
   position: absolute;
   top: 0;
