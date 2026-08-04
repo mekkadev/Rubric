@@ -38,7 +38,9 @@
     "active": true,
     "targets": [
       "app",
-      "dmg"
+      "dmg",
+      "nsis",
+      "msi"
     ],
     "shortDescription": "A reading application typeset like a book.",
     "icon": [

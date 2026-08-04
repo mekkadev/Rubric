@@ -129,6 +129,12 @@ pub fn run() {
                 // the window is ever drawn.
                 window.show()?;
             }
+
+            // A book double-clicked in Explorer or passed on the command line.
+            // macOS sends this as an event instead, handled in `run` below.
+            #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+            take_from_command_line(app.handle());
+
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -253,8 +259,16 @@ const VIEW: &[Line] = &[
     RULE,
     line("flow", "Flow", "CmdOrCtrl+R"),
     line("spread", "Spread", ""),
-    line("contents", "Contents", "Ctrl+Cmd+S"),
+    line("contents", "Contents", CONTENTS_KEY),
 ];
+
+/* `Ctrl+Cmd+S` is what macOS has meant by a sidebar since Mail. Elsewhere
+ * there is no Command key — muda reads `Cmd` as the Windows key, and
+ * `Ctrl+Win+S` is the system's, not ours. */
+#[cfg(target_os = "macos")]
+const CONTENTS_KEY: &str = "Ctrl+Cmd+S";
+#[cfg(not(target_os = "macos"))]
+const CONTENTS_KEY: &str = "CmdOrCtrl+Shift+C";
 
 const GO: &[Line] = &[
     line("library", "Library", "CmdOrCtrl+1"),
@@ -280,9 +294,30 @@ const HELP: &[Line] = &[line("help-repository", "Rubric on GitHub", "")];
 /// Where `help-repository` goes.
 const REPOSITORY: &str = "https://github.com/mekkadev/Rubric";
 
+/* Off a Mac there is no menu named after the program, so the two items it
+ * would have held go where that platform keeps them: Settings at the foot of
+ * File, above Exit, and About at the foot of Help. Appended to the same lists
+ * the Mac uses rather than written out again, so a change to File is a change
+ * to File everywhere. The ids are unchanged, so the interface answers them
+ * exactly as before. */
+#[cfg(not(target_os = "macos"))]
+const FILE_TAIL: &[Line] = &[RULE, line("settings", "Settings…", "CmdOrCtrl+Comma")];
+
+#[cfg(not(target_os = "macos"))]
+const HELP_TAIL: &[Line] = &[RULE, line("about", "About Rubric", "")];
+
 /// Every menu Rubric owns, so an id can be recognised on its way back.
 const MENUS: &[&[Line]] = &[APP, FILE, VIEW, GO, SPEECH];
 
+/* The two platforms disagree about where the application's own items live, and
+ * each is emphatic about it. A Mac puts About, Settings and Quit in a menu
+ * named after the program, before File. Windows has no such menu: About
+ * belongs under Help, Settings and Exit under File, and Services and Hide do
+ * not exist at all — muda accepts them and then does nothing, which is worse
+ * than leaving them out, because a menu item that never responds reads as a
+ * broken program rather than an absent feature. */
+
+#[cfg(target_os = "macos")]
 fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let rubric = fill(SubmenuBuilder::new(app, "Rubric"), app, APP)?
         .separator()
@@ -329,6 +364,44 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
 
     MenuBuilder::new(app)
         .items(&[&rubric, &file, &edit, &view, &go, &speech, &window, &help])
+        .build()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
+    // File carries what the Mac keeps in its application menu, and ends the
+    // way every Windows File menu ends.
+    let file = fill(SubmenuBuilder::new(app, "File"), app, FILE)?;
+    let file = fill(file, app, FILE_TAIL)?.separator().quit().build()?;
+
+    let edit = SubmenuBuilder::new(app, "Edit")
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    let view = submenu(app, "View", VIEW)?;
+    let go = submenu(app, "Go", GO)?;
+    let speech = submenu(app, "Speech", SPEECH)?;
+
+    let window = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .fullscreen()
+        .separator()
+        .close_window()
+        .build()?;
+
+    let help = fill(SubmenuBuilder::new(app, "Help"), app, HELP)?;
+    let help = fill(help, app, HELP_TAIL)?.build()?;
+
+    MenuBuilder::new(app)
+        .items(&[&file, &edit, &view, &go, &speech, &window, &help])
         .build()
 }
 
@@ -386,12 +459,35 @@ fn announce<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
 /// they already have is taken to the copy they have.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 fn take_in(app: &AppHandle, urls: &[tauri::Url]) {
-    use rubric_core::import::{self, Source};
-
     let paths: Vec<PathBuf> = urls
         .iter()
         .filter_map(|url| url.to_file_path().ok())
         .collect();
+    take_paths(app, paths);
+}
+
+/// The same books, arriving the way the rest of the world sends them: as
+/// arguments. macOS delivers a double click as an event to a running
+/// application; Windows and Linux start the program with the path on its
+/// command line, and a file association that nothing reads is an association
+/// that does nothing.
+///
+/// Anything that is not a file that exists is skipped without comment — the
+/// list also holds the program's own name, and whatever flags it was given.
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+fn take_from_command_line(app: &AppHandle) {
+    let paths: Vec<PathBuf> = std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .collect();
+    take_paths(app, paths);
+}
+
+/// Import each path in turn, telling the interface how each one went.
+fn take_paths(app: &AppHandle, paths: Vec<PathBuf>) {
+    use rubric_core::import::{self, Source};
+
     if paths.is_empty() {
         return;
     }

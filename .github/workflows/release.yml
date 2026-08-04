@@ -1,6 +1,7 @@
 name: release
 
-# Builds the macOS application and attaches a .dmg to a release.
+# Builds the application for macOS and Windows and attaches the installers to
+# one release.
 #
 # Three ways in:
 #   git tag v0.1.0 && git push origin v0.1.0
@@ -11,9 +12,14 @@ name: release
 # working through a restricted git proxy can commit but not create refs, and a
 # release nobody can cut is a release that never happens.
 #
-# Apple Silicon only. The narration engine links ONNX Runtime, which has no
-# prebuilt Intel macOS binary to link against, so a universal build fails on
-# its second slice after the first one has already succeeded.
+# Windows waits for macOS rather than running beside it. Both would otherwise
+# ask for the same release at the same moment, and the one that lost would
+# create a second.
+#
+# Apple Silicon only on the Mac. The narration engine links ONNX Runtime, which
+# has no prebuilt Intel macOS binary to link against, so a universal build
+# fails on its second slice after the first has already succeeded. Windows has
+# the x64 binary, which is why that side is built at all.
 
 on:
   push:
@@ -83,22 +89,27 @@ jobs:
           releaseDraft: ${{ inputs.draft != false }}
           prerelease: false
           releaseBody: |
-            For Apple Silicon.
+            **macOS** — `.dmg`, Apple Silicon.
+            **Windows** — `-setup.exe` (recommended) or `.msi`, 64-bit.
 
-            The build carries no Developer ID, so macOS quarantines it and
-            reports that Rubric "is damaged and can't be opened". It is not
-            damaged: that is the wording Gatekeeper uses for anything it
-            cannot vouch for. Drag Rubric to Applications first, then:
+            Neither build is signed, and each system says so in its own way.
+
+            macOS quarantines the download and reports that Rubric "is damaged
+            and can't be opened". It is not damaged: that is the wording
+            Gatekeeper uses for anything it cannot vouch for. Drag Rubric to
+            Applications first, then:
 
                 xattr -dr com.apple.quarantine /Applications/Rubric.app
 
             The command has to name the copy in Applications — running it
             against the disk image does nothing, the image is read-only.
-
             Right-click and Open will not help here; that route is for an
             unidentified developer, not for this. Without the terminal, open
             it once, let it be refused, then allow it in System Settings ->
             Privacy & Security.
+
+            Windows shows a SmartScreen page instead: "Windows protected your
+            PC". Choose More info, then Run anyway.
 
       # Only when nothing was published. An artifact is a zip that expires and
       # wants a GitHub login to fetch; when there is a release, the release is
@@ -108,4 +119,52 @@ jobs:
         with:
           name: Rubric-dmg
           path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    needs: macos
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          # No --target: the runner's own is x86_64-pc-windows-msvc, and
+          # naming it would move the bundle under target/<triple>/ for no gain.
+          #
+          # The release already exists by now — macOS made it — so this only
+          # adds to it. releaseBody is left out on purpose: the job that
+          # creates the release writes it, and repeating it here would be a
+          # second chance to disagree with itself.
+          tagName: ${{ env.TAG }}
+          releaseName: Rubric ${{ env.TAG }}
+          releaseDraft: ${{ inputs.draft != false }}
+          prerelease: false
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ env.TAG == '' }}
+        with:
+          name: Rubric-windows
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/msi/*.msi
           if-no-files-found: error
