@@ -471,8 +471,16 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
   }, [leave]);
 
   // Without this the arrow keys would still be turning pages behind the sheet.
+  //
+  // A frame late, on purpose. Focusing costs the engine real work, and taken in
+  // the same task as the sheet's first layout it lengthens the one stretch where
+  // nothing the reader clicks is being heard. Split in two, the panel is on
+  // screen and taking clicks while the rest is still settling.
   useEffect(() => {
-    sheet.current?.focus({ preventScroll: true });
+    const frame = requestAnimationFrame(() => {
+      sheet.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   /* Tell the page underneath that a sheet is down, so a reading page gives up
