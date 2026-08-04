@@ -1,8 +1,10 @@
 name: ci
 
-# Deliberately Linux-only. The engine is a plain Rust library with no platform
-# dependency, so everything that can be tested is tested here, where runner
-# minutes are cheap. The macOS shell is compiled by the release workflow.
+# Mostly Linux, where runner minutes are cheap: the engine is a plain Rust
+# library with no platform dependency, so nearly everything can be tested
+# there. The exception is the engine on Windows — a library that claims to be
+# platform-free should be made to prove it on the platform least like the one
+# it was written on. The shells are compiled by the release workflow.
 
 on:
   push:
@@ -30,6 +32,22 @@ jobs:
 
       - run: cargo fmt --package rubric-core -- --check
       - run: cargo clippy --package rubric-core --all-targets -- -D warnings
+      - run: cargo test --package rubric-core
+
+  # The same tests where the path separator, the line ending and the temporary
+  # directory are all different. Formatting and lints are not repeated: they
+  # read the same source and would answer the same.
+  engine-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
       - run: cargo test --package rubric-core
 
   interface:

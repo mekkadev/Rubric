@@ -2,7 +2,7 @@
 
 # rubric
 
-a reading application for macos
+a reading application for macos and windows
 
 <img src="docs/rubric.webp" width="880" alt="a book open in rubric: pages turning, then the paper changing from white to sepia to night">
 
@@ -43,12 +43,15 @@ like a button.</td>
 
 ## install
 
-the `.dmg` is on the [releases page](https://github.com/mekkadev/Rubric/releases/latest).
-apple silicon only.
+the installers are on the [releases page](https://github.com/mekkadev/Rubric/releases/latest):
+a `.dmg` for macos on apple silicon, a `-setup.exe` or `.msi` for 64-bit
+windows.
 
-builds carry no developer id, so macos quarantines them and says rubric "is
-damaged". it isn't — that is what gatekeeper says about anything it cannot
-vouch for. drag it to applications, then name that copy:
+neither build is signed, and each system says so in its own way.
+
+**macos** quarantines the download and says rubric "is damaged". it isn't —
+that is what gatekeeper says about anything it cannot vouch for. drag it to
+applications, then name that copy:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Rubric.app
@@ -56,6 +59,9 @@ xattr -dr com.apple.quarantine /Applications/Rubric.app
 
 the command has to name the copy in applications; run against the disk image
 it does nothing, the image is read-only.
+
+**windows** shows "windows protected your pc" instead. more info, then run
+anyway.
 
 ## build it yourself
 
@@ -128,6 +134,11 @@ measured, not estimated.
 - neural voices need espeak-ng on the machine for anything but russian.
 - the interface is covered by unit tests and one end-to-end walk, not by a
   test per component.
+- the windows build compiles, bundles and its installers are what they claim
+  to be. nobody has yet opened it on windows. the engine is tested there; the
+  window it opens in is not.
+- looking a word up in the dictionary is macos only. there is no equivalent
+  to ask on windows.
 
 ## stack
 
