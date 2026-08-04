@@ -43,6 +43,16 @@
   text-overflow: ellipsis;
 }
 
+/* The book's name is an h1, so a screen reader has something to jump to.
+ * `.furniture` is worn by the header around it and not by the heading itself,
+ * so without this the h1 would arrive at the browser's own size and weight —
+ * twice the furniture, and bold. */
+.running-head__book {
+  font: inherit;
+  letter-spacing: inherit;
+  margin: 0;
+}
+
 /* data-spread and --leaf-width are both published by the paginator. The margin
  * track is collapsed to 0 rather than removed, so the grid areas below still
  * resolve. */

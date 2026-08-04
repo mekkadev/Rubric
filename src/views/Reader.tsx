@@ -778,8 +778,12 @@ export function Reader({ bookId }: { bookId: string }) {
 
   const Surface = settings.flow === "scroll" ? Scroller : Paginator;
 
+  /* A landmark, like every other view has. This is the one a reader spends
+   * hours inside, and it was the only screen a screen reader could not jump
+   * to. Nothing that carries its own `main` is rendered below here: the
+   * palette and the sheets are siblings of this, in App. */
   return (
-    <div className="reading">
+    <main className="reading">
       <style>{PAGE}</style>
       <style>{inks}</style>
 
@@ -873,7 +877,7 @@ export function Reader({ bookId }: { bookId: string }) {
           />
         )}
       </div>
-    </div>
+    </main>
   );
 }
 

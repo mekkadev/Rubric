@@ -117,7 +117,10 @@ a {
   font-variant-numeric: lining-nums tabular-nums;
 }
 
+/* Margins reset because this is worn by headings as well as by spans, and a
+ * browser's own h1 margin would push the running furniture off its line. */
 .furniture {
+  margin: 0;
   font-size: var(--size-furniture);
   line-height: var(--baseline);
   font-weight: 500;

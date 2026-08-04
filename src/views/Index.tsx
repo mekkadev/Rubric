@@ -656,7 +656,11 @@ export function Index({ onDoor }: IndexProps) {
       {inRoom ?? (
         <main className="index">
           <div className="index-head">
-            <span className="furniture">{t("library.head")}</span>
+            {/* A heading rather than a span dressed as one: this is the only
+             * thing on the page that says where the reader is, and heading
+             * navigation is how a screen reader asks. `.furniture` styles it
+             * as before, so nothing on screen moves. */}
+            <h1 className="furniture">{t("library.head")}</h1>
             <span className="index-head__end">
               {books.length > 0 && (
                 <span className="furniture tnum">
