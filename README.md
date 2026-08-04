@@ -2,10 +2,10 @@
 
 <img src="docs/rubric.gif" width="880" alt="">
 
-a reading application for macos. it opens epub, fictionbook, mobi, kindle, pdf,
-comics and plain text, and it sets them the way a book is set: an open spread
-with a real gutter, contents down the leading edge, notes in the margin, a
-ribbon where you stopped.
+a reading application for macos, apple silicon. it opens epub, fictionbook,
+mobi, kindle, pdf, comics and plain text, and it sets them the way a book is
+set: an open spread with a real gutter, contents down the leading edge, notes
+in the margin, a ribbon where you stopped.
 
 paste an address and it fetches the book. a direct link works, and so does a
 catalogue page — it follows the page to the file. books can also be dropped on
