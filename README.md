@@ -89,6 +89,11 @@ voice is the system's, a neural model you fetch, or a service you have a key
 for. for russian it knows where the stress falls, which is the difference
 between a reader and a metronome.
 
+the voices that download are piper, which covers both languages, and kokoro,
+which is english only and much less flat over a chapter. kokoro is one network
+shared by all of its voices: the first costs 92 mb, every one after it costs
+half a megabyte.
+
 the interface is english, german and russian throughout.
 
 ## numbers

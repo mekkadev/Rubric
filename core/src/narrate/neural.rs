@@ -1,6 +1,13 @@
-//! Voices that run on this machine: a VITS model from the Piper family, one
-//! `.onnx` file of about sixty megabytes plus the `.onnx.json` that says how to
-//! drive it.
+//! Voices that run on this machine, from two collections.
+//!
+//! **Piper** is a VITS model per voice: one `.onnx` file of about sixty
+//! megabytes plus the `.onnx.json` that says how to drive it. It covers both
+//! languages and is the only one that speaks Russian.
+//!
+//! **Kokoro** is one 92 MB network shared by every voice it offers, steered by
+//! a half-megabyte style vector per voice — so the first voice is a download
+//! and the ninth is an afterthought. It is markedly less flat than Piper over
+//! a chapter, and it speaks no Russian at all.
 //!
 //! Every model in the Piper collection declares `phoneme_type: espeak` — none
 //! accepts graphemes — so phonemes come from one of two places:
@@ -45,10 +52,25 @@ const MAX_MODEL_BYTES: u64 = 256 * 1024 * 1024;
 /// The most metadata we will read. The `.onnx.json` files are five kilobytes.
 const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 
+/// Which collection a model comes from. The two are shaped differently enough
+/// that almost every step below asks: Piper ships one self-contained `.onnx`
+/// per voice with its metadata beside it, while every Kokoro voice is the same
+/// 92 MB network driven by a half-megabyte style vector of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    Piper,
+    Kokoro,
+}
+
 /// One installable model, with what it takes to fetch it and know it arrived
 /// intact.
+///
+/// The two file slots below are named for Piper, which had them first. Kokoro
+/// uses the same two and means something else by each: the big one is the
+/// network every Kokoro voice shares, the small one is this voice's style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Model {
+    pub family: Family,
     /// Piper's own name for the voice, which is also the filename stem and the
     /// part of the [`Voice::id`] after `neural:`.
     pub id: &'static str,
@@ -67,12 +89,21 @@ pub struct Model {
 }
 
 impl Model {
+    /// The big file: a Piper voice's own weights, or the one network every
+    /// Kokoro voice runs on.
     pub fn url(&self) -> String {
-        format!("{RELEASE}{}", self.path)
+        match self.family {
+            Family::Piper => format!("{RELEASE}{}", self.path),
+            Family::Kokoro => format!("{KOKORO_RELEASE}{KOKORO_MODEL}"),
+        }
     }
 
+    /// The small file: Piper's metadata, or this Kokoro voice's style vector.
     pub fn config_url(&self) -> String {
-        format!("{RELEASE}{}.json", self.path)
+        match self.family {
+            Family::Piper => format!("{RELEASE}{}.json", self.path),
+            Family::Kokoro => format!("{KOKORO_RELEASE}{}", self.path),
+        }
     }
 
     /// The voice id the reader's settings hold.
@@ -81,30 +112,198 @@ impl Model {
     }
 
     /// Whether this model can be driven with nothing but this crate; see the
-    /// module documentation for why that is `ru` alone.
+    /// module documentation for why that is `ru` alone. Kokoro speaks no
+    /// Russian and is phonemised by espeak-ng or not at all.
     pub fn speaks_without_espeak(&self) -> bool {
-        self.languages
-            .first()
-            .is_some_and(|tag| primary(tag) == "ru")
+        self.family == Family::Piper
+            && self
+                .languages
+                .first()
+                .is_some_and(|tag| primary(tag) == "ru")
     }
 
+    /// Every Kokoro voice names the same file on purpose: the network is
+    /// downloaded once and the second voice costs half a megabyte.
     fn file(&self, dir: &Path) -> PathBuf {
-        dir.join(format!("{}.onnx", self.id))
+        match self.family {
+            Family::Piper => dir.join(format!("{}.onnx", self.id)),
+            Family::Kokoro => dir.join(KOKORO_FILE),
+        }
     }
 
     fn config_file(&self, dir: &Path) -> PathBuf {
-        dir.join(format!("{}.onnx.json", self.id))
+        match self.family {
+            Family::Piper => dir.join(format!("{}.onnx.json", self.id)),
+            // The id already begins with `kokoro-`; naming it again would
+            // stutter.
+            Family::Kokoro => dir.join(format!("{}.style", self.id)),
+        }
     }
 
     fn installed(&self, dir: &Path) -> bool {
         self.file(dir).is_file() && self.config_file(dir).is_file()
     }
+
+    /// What this voice still has to fetch. A Kokoro voice arriving after the
+    /// first is the style vector alone.
+    fn download_bytes(&self, dir: &Path) -> u64 {
+        match self.family {
+            Family::Piper => self.bytes,
+            Family::Kokoro if self.file(dir).is_file() => KOKORO_STYLE_BYTES,
+            Family::Kokoro => self.bytes + KOKORO_STYLE_BYTES,
+        }
+    }
 }
+
+/// Kokoro is one network shared by every voice it offers, published as ONNX
+/// under Apache-2.0. The eight-bit build is the one taken: the mixed-precision
+/// `q8f16` file is 6 MB smaller and segfaults this ONNX Runtime on load, and
+/// `fp32` is three and a half times the download for no audible gain.
+const KOKORO_RELEASE: &str =
+    "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/";
+const KOKORO_MODEL: &str = "onnx/model_quantized.onnx";
+
+/// What the shared network is called once it is here.
+const KOKORO_FILE: &str = "kokoro.onnx";
+
+/// Kokoro speaks at 24 kHz; Piper's models say so in their metadata, and this
+/// one has none to say it in.
+const KOKORO_RATE: u32 = 24_000;
+
+/// A style is 510 rows of 256 floats: one row per possible token count, so a
+/// short line and a long one are spoken with the phrasing each deserves.
+const KOKORO_STYLE_ROWS: usize = 510;
+const KOKORO_STYLE_WIDTH: usize = 256;
+const KOKORO_STYLE_BYTES: u64 = (KOKORO_STYLE_ROWS * KOKORO_STYLE_WIDTH * 4) as u64;
+
+/// The network takes at most this many tokens at once; anything longer is
+/// spoken in pieces and joined.
+const KOKORO_MAX_TOKENS: usize = KOKORO_STYLE_ROWS;
+
+/// Kokoro's own symbol table, taken from the model's `config.json`. Sparse:
+/// the ids are the training vocabulary's, not this list's order.
+const KOKORO_VOCAB: &[(char, i64)] = &[
+    (';', 1),
+    (':', 2),
+    (',', 3),
+    ('.', 4),
+    ('!', 5),
+    ('?', 6),
+    ('—', 9),
+    ('…', 10),
+    ('"', 11),
+    ('(', 12),
+    (')', 13),
+    ('“', 14),
+    ('”', 15),
+    (' ', 16),
+    ('̃', 17),
+    ('ʣ', 18),
+    ('ʥ', 19),
+    ('ʦ', 20),
+    ('ʨ', 21),
+    ('ᵝ', 22),
+    ('ꭧ', 23),
+    ('A', 24),
+    ('I', 25),
+    ('O', 31),
+    ('Q', 33),
+    ('S', 35),
+    ('T', 36),
+    ('W', 39),
+    ('Y', 41),
+    ('ᵊ', 42),
+    ('a', 43),
+    ('b', 44),
+    ('c', 45),
+    ('d', 46),
+    ('e', 47),
+    ('f', 48),
+    ('h', 50),
+    ('i', 51),
+    ('j', 52),
+    ('k', 53),
+    ('l', 54),
+    ('m', 55),
+    ('n', 56),
+    ('o', 57),
+    ('p', 58),
+    ('q', 59),
+    ('r', 60),
+    ('s', 61),
+    ('t', 62),
+    ('u', 63),
+    ('v', 64),
+    ('w', 65),
+    ('x', 66),
+    ('y', 67),
+    ('z', 68),
+    ('ɑ', 69),
+    ('ɐ', 70),
+    ('ɒ', 71),
+    ('æ', 72),
+    ('β', 75),
+    ('ɔ', 76),
+    ('ɕ', 77),
+    ('ç', 78),
+    ('ɖ', 80),
+    ('ð', 81),
+    ('ʤ', 82),
+    ('ə', 83),
+    ('ɚ', 85),
+    ('ɛ', 86),
+    ('ɜ', 87),
+    ('ɟ', 90),
+    ('ɡ', 92),
+    ('ɥ', 99),
+    ('ɨ', 101),
+    ('ɪ', 102),
+    ('ʝ', 103),
+    ('ɯ', 110),
+    ('ɰ', 111),
+    ('ŋ', 112),
+    ('ɳ', 113),
+    ('ɲ', 114),
+    ('ɴ', 115),
+    ('ø', 116),
+    ('ɸ', 118),
+    ('θ', 119),
+    ('œ', 120),
+    ('ɹ', 123),
+    ('ɾ', 125),
+    ('ɻ', 126),
+    ('ʁ', 128),
+    ('ɽ', 129),
+    ('ʂ', 130),
+    ('ʃ', 131),
+    ('ʈ', 132),
+    ('ʧ', 133),
+    ('ʊ', 135),
+    ('ʋ', 136),
+    ('ʌ', 138),
+    ('ɣ', 139),
+    ('ɤ', 140),
+    ('χ', 142),
+    ('ʎ', 143),
+    ('ʒ', 147),
+    ('ʔ', 148),
+    ('ˈ', 156),
+    ('ˌ', 157),
+    ('ː', 158),
+    ('ʰ', 162),
+    ('ʲ', 164),
+    ('↓', 169),
+    ('→', 171),
+    ('↗', 172),
+    ('↘', 173),
+    ('ᵻ', 177),
+];
 
 /// Every model Rubric offers. Sizes and digests are the published files' own,
 /// at [`RELEASE`].
 pub const REGISTRY: &[Model] = &[
     Model {
+        family: Family::Piper,
         id: "ru_RU-irina-medium",
         name: "Irina",
         languages: &["ru-RU"],
@@ -114,6 +313,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "c2ec28bb38e2b59e93b959b3e40348c1afebbd272f30fed5d41205d08e98a9d7",
     },
     Model {
+        family: Family::Piper,
         id: "ru_RU-ruslan-medium",
         name: "Ruslan",
         languages: &["ru-RU"],
@@ -123,6 +323,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "706a4fb17bc304abd07809b552deae615e64dcbffbfbd09854ba37ca59e88117",
     },
     Model {
+        family: Family::Piper,
         id: "ru_RU-denis-medium",
         name: "Denis",
         languages: &["ru-RU"],
@@ -132,6 +333,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "831c860dac0b5073eaa81610a0a638ec23d90a6cf8e5f871b4485c2cec3767c8",
     },
     Model {
+        family: Family::Piper,
         id: "ru_RU-dmitri-medium",
         name: "Dmitri",
         languages: &["ru-RU"],
@@ -141,6 +343,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "667ef3117bc642c2892dff7690d8bdc8ca4228aeaa783b2dc1416df632855e0d",
     },
     Model {
+        family: Family::Piper,
         id: "en_US-lessac-medium",
         name: "Lessac",
         languages: &["en-US"],
@@ -150,6 +353,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
     },
     Model {
+        family: Family::Piper,
         id: "en_US-amy-medium",
         name: "Amy",
         languages: &["en-US"],
@@ -159,6 +363,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "95a23eb4d42909d38df73bb9ac7f45f597dbfcde2d1bf9526fdeaf5466977d77",
     },
     Model {
+        family: Family::Piper,
         id: "en_US-ryan-high",
         name: "Ryan",
         languages: &["en-US"],
@@ -168,6 +373,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "c6d3b98f08315cb4bebf0d49d50fc4ff491b503c64b940cd3d5ca28543b48011",
     },
     Model {
+        family: Family::Piper,
         id: "en_GB-alan-medium",
         name: "Alan",
         languages: &["en-GB"],
@@ -177,6 +383,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "c0f0d124e5895c00e7c03b35dcc8287f319a6998a365b182deb5c8e752ee8c1e",
     },
     Model {
+        family: Family::Piper,
         id: "en_GB-jenny_dioco-medium",
         name: "Jenny",
         languages: &["en-GB"],
@@ -186,6 +393,7 @@ pub const REGISTRY: &[Model] = &[
         config_sha256: "a9a7a93a317c9a3cb6563e37eb057df9ef09c06188a8a4341b0fcb58cba54dd4",
     },
     Model {
+        family: Family::Piper,
         id: "en_GB-cori-high",
         name: "Cori",
         languages: &["en-GB"],
@@ -193,6 +401,86 @@ pub const REGISTRY: &[Model] = &[
         bytes: 114_219_352,
         sha256: "470b4dd634c98f8a4850d7626ffc3dfc90774628eeef6605a6dd8f88f30a5903",
         config_sha256: "9e7fb5b5671612c22f3c81cbe46c1ae87b031a4632bcb509e499dad6f1e2adec",
+    },
+    Model {
+        family: Family::Kokoro,
+        id: "kokoro-af_heart",
+        name: "Heart",
+        languages: &["en-US"],
+        path: "voices/af_heart.bin",
+        bytes: 92_361_116,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        config_sha256: "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
+    },
+    Model {
+        family: Family::Kokoro,
+        id: "kokoro-af_bella",
+        name: "Bella",
+        languages: &["en-US"],
+        path: "voices/af_bella.bin",
+        bytes: 92_361_116,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        config_sha256: "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b",
+    },
+    Model {
+        family: Family::Kokoro,
+        id: "kokoro-af_nicole",
+        name: "Nicole",
+        languages: &["en-US"],
+        path: "voices/af_nicole.bin",
+        bytes: 92_361_116,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        config_sha256: "cd2191ab31b914ed7b318416b0e4440fdf392ddad9106a060819aa600a64f59a",
+    },
+    Model {
+        family: Family::Kokoro,
+        id: "kokoro-am_michael",
+        name: "Michael",
+        languages: &["en-US"],
+        path: "voices/am_michael.bin",
+        bytes: 92_361_116,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        config_sha256: "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1",
+    },
+    Model {
+        family: Family::Kokoro,
+        id: "kokoro-am_fenrir",
+        name: "Fenrir",
+        languages: &["en-US"],
+        path: "voices/am_fenrir.bin",
+        bytes: 92_361_116,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        config_sha256: "c27989f741f7ee34d273a39d8a595cc0837d35f5ced9a29b7cc162614616df43",
+    },
+    Model {
+        family: Family::Kokoro,
+        id: "kokoro-bf_emma",
+        name: "Emma",
+        languages: &["en-GB"],
+        path: "voices/bf_emma.bin",
+        bytes: 92_361_116,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        config_sha256: "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73",
+    },
+    Model {
+        family: Family::Kokoro,
+        id: "kokoro-bf_isabella",
+        name: "Isabella",
+        languages: &["en-GB"],
+        path: "voices/bf_isabella.bin",
+        bytes: 92_361_116,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        config_sha256: "3754352c4aaa46d17f27654ab7518d65b62ad6163a0f55a5f4330c2da2c4e94f",
+    },
+    Model {
+        family: Family::Kokoro,
+        id: "kokoro-bm_george",
+        name: "George",
+        languages: &["en-GB"],
+        path: "voices/bm_george.bin",
+        bytes: 92_361_116,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        config_sha256: "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc",
     },
 ];
 
@@ -332,6 +620,66 @@ impl Config {
     }
 }
 
+/// Phonemes to Kokoro's input ids: a straight lookup, no padding between
+/// symbols, and the whole run wrapped in the zero the network was trained to
+/// see at both ends. Symbols it does not know are dropped, exactly as the
+/// Piper path drops them — a phoneme rendered as some other phoneme is a
+/// mispronunciation, and silence is the honest answer.
+fn kokoro_ids(phonemes: &str) -> Vec<i64> {
+    let mut ids = Vec::with_capacity(phonemes.chars().count() + 2);
+    ids.push(0);
+    for symbol in phonemes.chars() {
+        if let Some((_, id)) = KOKORO_VOCAB.iter().find(|(known, _)| *known == symbol) {
+            ids.push(*id);
+        }
+    }
+    ids.push(0);
+    ids
+}
+
+/// The style row for a run of this length. The file holds one row per token
+/// count, so the phrasing follows the length of the line being spoken; past
+/// the last row the longest phrasing is the closest thing to right.
+fn kokoro_style(table: &[f32], tokens: usize) -> Vec<f32> {
+    let row = tokens.min(KOKORO_STYLE_ROWS - 1);
+    let start = row * KOKORO_STYLE_WIDTH;
+    table
+        .get(start..start + KOKORO_STYLE_WIDTH)
+        .map(<[f32]>::to_vec)
+        .unwrap_or_else(|| vec![0.0; KOKORO_STYLE_WIDTH])
+}
+
+/// Kokoro ships no metadata file, so this stands in for one. Everything a
+/// Piper voice reads off disk, a Kokoro voice knows by being Kokoro: 24 kHz,
+/// espeak phonemes, and the accent its style was trained in.
+fn kokoro_config(model: &Model) -> Config {
+    let voice = match model.languages.first().copied().unwrap_or("en-US") {
+        tag if tag.eq_ignore_ascii_case("en-GB") => "en-gb",
+        _ => "en-us",
+    };
+    Config {
+        audio: Audio {
+            sample_rate: KOKORO_RATE,
+        },
+        inference: Inference::default(),
+        phoneme_type: PhonemeType::Espeak,
+        espeak: Espeak {
+            voice: voice.to_string(),
+        },
+        phoneme_id_map: HashMap::new(),
+        num_speakers: 1,
+    }
+}
+
+/// Read a style file into floats. Little-endian, which is what the publisher
+/// wrote and what every machine this runs on reads.
+fn kokoro_table(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .chunks_exact(4)
+        .map(|four| f32::from_le_bytes([four[0], four[1], four[2], four[3]]))
+        .collect()
+}
+
 /// The leaf the shell appends to the application support directory.
 pub const VOICES_FOLDER: &str = "voices";
 
@@ -386,11 +734,32 @@ pub fn install(model: &Model, dir: &Path) -> Result<()> {
     if !digest_matches(&config_bytes, model.config_sha256) {
         return Err(SpeechError::Corrupt);
     }
-    // Parsed before it is written: metadata we cannot read is not metadata.
-    let text = String::from_utf8_lossy(&config_bytes);
-    Config::parse(&text)?;
+    match model.family {
+        // Parsed before it is written: metadata we cannot read is not metadata.
+        Family::Piper => {
+            let text = String::from_utf8_lossy(&config_bytes);
+            Config::parse(&text)?;
+        }
+        // A style is not metadata but a block of floats, and the only thing
+        // that can be wrong with it before it is used is its length.
+        Family::Kokoro if config_bytes.len() as u64 != KOKORO_STYLE_BYTES => {
+            return Err(SpeechError::Corrupt);
+        }
+        Family::Kokoro => {}
+    }
 
     let weights = model.file(dir);
+
+    // Every Kokoro voice shares one network. If a previous voice already
+    // brought it, this one is the style vector and nothing else.
+    if model.family == Family::Kokoro
+        && weights.is_file()
+        && file_digest_matches(&weights, model.sha256).unwrap_or(false)
+    {
+        write_atomically(&model.config_file(dir), &config_bytes)?;
+        return Ok(());
+    }
+
     let partial = weights.with_extension("onnx.part");
     resume(&model.url(), &partial, model.bytes)?;
 
@@ -404,13 +773,22 @@ pub fn install(model: &Model, dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Remove an installed model.
+/// Remove an installed model. A Kokoro voice takes the shared network with it
+/// only when it was the last one holding it; removing one voice must not
+/// silently uninstall the others.
 pub fn uninstall(model: &Model, dir: &Path) -> Result<()> {
-    for path in [
-        model.file(dir),
-        model.config_file(dir),
-        model.file(dir).with_extension("onnx.part"),
-    ] {
+    let style = model.config_file(dir);
+    if style.exists() {
+        fs::remove_file(&style)?;
+    }
+    if model.family == Family::Kokoro
+        && REGISTRY
+            .iter()
+            .any(|other| other.family == Family::Kokoro && other.config_file(dir).is_file())
+    {
+        return Ok(());
+    }
+    for path in [model.file(dir), model.file(dir).with_extension("onnx.part")] {
         if path.exists() {
             fs::remove_file(path)?;
         }
@@ -505,6 +883,8 @@ pub struct Neural {
 struct Loaded {
     session: ort::session::Session,
     config: Config,
+    /// Kokoro only: every style row this voice has, 510 by 256.
+    style: Vec<f32>,
 }
 
 impl Neural {
@@ -601,14 +981,29 @@ impl Neural {
             });
         }
 
-        let json = fs::read_to_string(model.config_file(&self.dir))?;
-        let config = Config::parse(&json)?;
+        let (config, style) = match model.family {
+            Family::Piper => {
+                let json = fs::read_to_string(model.config_file(&self.dir))?;
+                (Config::parse(&json)?, Vec::new())
+            }
+            Family::Kokoro => (
+                kokoro_config(model),
+                kokoro_table(&fs::read(model.config_file(&self.dir))?),
+            ),
+        };
         let session = ort::session::Session::builder()
             .and_then(|mut builder| builder.commit_from_file(model.file(&self.dir)))
             .map_err(|error| SpeechError::Broken {
                 detail: error.to_string(),
             })?;
-        open.insert(model.id.to_string(), Loaded { session, config });
+        open.insert(
+            model.id.to_string(),
+            Loaded {
+                session,
+                config,
+                style,
+            },
+        );
         Ok(())
     }
 }
@@ -618,6 +1013,7 @@ impl Engine for Neural {
         self.offered()
             .map(|model| {
                 let installed = model.installed(&self.dir);
+                let wanted = model.download_bytes(&self.dir);
                 Voice {
                     id: model.voice_id(),
                     name: model.name.to_string(),
@@ -626,10 +1022,10 @@ impl Engine for Neural {
                     note: if installed {
                         "on this Mac".to_string()
                     } else {
-                        format!("{} MB to download", model.bytes.div_ceil(1_000_000))
+                        format!("{} MB to download", wanted.div_ceil(1_000_000))
                     },
                     download: Some(Fetch {
-                        bytes: model.bytes,
+                        bytes: wanted,
                         installed,
                     }),
                 }
@@ -673,16 +1069,107 @@ impl Engine for Neural {
             &utterance.lang
         };
         let phonemes = self.phonemes(&utterance.text, language, &loaded.config)?;
-        let ids = loaded.config.ids(&phonemes);
-        if ids.len() < 3 {
-            // Nothing sayable in this passage: no sound, rather than a noise.
-            return Ok(Pcm {
+        let rate = loaded.config.audio.sample_rate;
+        let quiet = || {
+            Ok(Pcm {
                 samples: Vec::new(),
-                rate: loaded.config.audio.sample_rate,
-            });
+                rate,
+            })
+        };
+
+        match model.family {
+            Family::Piper => {
+                let ids = loaded.config.ids(&phonemes);
+                if ids.len() < 3 {
+                    // Nothing sayable here: no sound, rather than a noise.
+                    return quiet();
+                }
+                infer(loaded, &ids, self.pace)
+            }
+            Family::Kokoro => {
+                let ids = kokoro_ids(&phonemes);
+                if ids.len() < 3 {
+                    return quiet();
+                }
+                infer_kokoro(loaded, &ids, self.pace)
+            }
         }
-        infer(loaded, &ids, self.pace)
     }
+}
+
+/// Kokoro takes at most 510 tokens at a time, and a long sentence can pass
+/// that. The run is spoken in pieces and joined.
+///
+/// Pieces are cut at the widest gap available — a space carries id 16, and a
+/// break there falls between words rather than through one. The cut is only
+/// arbitrary when a single run of 510 tokens holds no space at all, which no
+/// language this speaks can produce.
+fn infer_kokoro(loaded: &mut Loaded, ids: &[i64], pace: f32) -> Result<Pcm> {
+    const SPACE: i64 = 16;
+    let rate = loaded.config.audio.sample_rate;
+    // The wrapping zeroes belong to each piece, not to the run.
+    let body = &ids[1..ids.len() - 1];
+    let room = KOKORO_MAX_TOKENS - 2;
+
+    let mut spoken = Pcm {
+        samples: Vec::new(),
+        rate,
+    };
+    let mut rest = body;
+    while !rest.is_empty() {
+        let take = if rest.len() <= room {
+            rest.len()
+        } else {
+            rest[..room]
+                .iter()
+                .rposition(|id| *id == SPACE)
+                .map_or(room, |at| at + 1)
+        };
+        let (piece, remainder) = rest.split_at(take);
+        rest = remainder;
+
+        let mut run = Vec::with_capacity(piece.len() + 2);
+        run.push(0);
+        run.extend_from_slice(piece);
+        run.push(0);
+        spoken.append(&kokoro_pass(loaded, &run, pace)?)?;
+    }
+    Ok(spoken)
+}
+
+/// One forward pass through Kokoro: ids and a style row in, waveform out.
+/// `speed` is the reciprocal of Piper's length scale — above one is faster —
+/// so the engine's pace is inverted on the way in.
+fn kokoro_pass(loaded: &mut Loaded, ids: &[i64], pace: f32) -> Result<Pcm> {
+    let broken = |detail: String| SpeechError::Broken { detail };
+    let rate = loaded.config.audio.sample_rate;
+
+    let style = kokoro_style(&loaded.style, ids.len().saturating_sub(2));
+    let input = ort::value::Tensor::from_array(([1usize, ids.len()], ids.to_vec()))
+        .map_err(|error| broken(error.to_string()))?;
+    let style_tensor = ort::value::Tensor::from_array(([1usize, KOKORO_STYLE_WIDTH], style))
+        .map_err(|error| broken(error.to_string()))?;
+    let speed = if pace > 0.0 { 1.0 / pace } else { 1.0 };
+    let speed_tensor = ort::value::Tensor::from_array(([1usize], vec![speed]))
+        .map_err(|error| broken(error.to_string()))?;
+
+    let outputs = loaded
+        .session
+        .run(ort::inputs![
+            "input_ids" => input,
+            "style" => style_tensor,
+            "speed" => speed_tensor,
+        ])
+        .map_err(|error| broken(error.to_string()))?;
+
+    let value = outputs
+        .get("waveform")
+        .ok_or_else(|| broken("the voice returned no audio".to_string()))?;
+    let (_, samples) = value
+        .try_extract_tensor::<f32>()
+        .map_err(|error| broken(error.to_string()))?;
+
+    Ok(Pcm::from_f32(samples, rate))
 }
 
 /// One forward pass: phoneme ids in, waveform out.
@@ -1652,6 +2139,102 @@ mod tests {
     }"#;
 
     #[test]
+    fn kokoro_wraps_its_ids_in_silence_and_drops_what_it_cannot_say() {
+        // `ˈ` is 156, `a` is 43, space is 16; `√` is in no vocabulary.
+        let ids = kokoro_ids("ˈa √a");
+        assert_eq!(ids.first(), Some(&0), "the run opens on the pad");
+        assert_eq!(ids.last(), Some(&0), "and closes on it");
+        assert_eq!(&ids[1..ids.len() - 1], &[156, 43, 16, 43]);
+    }
+
+    #[test]
+    fn an_unsayable_line_is_two_pads_and_nothing_between() {
+        assert_eq!(kokoro_ids(""), vec![0, 0]);
+        assert_eq!(kokoro_ids("√√√"), vec![0, 0]);
+    }
+
+    #[test]
+    fn a_style_row_follows_the_length_of_the_line() {
+        let mut table = vec![0.0f32; KOKORO_STYLE_ROWS * KOKORO_STYLE_WIDTH];
+        table[KOKORO_STYLE_WIDTH * 7] = 7.0;
+        table[KOKORO_STYLE_WIDTH * (KOKORO_STYLE_ROWS - 1)] = 99.0;
+
+        assert_eq!(kokoro_style(&table, 7)[0], 7.0);
+        assert_eq!(kokoro_style(&table, 7).len(), KOKORO_STYLE_WIDTH);
+        // Past the last row the longest phrasing stands in, rather than a
+        // panic or a row of zeroes.
+        assert_eq!(kokoro_style(&table, 10_000)[0], 99.0);
+    }
+
+    #[test]
+    fn a_short_style_file_is_answered_with_silence_not_a_panic() {
+        assert_eq!(kokoro_style(&[], 4), vec![0.0; KOKORO_STYLE_WIDTH]);
+        assert_eq!(kokoro_style(&[1.0, 2.0], 0).len(), KOKORO_STYLE_WIDTH);
+    }
+
+    #[test]
+    fn a_style_file_is_read_little_endian() {
+        let bytes: Vec<u8> = [1.0f32, -2.5, 0.0]
+            .iter()
+            .flat_map(|f| f.to_le_bytes())
+            .collect();
+        assert_eq!(kokoro_table(&bytes), vec![1.0, -2.5, 0.0]);
+        // A trailing byte that cannot make a float is left rather than
+        // guessed at.
+        assert_eq!(kokoro_table(&[0, 0, 0]), Vec::<f32>::new());
+    }
+
+    #[test]
+    fn kokoro_knows_its_own_rate_and_accent() {
+        for model in REGISTRY.iter().filter(|m| m.family == Family::Kokoro) {
+            let config = kokoro_config(model);
+            assert_eq!(config.audio.sample_rate, KOKORO_RATE);
+            assert_eq!(config.phoneme_type, PhonemeType::Espeak);
+            let wanted = if model.languages[0] == "en-GB" {
+                "en-gb"
+            } else {
+                "en-us"
+            };
+            assert_eq!(config.espeak.voice, wanted, "{}", model.id);
+        }
+    }
+
+    #[test]
+    fn kokoro_needs_espeak_and_says_so() {
+        for model in REGISTRY.iter().filter(|m| m.family == Family::Kokoro) {
+            assert!(
+                !model.speaks_without_espeak(),
+                "{} claims to phonemise itself",
+                model.id
+            );
+        }
+    }
+
+    #[test]
+    fn the_second_kokoro_voice_costs_only_its_style() {
+        let dir = std::env::temp_dir().join(format!("rubric-kokoro-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        let model = REGISTRY
+            .iter()
+            .find(|m| m.family == Family::Kokoro)
+            .expect("a kokoro voice");
+
+        assert_eq!(
+            model.download_bytes(&dir),
+            model.bytes + KOKORO_STYLE_BYTES,
+            "the first voice brings the network with it"
+        );
+        std::fs::write(model.file(&dir), b"not really the weights").expect("write");
+        assert_eq!(
+            model.download_bytes(&dir),
+            KOKORO_STYLE_BYTES,
+            "the second voice does not fetch it again"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_registry_is_coherent() {
         assert!(!REGISTRY.is_empty());
         for model in REGISTRY {
@@ -1670,15 +2253,50 @@ mod tests {
             );
             assert!(model.bytes > 1_000_000, "{}", model.id);
             assert!(model.bytes < MAX_MODEL_BYTES, "{}", model.id);
-            assert!(model.path.ends_with(".onnx"), "{}", model.id);
             assert!(model.url().starts_with("https://"), "{}", model.id);
-            assert!(model.config_url().ends_with(".onnx.json"), "{}", model.id);
-            assert!(
-                model.path.contains(model.id),
-                "the file is named after the voice: {}",
-                model.id
-            );
+
+            match model.family {
+                Family::Piper => {
+                    assert!(model.path.ends_with(".onnx"), "{}", model.id);
+                    assert!(model.config_url().ends_with(".onnx.json"), "{}", model.id);
+                    assert!(
+                        model.path.contains(model.id),
+                        "the file is named after the voice: {}",
+                        model.id
+                    );
+                }
+                Family::Kokoro => {
+                    // The paths are the other way round here: `path` is the
+                    // style, and the weights are the one file they all share.
+                    assert!(model.path.starts_with("voices/"), "{}", model.id);
+                    assert!(model.path.ends_with(".bin"), "{}", model.id);
+                    assert!(model.url().ends_with(".onnx"), "{}", model.id);
+                    assert!(model.config_url().ends_with(".bin"), "{}", model.id);
+                    let stem = model.id.strip_prefix("kokoro-").expect("a kokoro id");
+                    assert!(
+                        model.path.contains(stem),
+                        "the style is named after the voice: {}",
+                        model.id
+                    );
+                }
+            }
         }
+
+        // Every Kokoro voice must name the same weights, or installing a
+        // second one would download a second copy and overwrite the first.
+        let shared: Vec<_> = REGISTRY
+            .iter()
+            .filter(|model| model.family == Family::Kokoro)
+            .map(|model| (model.sha256, model.bytes, model.url()))
+            .collect();
+        assert!(!shared.is_empty(), "kokoro is offered");
+        assert!(
+            shared.iter().all(|entry| *entry == shared[0]),
+            "the kokoro voices disagree about the network they share"
+        );
+
+        // A style is exactly the block of floats the reader is told to expect.
+        assert_eq!(KOKORO_STYLE_BYTES, 522_240);
 
         let mut ids: Vec<&str> = REGISTRY.iter().map(|m| m.id).collect();
         ids.sort_unstable();
