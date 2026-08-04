@@ -1432,10 +1432,7 @@ fn match_initials(tokens: &[Tok], i: usize, lang: Lang) -> Option<(usize, String
     let mut letters: Vec<char> = Vec::new();
     let mut cursor = i;
     let mut end = i;
-    loop {
-        let Some(word) = tokens.get(cursor).and_then(Tok::word) else {
-            break;
-        };
+    while let Some(word) = tokens.get(cursor).and_then(Tok::word) {
         let mut chars = word.chars();
         let (Some(letter), None) = (chars.next(), chars.next()) else {
             break;

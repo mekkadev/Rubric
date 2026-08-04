@@ -439,13 +439,11 @@ fn unpack_lz77(input: &[u8], out: &mut Vec<u8>, limit: usize) {
                 if distance == 0 || distance > out.len() {
                     break;
                 }
-                let mut at = out.len() - distance;
-                for _ in 0..length {
+                for at in (out.len() - distance..).take(length) {
                     let Some(byte) = out.get(at).copied() else {
                         break;
                     };
                     out.push(byte);
-                    at += 1;
                 }
             }
             _ => {

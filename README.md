@@ -91,7 +91,7 @@ measured, not estimated.
 
 | | measured |
 | --- | --- |
-| engine tests | 456 |
+| engine tests | 493 |
 | stress dictionary | 872,742 russian forms, 1.04 mb |
 | stress resolved | 95.8% of onegin, 100% of a page of modern prose |
 | narration pauses | asked 220 / 640 / 1400 ms, measured within 0.083 ms |
