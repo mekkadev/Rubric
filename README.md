@@ -102,7 +102,7 @@ measured, not estimated.
 
 | | measured |
 | --- | --- |
-| engine tests | 493 |
+| engine tests | 504, and every parser handed the same damaged corpus |
 | interface tests | 48, plus an end-to-end walk of every view |
 | stress dictionary | 872,742 russian forms, 1.04 mb |
 | stress resolved | 95.8% of onegin, 100% of a page of modern prose |
