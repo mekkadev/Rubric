@@ -6,7 +6,7 @@ a reading application for macos
 
 <img src="docs/rubric.webp" width="880" alt="a book open in rubric: pages turning, then the paper changing from white to sepia to night">
 
-[install](#install) · [what it reads](#what-it-reads) · [aloud](#aloud) · [numbers](#numbers) · [limits](#limits)
+[install](#install) · [build](#build-it-yourself) · [what it reads](#what-it-reads) · [aloud](#aloud) · [numbers](#numbers) · [limits](#limits)
 
 </div>
 
@@ -43,13 +43,8 @@ like a button.</td>
 
 ## install
 
-```sh
-npm install
-npm run tauri icon path/to/icon.png   # once
-npm run tauri build
-```
-
-the `.dmg` lands in `target/release/bundle/dmg/`. apple silicon only.
+the `.dmg` is on the [releases page](https://github.com/mekkadev/Rubric/releases/latest).
+apple silicon only.
 
 builds carry no developer id, so macos quarantines them and says rubric "is
 damaged". it isn't — that is what gatekeeper says about anything it cannot
@@ -59,11 +54,24 @@ vouch for. drag it to applications, then name that copy:
 xattr -dr com.apple.quarantine /Applications/Rubric.app
 ```
 
+the command has to name the copy in applications; run against the disk image
+it does nothing, the image is read-only.
+
+## build it yourself
+
+```sh
+npm install
+npm run tauri icon path/to/icon.png   # once
+npm run tauri build
+```
+
 the engine is a plain rust library with no tauri dependency, so it builds and
 tests anywhere:
 
 ```sh
-cargo test -p rubric-core
+cargo test -p rubric-core   # the engine
+npm test                    # the interface
+npm run smoke               # a browser, walking the whole of it
 ```
 
 ## what it reads
@@ -103,7 +111,7 @@ measured, not estimated.
 | | measured |
 | --- | --- |
 | engine tests | 504, and every parser handed the same damaged corpus |
-| interface tests | 48, plus an end-to-end walk of every view |
+| interface tests | 48, plus a walk of every view that checks what it saw |
 | stress dictionary | 872,742 russian forms, 1.04 mb |
 | stress resolved | 95.8% of onegin, 100% of a page of modern prose |
 | narration pauses | asked 220 / 640 / 1400 ms, measured within 0.083 ms |
