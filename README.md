@@ -103,6 +103,7 @@ measured, not estimated.
 | | measured |
 | --- | --- |
 | engine tests | 493 |
+| interface tests | 48, plus an end-to-end walk of every view |
 | stress dictionary | 872,742 russian forms, 1.04 mb |
 | stress resolved | 95.8% of onegin, 100% of a page of modern prose |
 | narration pauses | asked 220 / 640 / 1400 ms, measured within 0.083 ms |
@@ -117,7 +118,8 @@ measured, not estimated.
 - neither mobi parser has met a file from kindlegen.
 - scanned pdfs render but do not reflow; a pdf's title comes from its filename.
 - neural voices need espeak-ng on the machine for anything but russian.
-- the interface has no dom test suite.
+- the interface is covered by unit tests and one end-to-end walk, not by a
+  test per component.
 
 ## stack
 

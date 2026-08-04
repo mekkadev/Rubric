@@ -46,3 +46,18 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+      # The interface walked end to end in a real browser. Unit tests cannot
+      # see a view that fails to open or a resource that is asked for and not
+      # there; this can, and it is the failure a reader meets first.
+      - run: npx playwright install --with-deps chromium
+      - name: serve the build and wait for it
+        run: |
+          npm run preview -- --port 4173 &
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:4173/ -o /dev/null && exit 0
+            sleep 1
+          done
+          echo "the preview server never answered" >&2
+          exit 1
+      - run: npm run smoke
