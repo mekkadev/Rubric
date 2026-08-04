@@ -273,6 +273,13 @@ const SPEECH: &[Line] = &[
     line("audiobook", "Audiobook…", ""),
 ];
 
+/// Answered here rather than by the interface: a reader looking for help wants
+/// a page, and the shell can open one without waking the webview to ask.
+const HELP: &[Line] = &[line("help-repository", "Rubric on GitHub", "")];
+
+/// Where `help-repository` goes.
+const REPOSITORY: &str = "https://github.com/mekkadev/Rubric";
+
 /// Every menu Rubric owns, so an id can be recognised on its way back.
 const MENUS: &[&[Line]] = &[APP, FILE, VIEW, GO, SPEECH];
 
@@ -305,8 +312,23 @@ fn menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let go = submenu(app, "Go", GO)?;
     let speech = submenu(app, "Speech", SPEECH)?;
 
+    /* Window and Help are the system's, not ours, and every Mac application
+     * has them. Nothing here emits an event: the items below are the ones
+     * macOS implements itself, and Full Screen belongs here rather than in
+     * View because that is where a reader has looked for it since Lion. */
+    let window = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .fullscreen()
+        .separator()
+        .close_window()
+        .build()?;
+
+    let help = fill(SubmenuBuilder::new(app, "Help"), app, HELP)?.build()?;
+
     MenuBuilder::new(app)
-        .items(&[&rubric, &file, &edit, &view, &go, &speech])
+        .items(&[&rubric, &file, &edit, &view, &go, &speech, &window, &help])
         .build()
 }
 
@@ -340,6 +362,15 @@ fn fill<'m, R: Runtime>(
 /// Say what was chosen and stop. What it means is the interface's business.
 fn announce<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let chosen = event.id().0.as_str();
+
+    // The one item the shell answers by itself. A failure here is a browser
+    // that would not open, which is nothing the reader can act on.
+    if chosen == "help-repository" {
+        use tauri_plugin_opener::OpenerExt as _;
+        let _ = app.opener().open_url(REPOSITORY, None::<&str>);
+        return;
+    }
+
     if MENUS
         .iter()
         .any(|group| group.iter().any(|line| line.id == chosen))
@@ -582,7 +613,10 @@ mod tests {
     #[test]
     fn no_two_menu_items_carry_the_same_id() {
         let mut seen = std::collections::HashSet::new();
-        for line in MENUS.iter().flat_map(|menu| menu.iter()) {
+        // HELP is not in MENUS — it is answered by the shell and must not be
+        // emitted — but its id shares the same space, and `announce` reads it
+        // first, so a collision there would quietly swallow another item.
+        for line in MENUS.iter().chain(&[HELP]).flat_map(|menu| menu.iter()) {
             if line.id.is_empty() {
                 assert!(line.text.is_empty() && line.key.is_empty(), "a rule speaks");
                 continue;
