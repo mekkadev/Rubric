@@ -1,10 +1,15 @@
 name: release
 
-# Builds the macOS application and attaches a .dmg to a draft release.
+# Builds the macOS application and attaches a .dmg to a release.
 #
-# Run it either way:
+# Three ways in:
 #   git tag v0.1.0 && git push origin v0.1.0
-#   or the "Run workflow" button, which builds without publishing anything
+#   the "Run workflow" button with a version, which tags and publishes
+#   the "Run workflow" button with the version left empty, which only builds
+#
+# The button takes a version because a tag is not always pushable: a session
+# working through a restricted git proxy can commit but not create refs, and a
+# release nobody can cut is a release that never happens.
 #
 # Apple Silicon only. The narration engine links ONNX Runtime, which has no
 # prebuilt Intel macOS binary to link against, so a universal build fails on
@@ -14,12 +19,26 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, like v0.1.0. Empty builds without publishing."
+        required: false
+        default: ""
+      draft:
+        description: "Keep the release a draft until you press Publish"
+        type: boolean
+        required: false
+        default: true
 
 jobs:
   macos:
     runs-on: macos-latest
     permissions:
       contents: write
+    env:
+      # The tag being released, from whichever door this came in by. Empty means
+      # this run is a build check and publishes nothing.
+      TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || inputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -57,11 +76,11 @@ jobs:
           #   APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           args: --target aarch64-apple-darwin
-          # Only a tag publishes. A manual run is a build check and uploads
-          # nothing, which is what makes it safe to press.
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-          releaseName: Rubric ${{ github.ref_name }}
-          releaseDraft: true
+          # An empty tag publishes nothing, which is what makes the button safe
+          # to press when you only want to know that it still builds.
+          tagName: ${{ env.TAG }}
+          releaseName: Rubric ${{ env.TAG }}
+          releaseDraft: ${{ inputs.draft != false }}
           prerelease: false
           releaseBody: |
             For Apple Silicon.
@@ -81,8 +100,11 @@ jobs:
             it once, let it be refused, then allow it in System Settings ->
             Privacy & Security.
 
+      # Only when nothing was published. An artifact is a zip that expires and
+      # wants a GitHub login to fetch; when there is a release, the release is
+      # the better copy and two of them would only confuse.
       - uses: actions/upload-artifact@v4
-        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+        if: ${{ env.TAG == '' }}
         with:
           name: Rubric-dmg
           path: target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
