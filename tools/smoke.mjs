@@ -81,16 +81,45 @@ await step("open a book", async () => {
   await page.waitForTimeout(2200);
 });
 
-await step("turn pages, and past the first one", async () => {
-  for (let i = 0; i < 6; i++) {
+/** Which page is open, by the numbers printed on it.
+ *
+ * Not the words: the paginator keeps a window of pages in the DOM and moves a
+ * transform across them, so the text on either side of a turn is the same. The
+ * folio is what actually says where the reader is. */
+const folio = () =>
+  page.evaluate(() =>
+    [...document.querySelectorAll(".folio, [class*=folio]")]
+      .map((el) => (el.textContent ?? "").trim())
+      .join("|"),
+  );
+
+await step("turning a page moves to another page", async () => {
+  const before = await folio();
+  for (let i = 0; i < 3; i++) {
     await page.keyboard.press("ArrowRight");
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(320);
   }
-  // Further back than there are pages: the edge must hold rather than throw.
+  const after = await folio();
+  // Walking without looking is how a page turn that quietly stopped working
+  // goes unnoticed: nothing throws, the arrow key is simply swallowed.
+  if (!before || before === after) throw new Error(`the page did not turn: still ${before}`);
+
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("ArrowLeft");
+    await page.waitForTimeout(320);
+  }
+  if ((await folio()) !== before) throw new Error("going back did not return to the same page");
+});
+
+await step("the first page holds against going further back", async () => {
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press("ArrowLeft");
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(110);
   }
+  const first = await folio();
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForTimeout(400);
+  if ((await folio()) !== first) throw new Error("there was a page before the first one");
 });
 
 await step("every tab of the settings", async () => {
@@ -120,22 +149,76 @@ await step("every paper", async () => {
     await back.click();
     await page.waitForTimeout(400);
   }
-  for (const paper of ["Automatic", "Linen", "Newsprint", "Sepia", "Dusk", "Slate", "Night", "Ink", "Paper"]) {
-    const chip = page.getByRole("radio", { name: paper, exact: true }).first();
-    if (await chip.count()) {
-      await chip.click({ timeout: 6000 });
-      await page.waitForTimeout(260);
-    }
+  // A stock chip is named for its paper and then described — "Paper, warm
+  // white" — so it is matched by how it begins. Asking for the name exactly
+  // matched nothing, and a loop that clicks nothing passes quietly.
+  const papers = ["Automatic", "Linen", "Newsprint", "Sepia", "Dusk", "Slate", "Night", "Ink", "Paper"];
+  const seen = new Set();
+  for (const paper of papers) {
+    const chip = page.getByRole("radio", { name: new RegExp(`^${paper}[,.]`) }).first();
+    if (!(await chip.count())) throw new Error(`no chip for ${paper}`);
+    await chip.click({ timeout: 6000 });
+    await page.waitForTimeout(320);
+    seen.add(await page.evaluate(() => getComputedStyle(document.body).backgroundColor));
   }
-  await page.keyboard.press("Escape");
+  // Nine papers that all paint the same colour would pass a walk and fail a
+  // reader. Automatic follows another, so they are not all distinct.
+  if (seen.size < 5) throw new Error(`nine papers produced ${seen.size} colours`);
 });
 
-await step("the palette finds something", async () => {
+await step("the type can be made bigger and smaller", async () => {
+  // Through the control, not the accelerator: Cmd-plus is a menu item, and the
+  // menu belongs to the shell, which is not here.
+  const type = page.getByRole("radio", { name: "Type", exact: true }).first();
+  if (await type.count()) {
+    await type.click({ timeout: 6000 });
+    await page.waitForTimeout(700);
+  }
+  const size = () =>
+    page.evaluate(() =>
+      parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--size-body")),
+    );
+
+  const start = await size();
+  // A stepper's buttons are named for the action and the setting together,
+  // because a panel holds several and "Larger" alone would name four of them.
+  const larger = page.getByRole("button", { name: "Larger, Size", exact: true }).first();
+  const smaller = page.getByRole("button", { name: "Smaller, Size", exact: true }).first();
+  if (!(await larger.count()) || !(await smaller.count())) throw new Error("no size control");
+
+  for (let i = 0; i < 3; i++) {
+    await larger.click({ timeout: 6000 });
+    await page.waitForTimeout(260);
+  }
+  const bigger = await size();
+  if (!(bigger > start)) throw new Error(`the type did not grow: ${start} then ${bigger}`);
+
+  for (let i = 0; i < 3; i++) {
+    await smaller.click({ timeout: 6000 });
+    await page.waitForTimeout(260);
+  }
+  if (!((await size()) < bigger)) throw new Error("the type did not shrink again");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
+});
+
+await step("the palette finds a word that is in the book", async () => {
+  // Whatever a step before this one left open, closed: a sheet still standing
+  // swallows the Escape below and the failure is reported here instead of
+  // where it happened.
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(500);
   await page.keyboard.press("Meta+k");
   await page.waitForTimeout(800);
   await page.keyboard.type("rabbit");
-  await page.waitForTimeout(1200);
+  await page.waitForTimeout(1500);
+  const rows = await page.locator(".palette__row").count();
+  // "rabbit" is on the first page of the fixture. No rows means the search
+  // stopped working, which nothing else here would notice.
+  if (rows === 0) throw new Error("the palette found nothing for a word that is there");
   await page.keyboard.press("Escape");
+  await page.waitForTimeout(400);
+  if (await page.locator(".palette").count()) throw new Error("escape did not close the palette");
 });
 
 await step("a narrow window, and back", async () => {
