@@ -36,7 +36,7 @@ export function Listening({ narration, speech, lang = null }: ListeningProps) {
   const sleepChips = useMemo<readonly { value: number | null; label: string }[]>(
     () => [
       ...SLEEPS.map((minutes) => ({
-        value: minutes as number | null,
+        value: minutes,
         label: t("listening.sleepMinutes", { count: minutes }),
       })),
       { value: null, label: t("listening.notAtAll") },

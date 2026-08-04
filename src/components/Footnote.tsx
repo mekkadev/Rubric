@@ -86,7 +86,7 @@ export async function resolveNote(
   const known = cache.get(key);
   if (known?.has(anchor)) return known.get(anchor) ?? null;
 
-  let html: string | null = null;
+  let html: string | null;
   try {
     html = await load(parsed.chapter);
   } catch {

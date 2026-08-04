@@ -157,5 +157,7 @@ function remember(): void {
   try {
     window.localStorage.setItem(HINT_KEY, "said");
   } catch {
+    // Storage can be refused or full. The cost of losing this is the hint
+    // being shown once more, which is not worth telling anyone about.
   }
 }

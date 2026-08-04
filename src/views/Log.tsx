@@ -245,9 +245,14 @@ export function Log({ bookId = null, onClose }: LogProps) {
     return () => window.removeEventListener("keydown", onKey);
   }, [leave]);
 
-  // Fixed when the page opens: nothing is logged while it is on screen, so
-  // re-reading the clock would only move the mark across midnight.
-  const today = useMemo(() => Math.floor(Date.now() / DAY_MS), []);
+  /* Fixed when the page opens: nothing is logged while it is on screen, so
+   * re-reading the clock would only move the mark across midnight.
+   *
+   * State rather than a memo of nothing, because that is the hook that
+   * promises to run its initialiser once. React may throw a memo away and
+   * compute it again, and reading the clock during a render it is free to
+   * repeat is how the day quietly changes underneath the chart. */
+  const [today] = useState(() => Math.floor(Date.now() / DAY_MS));
   const chart = useMemo(() => (log ? chartOf(log.days, today) : null), [log, today]);
 
   const asides: string[] = [];

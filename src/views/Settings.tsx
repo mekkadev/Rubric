@@ -534,7 +534,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
   const voiceOptions = useMemo<Option<string | null>[]>(() => {
     const options: Option<string | null>[] = [
       { value: null, label: t("settings.voice.system") },
-      ...voices.map((voice) => ({ value: voice.voiceURI as string | null, label: voice.name })),
+      ...voices.map((voice) => ({ value: voice.voiceURI, label: voice.name })),
     ];
     // A voice chosen for another language, or on another machine, still shows
     // as the one in use.
@@ -565,7 +565,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
    * is the one item that has to be said in the current language. */
   const langOptions = useMemo<Option<Lang | null>[]>(
     () => [
-      ...LANGS.map((one) => ({ value: one.key as Lang | null, label: one.endonym })),
+      ...LANGS.map((one) => ({ value: one.key, label: one.endonym })),
       { value: null, label: t("settings.lang.system") },
     ],
     [t],
@@ -717,7 +717,7 @@ export function Settings({ bookId = null, language = null, onClose }: SettingsPr
               onChange={(stock) => update({ stock })}
               render={(item, chosen) => {
                 const palette =
-                  tokens.stocks[item.key === "auto" ? system : (item.key as ResolvedStock)];
+                  tokens.stocks[item.key === "auto" ? system : (item.key)];
                 return (
                   <span
                     className="specimen__block"

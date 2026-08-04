@@ -614,7 +614,7 @@ function readArchive(bytes: Uint8Array): PageEntry[] {
     const nameLength = view.getUint16(at + 28, true);
     const extraLength = view.getUint16(at + 30, true);
     const commentLength = view.getUint16(at + 32, true);
-    let size = view.getUint32(at + 24, true);
+    const size = view.getUint32(at + 24, true);
     let compressed = view.getUint32(at + 20, true);
     let header = view.getUint32(at + 42, true);
 
@@ -635,10 +635,10 @@ function readArchive(bytes: Uint8Array): PageEntry[] {
           continue;
         }
         let field = cursor + 4;
-        if (size === WIDE && field + 8 <= stop) {
-          size = wide(view, field);
-          field += 8;
-        }
+        // Stepped over rather than read: the uncompressed size is not wanted,
+        // because inflate streams. It still has to be counted, or the two
+        // fields that are wanted are read from the wrong offsets.
+        if (size === WIDE && field + 8 <= stop) field += 8;
         if (compressed === WIDE && field + 8 <= stop) {
           compressed = wide(view, field);
           field += 8;

@@ -52,7 +52,7 @@ export function messageFrom(reason: unknown): string {
   if (typeof reason === "string") return reason;
   if (reason instanceof Error) return reason.message;
   if (reason && typeof reason === "object" && "message" in reason) {
-    const message = (reason as { message: unknown }).message;
+    const message = (reason).message;
     if (typeof message === "string") return message;
   }
   return "";

@@ -43,6 +43,10 @@ register("en", en);
 /** The modules beside this one that hold a translation. Eager, because a
  * catalogue is a few kilobytes of strings and the language may be needed on
  * the first frame; there is nothing to gain by fetching it later. */
+/* The assertion is load-bearing, whatever the linter reads here: `glob` is
+ * Vite's, its result is `unknown` per module, and without this the loop below
+ * does not compile. Removing it is a change tsc rejects. */
+// eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
 const FOUND = import.meta.glob("./{de,ru}.ts", { eager: true }) as Record<
   string,
   Record<string, unknown>

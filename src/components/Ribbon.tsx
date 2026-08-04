@@ -62,6 +62,9 @@ export function Ribbon({ bookId, chapter, offset, extent, label, onChange }: Pro
         publish([...kept, made]);
       }
     } catch {
+      // The list on screen is left as it was, which is the truth: the mark did
+      // not get written. Saying so in an alert would interrupt the reading for
+      // something they can simply do again.
     } finally {
       setBusy(false);
     }

@@ -889,7 +889,7 @@ function offsetOf(map: TextMap, node: Node, within: number): number | null {
   const child = node.childNodes[within] ?? node.lastChild;
   if (!child) return null;
   const walker = document.createTreeWalker(child, NodeFilter.SHOW_TEXT);
-  const first = (walker.nextNode() ?? child) as Node;
+  const first = (walker.nextNode() ?? child);
   if (first.nodeType !== Node.TEXT_NODE) return null;
   const index = map.nodes.indexOf(first as Text);
   return index < 0 ? null : (map.starts[index] ?? 0);

@@ -206,6 +206,13 @@ export function PdfPages({
       .size(0)
       .then((size) => live && onSize(0, size))
       .catch(() => undefined);
+    /* Without this the flag never falls and the guard above means nothing: a
+     * first page that arrives after the reader has opened another book is
+     * written into the new one, and every page is then scaled against a
+     * measurement of the book they left. */
+    return () => {
+      live = false;
+    };
   }, [file, onSize]);
 
   const baseline = useBaseline(rootRef);
