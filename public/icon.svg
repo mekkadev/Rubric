@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Rubric">
+  <!-- The same mark tools/icon.py draws for the application: a pilcrow in
+       rubric red on paper, with the hairline a running head would sit on.
+       Drawn rather than traced from a font, so the tab icon needs no download
+       and no font file has to be right for it to appear. -->
+  <rect width="64" height="64" rx="14" fill="#fbf9f4" />
+  <path d="M14 15h36" stroke="#ddd7c9" stroke-width="2" stroke-linecap="round" />
+  <path
+    fill="#cc3311"
+    d="M38.5 23v25.5a1.6 1.6 0 0 1-3.2 0V23h-3v25.5a1.6 1.6 0 0 1-3.2 0V38.2h-1.4a7.6 7.6 0 0 1 0-15.2h13.9a1.5 1.5 0 0 1 0 3z"
+  />
+</svg>

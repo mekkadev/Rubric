@@ -169,8 +169,11 @@ export function settleMs(
  * gives the stricter, pixel-based answer. Ratio 0.82 overshoots about one per
  * cent, 0.7 about five, one not at all. */
 export function springFor(ms: number, ratio = 0.82, mass = 1): SpringParams {
-  const settle = Math.max(1, ms) / 1000;
-  const zeta = Math.max(ratio, 0.05);
+  /* Math.max is not a floor when one side is NaN: it answers NaN, and the
+   * spring built from it moves the page to NaN, which paints nothing at all.
+   * The clamp has to say what it means. */
+  const settle = (Number.isFinite(ms) ? Math.max(1, ms) : 1) / 1000;
+  const zeta = Number.isFinite(ratio) ? Math.max(ratio, 0.05) : 0.82;
   let w0: number;
   if (zeta < 1) {
     /* Released from rest the envelope is not the distance itself: the phase
