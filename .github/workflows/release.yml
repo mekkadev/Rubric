@@ -66,11 +66,20 @@ jobs:
           releaseBody: |
             For Apple Silicon.
 
-            Unsigned build. macOS will refuse it on first open; to allow it:
+            The build carries no Developer ID, so macOS quarantines it and
+            reports that Rubric "is damaged and can't be opened". It is not
+            damaged: that is the wording Gatekeeper uses for anything it
+            cannot vouch for. Drag Rubric to Applications first, then:
 
                 xattr -dr com.apple.quarantine /Applications/Rubric.app
 
-            Or right-click the application and choose Open.
+            The command has to name the copy in Applications — running it
+            against the disk image does nothing, the image is read-only.
+
+            Right-click and Open will not help here; that route is for an
+            unidentified developer, not for this. Without the terminal, open
+            it once, let it be refused, then allow it in System Settings ->
+            Privacy & Security.
 
       - uses: actions/upload-artifact@v4
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}

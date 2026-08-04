@@ -49,9 +49,15 @@ npm run tauri icon path/to/icon.png   # once
 npm run tauri build
 ```
 
-the `.dmg` lands in `target/release/bundle/dmg/`. builds are unsigned, so the
-first open needs `xattr -dr com.apple.quarantine /Applications/Rubric.app`.
-apple silicon only.
+the `.dmg` lands in `target/release/bundle/dmg/`. apple silicon only.
+
+builds carry no developer id, so macos quarantines them and says rubric "is
+damaged". it isn't — that is what gatekeeper says about anything it cannot
+vouch for. drag it to applications, then name that copy:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/Rubric.app
+```
 
 the engine is a plain rust library with no tauri dependency, so it builds and
 tests anywhere:
