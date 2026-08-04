@@ -28,12 +28,19 @@
 /* An open sheet publishes its width as --sheet-width (declared in settings.css
  * and selection.css) and the page below insets by it. Pages are listed by name,
  * not selected structurally: the sheets are root children too and must not be
- * inset against their own edge. */
+ * inset against their own edge.
+ *
+ * The reading view is deliberately absent. Insetting it narrows the frame, and
+ * a narrower frame is a different set of line breaks: the paginator re-measures
+ * the whole chapter, asking a Range for its rectangle at every page boundary,
+ * synchronously. That is a third of a second on a real book, during which no
+ * click lands. A sheet stands over the book instead, which costs no layout at
+ * all — and an appearance panel that floats above the page is what a Mac
+ * reader does anyway. */
 .index,
 .catalogue,
 .log,
-.colophon,
-.reading {
+.colophon {
   padding-inline-end: min(var(--sheet-width, 0px), calc(100% - var(--baseline) * 12));
 }
 

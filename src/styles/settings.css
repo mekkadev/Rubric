@@ -9,8 +9,11 @@
 /* Read by the page-inset rule in base.css, which insets the page below by
  * --sheet-width while the sheet is open. In vw, not per cent: the page that
  * reads it is not fixed to the window. */
+/* Narrower than it was. It used to push the page aside and could afford the
+ * width; standing over the book, every rem of it is a rem of text nobody can
+ * read, so it is cut to what the controls actually need. */
 :root {
-  --sheet-settings-width: min(44rem, 72vw);
+  --sheet-settings-width: min(30rem, 46vw);
 }
 
 :root[data-sheet="settings"] {
@@ -25,6 +28,10 @@
   align-content: start;
   background: var(--paper);
   border-inline-start: 1px solid var(--rule);
+  /* The sheet stands over the page now rather than beside it, so it casts.
+   * Without this the panel and the book read as one surface and the text
+   * beneath it looks like another column of the spread. */
+  box-shadow: -24px 0 48px -28px rgb(0 0 0 / 0.3);
   padding: var(--page-inset-top) calc(var(--baseline) * 2) var(--page-inset-bottom);
   text-wrap: pretty;
 
