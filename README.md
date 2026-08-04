@@ -1,20 +1,45 @@
+<div align="center">
+
 # rubric
 
-<img src="docs/rubric.gif" width="880" alt="">
+a reading application for macos
 
-a reading application for macos, apple silicon. it opens epub, fictionbook,
-mobi, kindle, pdf, comics and plain text, and it sets them the way a book is
-set: an open spread with a real gutter, contents down the leading edge, notes
-in the margin, a ribbon where you stopped.
+<img src="docs/rubric.webp" width="880" alt="a book open in rubric: pages turning, then the paper changing from white to sepia to night">
+
+[install](#install) · [what it reads](#what-it-reads) · [aloud](#aloud) · [numbers](#numbers) · [limits](#limits)
+
+</div>
+
+it opens epub, fictionbook, mobi, kindle, pdf, comics and plain text, and it
+sets them the way a book is set: an open spread with a real gutter, contents
+down the leading edge, notes in the margin, a ribbon where you stopped.
 
 paste an address and it fetches the book. a direct link works, and so does a
 catalogue page — it follows the page to the file. books can also be dropped on
 the window or opened from finder.
 
-it will also read a book aloud and hand you back an m4b with chapter marks. the
-voice is the system's, a neural model you fetch, or a service you have a key
-for. for russian it knows where the stress falls, which is the difference
-between a reader and a metronome.
+<table>
+<tr>
+<td width="50%"><img src="docs/spread.webp" alt="the spread on white paper"></td>
+<td width="50%"><img src="docs/night.webp" alt="the same spread on night paper"></td>
+</tr>
+<tr>
+<td>nine papers, from warm white to ink. the measure holds at sixty-six
+characters and the text sits on a baseline grid.</td>
+<td>old-style figures, hung punctuation, kerning and contextual ligatures on,
+and nothing synthesised — no faked bold or slant.</td>
+</tr>
+<tr>
+<td><img src="docs/library.webp" alt="the library"></td>
+<td><img src="docs/voices.webp" alt="the speech settings"></td>
+</tr>
+<tr>
+<td>the library is one sqlite file. covers, progress and marks travel with
+it.</td>
+<td>every control is in the window, never in the menu bar, and a button looks
+like a button.</td>
+</tr>
+</table>
 
 ## install
 
@@ -26,6 +51,7 @@ npm run tauri build
 
 the `.dmg` lands in `target/release/bundle/dmg/`. builds are unsigned, so the
 first open needs `xattr -dr com.apple.quarantine /Applications/Rubric.app`.
+apple silicon only.
 
 the engine is a plain rust library with no tauri dependency, so it builds and
 tests anywhere:
@@ -36,7 +62,7 @@ cargo test -p rubric-core
 
 ## what it reads
 
-| | |
+| format | what is read |
 | --- | --- |
 | epub 2 / 3 | metadata, spine, nav or ncx, images, covers |
 | fictionbook | nested sections, poetry, epigraphs; windows-1251 and koi8-r decoded |
@@ -50,11 +76,20 @@ format is decided by the bytes, not the extension, so `download.php?id=41` is
 read correctly. drm-protected files are refused with a sentence, not a stack
 trace.
 
+## aloud
+
+it will read a book aloud and hand you back an m4b with chapter marks. the
+voice is the system's, a neural model you fetch, or a service you have a key
+for. for russian it knows where the stress falls, which is the difference
+between a reader and a metronome.
+
+the interface is english, german and russian throughout.
+
 ## numbers
 
 measured, not estimated.
 
-| | |
+| | measured |
 | --- | --- |
 | engine tests | 456 |
 | stress dictionary | 872,742 russian forms, 1.04 mb |
